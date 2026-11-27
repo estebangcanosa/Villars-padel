@@ -3,7 +3,7 @@
 Web para reservar la cancha de pádel de Villars desde el celular, sin crear cuenta.
 Hecha para **cubrir costos**: todo corre en planes gratuitos (Supabase + Vercel).
 
-> **Estado:** ✅ Etapa 1 (turnos públicos) · ✅ Etapa 2 (reservas y vencimiento) · ⏳ Etapa 3 (panel de socios) · ⏳ Etapa 4 (publicación)
+> **Estado:** ✅ Etapa 1 (turnos públicos) · ✅ Etapa 2 (reservas y vencimiento) · ✅ Etapa 3 (panel de socios) · ⏳ Etapa 4 (publicación)
 
 ---
 
@@ -13,22 +13,22 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 | Quiero cambiar… | Dónde | ¿Código? |
 |---|---|---|
-| Precio base del turno ($30.000) | Panel `/admin` → Configuración *(etapa 3)*. Mientras tanto: Supabase → Table Editor → `configuracion` → `precio_base` | No |
-| Seña ($10.000) | Panel → Configuración · tabla `configuracion` → `sena` | No |
-| Precios distintos por día u horario (ej. nocturno, fin de semana) | Panel → Tarifas · tabla `tarifas` | No |
-| Horario de apertura y cierre | Panel → Horarios · tabla `horarios` (una fila por día) | No |
-| Cerrar un día de la semana | Panel → Horarios · tabla `horarios` → `abierto` = false | No |
-| Duración del turno (1 h 30 = 90) | Panel → Configuración · `configuracion` → `duracion_min` | No |
-| Con cuántos días se puede reservar (6) | Panel → Configuración · `configuracion` → `dias_anticipacion` | No |
-| Minutos para pagar antes de que se libere (30) | Panel → Configuración · `configuracion` → `minutos_vencimiento` | No |
-| Horas mínimas para cancelar (24) | Panel → Configuración · `configuracion` → `horas_cancelacion` | No |
-| Alias y titular para transferir | Panel → Configuración · `configuracion` → `alias`, `titular` | No |
-| WhatsApp que recibe los comprobantes | Panel → Configuración · `configuracion` → `whatsapp` (formato `5491176585684`) **y** `lib/club.ts` (pie de página) | Sí, 1 línea |
-| Cartel de aviso arriba de los turnos ("Hoy llueve, cerramos") | Panel → Configuración · `configuracion` → `aviso` (vacío = no se muestra) | No |
-| Texto que ve el cliente al cancelar (devolución de seña) | Panel → Configuración · `configuracion` → `texto_cancelacion` | No |
-| Bloquear turnos (lluvia, torneo, socios) | Panel → Agenda *(etapa 3)* | No |
-| Turnos fijos semanales | Panel → Turnos fijos *(etapa 3)* | No |
-| Socios que entran al panel | Panel → Socios *(etapa 3)* | No |
+| Precio base del turno ($30.000) | Panel `/admin` → Configuración. (o Supabase → Table Editor → `configuracion` → `precio_base`) | No |
+| Seña ($10.000) | Panel → Precios y horarios · tabla `configuracion` → `sena` | No |
+| Precios distintos por día u horario (ej. nocturno, fin de semana) | Panel → Precios y horarios → Tarifas · tabla `tarifas` | No |
+| Horario de apertura y cierre | Panel → Precios y horarios → Horarios · tabla `horarios` (una fila por día) | No |
+| Cerrar un día de la semana | Panel → Precios y horarios → Horarios · tabla `horarios` → `abierto` = false | No |
+| Duración del turno (1 h 30 = 90) | Panel → Precios y horarios · `configuracion` → `duracion_min` | No |
+| Con cuántos días se puede reservar (6) | Panel → Precios y horarios · `configuracion` → `dias_anticipacion` | No |
+| Minutos para pagar antes de que se libere (30) | Panel → Precios y horarios · `configuracion` → `minutos_vencimiento` | No |
+| Horas mínimas para cancelar (24) | Panel → Precios y horarios · `configuracion` → `horas_cancelacion` | No |
+| Alias y titular para transferir | Panel → Precios y horarios · `configuracion` → `alias`, `titular` | No |
+| WhatsApp que recibe los comprobantes | Panel → Precios y horarios · `configuracion` → `whatsapp` (formato `5491176585684`) **y** `lib/club.ts` (pie de página) | Sí, 1 línea |
+| Cartel de aviso arriba de los turnos ("Hoy llueve, cerramos") | Panel → Precios y horarios · `configuracion` → `aviso` (vacío = no se muestra) | No |
+| Texto que ve el cliente al cancelar (devolución de seña) | Panel → Precios y horarios · `configuracion` → `texto_cancelacion` | No |
+| Bloquear turnos (lluvia, torneo, socios) | Panel → Agenda | No |
+| Turnos fijos semanales | Panel → Turnos fijos | No |
+| Socios que entran al panel | Panel → Socios | No |
 | Títulos y textos de la portada, Instagram, texto del pie | `lib/club.ts` | Sí, textos |
 | Colores | `app/globals.css`, arriba de todo (`--azul`, `--noche`, `--profundo`, `--lima`) | Sí, 1 línea |
 | Tipografías | `app/layout.tsx` (link de Google Fonts) y `app/globals.css` (`--titulos`, `--cuerpo`) | Sí |
@@ -62,7 +62,40 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 |---|---|
 | `/` | Portada: días, turnos libres/ocupados y formulario de reserva. Si el celular ya tiene una reserva activa, muestra un cartel para volver a verla. |
 | `/reserva/<código>` | La reserva del cliente: cuenta regresiva, datos para transferir, botón de WhatsApp, cancelar. Este link es único y secreto. |
-| `/admin` | Panel de socios *(etapa 3)* |
+| `/admin` | Panel de socios: **Agenda** (día/semana) |
+| `/admin/fijos` | Turnos fijos semanales |
+| `/admin/configuracion` | Precio, seña, tarifas, horarios, reglas, alias y textos |
+| `/admin/ingresos` | Resumen del mes y quién debe plata |
+| `/admin/socios` | Quién puede entrar al panel |
+
+---
+
+## 3 bis. Cómo se usa el panel (`/admin`)
+
+**Entrar por primera vez**
+1. Otro socio te agrega en *Socios* con tu email (el primer socio se carga a mano, ver Puesta en marcha).
+2. Entrás a `/admin` → **Es mi primera vez** → tu email y una contraseña.
+3. Te llega un mail de confirmación: tocás el link y listo. Desde ahí entrás con email y contraseña.
+4. ¿Te olvidaste la contraseña? **Me olvidé la contraseña** y te llega un link por mail.
+
+**Agenda** (lo de todos los días)
+- Arriba elegís **Día** o **Semana** y te movés con las flechas.
+- Colores: 🟧 esperando seña · 🟦 reserva confirmada · 🟩 turno fijo · rayado = bloqueado.
+- **Confirmar pago**: cuando llega el comprobante por WhatsApp. Pregunta cuánto transfirió (por defecto, la seña).
+- **Avisar por WhatsApp**: le manda al cliente "tu turno quedó confirmado" con su link.
+- **Cobré el total**: cuando pagan el resto en la cancha. **Editar cobro** para poner otro monto.
+- **Cancelar**: libera el turno. En un fijo dice **Liberar esta fecha** (sólo esa semana).
+- **+ Reserva**: cargar a mano a alguien que pidió por teléfono (queda confirmada).
+- **Bloquear**: tildá uno o varios turnos libres → *Bloquear* → escribí el motivo (lluvia, torneo, socios). O **Bloquear todo el día**. Para volver atrás: *Desbloquear*.
+- Abajo de todo, **Canceladas y vencidas**: si alguien pagó tarde y el turno sigue libre, *Confirmar igual*.
+
+**Turnos fijos**: día, hora, nombre, desde/hasta y precio especial opcional. Se agendan solos para las próximas 4 semanas. Si un fijo choca con una reserva existente, te avisa qué fechas no pudo cargar.
+
+**Precios y horarios**: precio, seña, tarifas especiales, horario de cada día, reglas (duración, días para reservar, minutos para pagar, horas para cancelar), alias, titular, WhatsApp, cartel de aviso y texto de cancelación. Cada bloque tiene su botón *Guardar*.
+
+**Ingresos**: cobrado en el mes (web y fijos), lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, cancelados, vencidos y bloqueados.
+
+**Socios**: agregar o quitar. Nadie se puede quitar a sí mismo.
 
 ---
 
@@ -75,6 +108,9 @@ app/globals.css                ← colores y estilos
 app/layout.tsx                 ← tipografías y título de la pestaña
 app/page.tsx                   ← portada
 app/reserva/[codigo]/page.tsx  ← pantalla de la reserva (pago / cancelar)
+app/admin/                     ← pantallas del panel de socios
+components/admin/Panel.tsx     ← login del panel y pestañas
+lib/admin.ts                   ← funciones comunes del panel
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono
@@ -98,7 +134,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `admins` | Emails de los socios que pueden entrar al panel. |
 | `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida). Base para el bot de WhatsApp y la cerradura. |
 
-**Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`. Los socios logueados (tabla `admins`) ven y editan todo.
+**Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`. Los socios logueados (tabla `admins`) ven y editan todo, siempre a través de funciones `admin_*` que primero verifican que seas socio.
 
 **Liberación automática:** la función `vencer_pendientes` corre cada minuto con `pg_cron` (incluido en Supabase). Aunque no corriera, los turnos vencidos igual aparecen libres y se pueden reservar.
 
@@ -110,6 +146,9 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 
 1. Crear cuenta en **GitHub** y subir este proyecto.
 2. Crear cuenta y proyecto en **Supabase** (región São Paulo) → SQL Editor → pegar `supabase/schema.sql` → Run.
+   - Cargar el primer socio (en SQL Editor, con tu email): `insert into public.admins (email, nombre) values ('tu-email@ejemplo.com', 'Tu nombre');`
+   - Authentication → Sign In / Providers → Email: dejar **Confirm email activado** (viene así). Es lo que impide que alguien se haga pasar por un socio.
+   - Authentication → URL Configuration → **Site URL** = la dirección de la web (para que los mails de confirmación lleven al lugar correcto).
 3. Crear cuenta en **Vercel** con GitHub → importar el proyecto → cargar las variables de entorno:
    - `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` (Supabase → Project Settings → API).
 4. Deploy → queda en `https://<nombre>.vercel.app`.
@@ -126,6 +165,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | 27/11/2026 | Se reserva con hasta 6 días de anticipación. Pago en 30 minutos o se libera. Cancelación hasta 24 h antes. |
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
+| 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
 | 27/11/2026 | El link de la reserva se le muestra al cliente en pantalla y viaja dentro del mensaje de WhatsApp con el comprobante (no hay emails). |
 
 ---

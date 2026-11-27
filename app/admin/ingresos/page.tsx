@@ -1,0 +1,85 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { rpc, waCliente } from "@/lib/admin";
+import { celularLindo, fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
+
+type Resumen = {
+  cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number;
+  turnos_jugados: number; turnos_reservados: number; turnos_fijos: number; cancelados: number; vencidos: number;
+  turnos_totales: number; bloqueados: number;
+  deudas: { id: string; inicio: string; nombre: string; celular: string; falta: number }[];
+};
+
+const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+
+export default function Ingresos() {
+  const [mes, setMes] = useState<{ anio: number; mes: number } | null>(null);
+  const [r, setR] = useState<Resumen | null>(null);
+
+  useEffect(() => {
+    rpc<{ hoy: string }>("info_publica").then((i) => setMes({ anio: Number(i.hoy.slice(0, 4)), mes: Number(i.hoy.slice(5, 7)) }));
+  }, []);
+  useEffect(() => {
+    if (!mes) return;
+    setR(null);
+    rpc<Resumen>("admin_resumen_mes", { p_anio: mes.anio, p_mes: mes.mes }).then(setR).catch((e) => alert(e.message));
+  }, [mes]);
+
+  const mover = (n: number) => mes && setMes(() => {
+    const m = mes.mes - 1 + n;
+    return { anio: mes.anio + Math.floor(m / 12), mes: ((m % 12) + 12) % 12 + 1 };
+  });
+
+  const ocupacion = r && r.turnos_totales ? Math.round((r.turnos_reservados / r.turnos_totales) * 100) : 0;
+
+  return (
+    <>
+      <div className="cabecera-admin"><h1>Ingresos</h1></div>
+      <div className="navegar-fecha">
+        <button className="btn-icono" aria-label="Mes anterior" onClick={() => mover(-1)}>‹</button>
+        <div className="actual">{mes ? `${MESES[mes.mes - 1]} ${mes.anio}` : ""}</div>
+        <button className="btn-icono" aria-label="Mes siguiente" onClick={() => mover(1)}>›</button>
+      </div>
+
+      {!r ? <div className="esqueleto" style={{ height: 300 }} /> : (
+        <>
+          <div className="tarjetas-num">
+            <div className="num grande"><small>Cobrado en el mes</small><b>{pesos(r.cobrado)}</b></div>
+            <div className="num"><small>Reservas web y a mano</small><b>{pesos(r.cobrado_web)}</b></div>
+            <div className="num"><small>Turnos fijos</small><b>{pesos(r.cobrado_fijos)}</b></div>
+            <div className="num"><small>Falta cobrar (turnos ya jugados)</small><b style={{ color: r.por_cobrar ? "var(--peligro)" : undefined }}>{pesos(r.por_cobrar)}</b></div>
+            <div className="num"><small>Ocupación</small><b>{ocupacion}%</b><small>{r.turnos_reservados} de {r.turnos_totales} turnos</small></div>
+            <div className="num"><small>Turnos jugados</small><b>{r.turnos_jugados}</b><small>Fijos agendados en el mes: {r.turnos_fijos}</small></div>
+            <div className="num"><small>Cancelados / vencidos</small><b>{r.cancelados} / {r.vencidos}</b></div>
+            <div className="num"><small>Bloqueados</small><b>{r.bloqueados}</b></div>
+          </div>
+
+          <section className="seccion" style={{ marginTop: 24 }}>
+            <h2>Turnos jugados con saldo pendiente</h2>
+            {!r.deudas.length ? <div className="vacio" style={{ padding: 16 }}>Nadie debe nada este mes. 🙌</div> : (
+              <div style={{ display: "grid", gap: 8 }}>
+                {r.deudas.map((d) => {
+                  const wa = waCliente(d.celular);
+                  return (
+                    <div key={d.id} className="caja fila" style={{ padding: 12, alignItems: "center" }}>
+                      <span>
+                        <b style={{ color: "var(--blanco)" }}>{d.nombre}</b>
+                        <span className="mini" style={{ display: "block" }}>
+                          {fechaCortaDeInstante(d.inicio)} {horaDeInstante(d.inicio)}
+                          {d.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(d.celular)}</a> : celularLindo(d.celular)}</> : null}
+                        </span>
+                      </span>
+                      <b style={{ color: "var(--peligro)" }}>{pesos(d.falta)}</b>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <p className="ayuda">Para registrar un cobro, andá a la Agenda de ese día y tocá “Cobré el total”.</p>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
