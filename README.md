@@ -148,10 +148,35 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 2. Crear cuenta y proyecto en **Supabase** (región São Paulo) → SQL Editor → pegar `supabase/schema.sql` → Run.
    - Cargar el primer socio (en SQL Editor, con tu email): `insert into public.admins (email, nombre) values ('tu-email@ejemplo.com', 'Tu nombre');`
    - Authentication → Sign In / Providers → Email: dejar **Confirm email activado** (viene así). Es lo que impide que alguien se haga pasar por un socio.
-   - Authentication → URL Configuration → **Site URL** = la dirección de la web (para que los mails de confirmación lleven al lugar correcto).
+   - Authentication → URL Configuration → **Site URL** = `https://villars-padel.vercel.app` y en **Redirect URLs** agregar `https://villars-padel.vercel.app/**`. Si no se hace, los mails de confirmación llevan a "localhost" y no funcionan.
 3. Crear cuenta en **Vercel** con GitHub → importar el proyecto → cargar las variables de entorno:
    - `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` (Supabase → Project Settings → API).
 4. Deploy → queda en `https://<nombre>.vercel.app`.
+
+
+### Ingreso con Google (opcional, recomendado)
+
+Así los socios entran con su cuenta de Google, sin contraseñas ni mails de confirmación. El email de Google tiene que estar en *Socios*.
+
+**A. En Google (una sola vez, ~10 minutos)**
+1. Entrá a **https://console.cloud.google.com** con tu cuenta de Google y aceptá los términos.
+2. Arriba, en el selector de proyectos → **Proyecto nuevo** → nombre `villars-padel` → **Crear**. Asegurate de que quede seleccionado.
+3. Menú ☰ → **APIs y servicios** → **Pantalla de consentimiento de OAuth** (o "Google Auth Platform") → **Comenzar**:
+   - Nombre de la app: `Villars Padel Club` · Correo de asistencia: el tuyo → Siguiente.
+   - Público: **Externo** → Siguiente · Contacto: tu email → Siguiente → aceptar → **Crear**.
+4. Ir a **Clientes** (o "Credenciales") → **Crear cliente** (o "Crear credenciales → ID de cliente de OAuth"):
+   - Tipo de aplicación: **Aplicación web** · Nombre: `Villars web`.
+   - **Orígenes autorizados de JavaScript** → Agregar URI: `https://villars-padel.vercel.app`
+   - **URI de redireccionamiento autorizados** → Agregar URI: `https://bvganamcngehrbxpptsb.supabase.co/auth/v1/callback`
+     (es la Project URL de Supabase + `/auth/v1/callback`; también la muestra Supabase en el paso B).
+   - **Crear**. Copiá el **ID de cliente** y el **Secreto del cliente** (este último no se comparte con nadie).
+5. En **Público** (Audience) tocá **Publicar app** → Confirmar, así puede entrar cualquier socio y no sólo usuarios de prueba.
+
+**B. En Supabase**
+1. **Authentication → Sign In / Providers → Google** → activar **Enable Sign in with Google**.
+2. Pegar **Client ID** y **Client Secret** → **Save**.
+
+Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ---
 
@@ -166,6 +191,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 27/11/2026 | Se agrega ingreso al panel con Google (opcional). Web publicada en `https://villars-padel.vercel.app`. |
 | 27/11/2026 | El link de la reserva se le muestra al cliente en pantalla y viaja dentro del mensaje de WhatsApp con el comprobante (no hay emails). |
 
 ---
