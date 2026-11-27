@@ -58,10 +58,8 @@ export function fechaLarga(fecha: string) {
 
 // Instante ISO -> "sáb 29/11"
 export function fechaCortaDeInstante(iso: string) {
-  return new Date(iso)
-    .toLocaleDateString("es-AR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: TZ })
-    .replace(".", "")
-    .replace(",", "");
+  const f = fechaDeInstante(iso); // "2026-11-29"
+  return `${diaCorto(f)} ${f.slice(8, 10)}/${f.slice(5, 7)}`;
 }
 
 export function horaDeInstante(iso: string) {

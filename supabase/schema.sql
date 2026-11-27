@@ -32,8 +32,8 @@ insert into public.configuracion (id) values (1) on conflict (id) do nothing;
 create table if not exists public.horarios (
   dia      smallint primary key check (dia between 0 and 6),
   abierto  boolean not null default true,
-  apertura time    not null default '08:30',
-  cierre   time    not null default '23:30'
+  apertura time    not null default '09:00',
+  cierre   time    not null default '00:00'
 );
 insert into public.horarios (dia) select g from generate_series(0, 6) g on conflict (dia) do nothing;
 
@@ -284,3 +284,131 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 revoke all on all tables in schema public from anon;
 grant execute on function public.turnos_del_dia(date), public.info_publica(), public.hoy_ar() to anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 5. RESERVAS DEL PÚBLICO (sin cuenta, con link único)
+-- ---------------------------------------------------------------------
+
+-- Deja el celular en 10 dígitos (ej. 1176585684), venga como venga escrito.
+create or replace function public.normalizar_celular(p text) returns text
+language plpgsql immutable as $$
+declare d text := regexp_replace(coalesce(p, ''), '\D', '', 'g');
+begin
+  d := regexp_replace(d, '^54', '');
+  d := regexp_replace(d, '^9', '');
+  d := regexp_replace(d, '^0', '');
+  -- "11 15 7658-5684" -> saca el 15 después de la característica de 2, 3 o 4 dígitos
+  if length(d) = 12 then
+    if substr(d, 3, 2) = '15' then d := substr(d, 1, 2) || substr(d, 5);
+    elsif substr(d, 4, 2) = '15' then d := substr(d, 1, 3) || substr(d, 6);
+    elsif substr(d, 5, 2) = '15' then d := substr(d, 1, 4) || substr(d, 7);
+    end if;
+  end if;
+  return d;
+end $$;
+
+create or replace function public.crear_reserva(p_inicio timestamptz, p_nombre text, p_celular text)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  cfg     public.configuracion;
+  v_fecha date := (p_inicio at time zone 'America/Argentina/Buenos_Aires')::date;
+  v_turno record;
+  v_nombre text := trim(regexp_replace(coalesce(p_nombre, ''), '\s+', ' ', 'g'));
+  v_cel   text := normalizar_celular(p_celular);
+  v_codigo uuid;
+begin
+  select * into cfg from public.configuracion where id = 1;
+  perform vencer_pendientes();
+
+  if length(v_nombre) < 2 or length(v_nombre) > 60 then
+    raise exception 'Poné tu nombre (y apellido si querés).';
+  end if;
+  if length(v_cel) <> 10 then
+    raise exception 'Revisá el celular: tiene que tener característica y número, ej. 11 7658-5684.';
+  end if;
+  if v_fecha < hoy_ar() or v_fecha > hoy_ar() + cfg.dias_anticipacion then
+    raise exception 'Ese día todavía no se puede reservar.';
+  end if;
+
+  select * into v_turno from turnos_del_dia(v_fecha) t where t.inicio = p_inicio;
+  if not found then
+    raise exception 'Ese horario no existe. Actualizá la página y elegí de nuevo.';
+  end if;
+  if v_turno.estado <> 'libre' then
+    raise exception 'Uy, ese turno ya no está libre. Elegí otro.';
+  end if;
+
+  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, vence_at)
+  values ('cliente', 'pendiente', v_turno.inicio, v_turno.fin, v_nombre, v_cel,
+          v_turno.precio, least(cfg.sena, v_turno.precio),
+          now() + make_interval(mins => cfg.minutos_vencimiento))
+  returning codigo into v_codigo;
+  return v_codigo;
+
+exception
+  when exclusion_violation then
+    raise exception 'Uy, alguien reservó ese turno recién. Elegí otro.';
+  when unique_violation then
+    raise exception 'Ya tenés una reserva pendiente de pago con ese celular. Pagala o cancelala antes de hacer otra.';
+end $$;
+
+-- Datos de una reserva a partir de su código (el link que tiene el cliente).
+create or replace function public.ver_reserva(p_codigo uuid) returns json
+language sql stable security definer set search_path = public as $$
+  select json_build_object(
+    'codigo', r.codigo,
+    'tipo', r.tipo,
+    'estado', case when r.estado = 'pendiente' and r.vence_at <= now() then 'vencida' else r.estado end,
+    'inicio', r.inicio,
+    'fin', r.fin,
+    'nombre', r.nombre,
+    'precio', r.precio,
+    'sena', r.sena,
+    'cobrado', r.cobrado,
+    'vence_at', r.vence_at,
+    'puede_cancelar',
+      r.inicio > now() and (
+        (r.estado = 'pendiente' and r.vence_at > now())
+        or (r.estado = 'confirmada' and r.inicio - now() >= make_interval(hours => c.horas_cancelacion))),
+    'horas_cancelacion', c.horas_cancelacion,
+    'texto_cancelacion', c.texto_cancelacion,
+    'alias', c.alias,
+    'titular', c.titular,
+    'whatsapp', c.whatsapp)
+  from public.reservas r, public.configuracion c
+  where r.codigo = p_codigo and c.id = 1 and r.tipo = 'cliente'
+$$;
+
+create or replace function public.cancelar_reserva(p_codigo uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare v json;
+begin
+  v := ver_reserva(p_codigo);
+  if v is null then raise exception 'No encontramos esa reserva.'; end if;
+  if not (v ->> 'puede_cancelar')::boolean then
+    raise exception 'Esta reserva ya no se puede cancelar desde la web. Escribinos por WhatsApp.';
+  end if;
+  update public.reservas set estado = 'cancelada', cancelada_at = now(), cancelada_por = 'cliente'
+   where codigo = p_codigo;
+  return ver_reserva(p_codigo);
+end $$;
+
+grant execute on function public.crear_reserva(timestamptz, text, text),
+                          public.ver_reserva(uuid),
+                          public.cancelar_reserva(uuid) to anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 6. RELOJ AUTOMÁTICO (pg_cron): libera pendientes vencidas cada minuto.
+--    Si pg_cron no está disponible no pasa nada: igual se liberan solas
+--    al consultar los turnos o al hacer una reserva nueva.
+-- ---------------------------------------------------------------------
+do $$
+begin
+  create extension if not exists pg_cron;
+  perform cron.schedule('vencer-pendientes', '* * * * *', 'select public.vencer_pendientes()');
+exception when others then
+  raise notice 'pg_cron no disponible (%). No es grave.', sqlerrm;
+end $$;

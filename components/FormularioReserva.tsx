@@ -1,0 +1,92 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
+import { fechaLarga, InfoPublica, pesos, Turno } from "@/lib/formato";
+import { guardarReservaLocal } from "@/lib/misReservas";
+
+type Props = {
+  turno: Turno;
+  fecha: string;
+  info: InfoPublica;
+  onCerrar: () => void;
+  onTurnoTomado: () => void;
+};
+
+export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurnoTomado }: Props) {
+  const router = useRouter();
+  const [nombre, setNombre] = useState("");
+  const [celular, setCelular] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState("");
+
+  const sena = Math.min(info.sena, turno.precio);
+
+  async function reservar(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setEnviando(true);
+    const { data, error } = await supabase.rpc("crear_reserva", {
+      p_inicio: turno.inicio,
+      p_nombre: nombre,
+      p_celular: celular,
+    });
+    if (error || !data) {
+      setEnviando(false);
+      setError(error?.message ?? "No se pudo reservar. Probá de nuevo.");
+      if (error?.message?.includes("turno")) onTurnoTomado();
+      return;
+    }
+    guardarReservaLocal(String(data));
+    router.push(`/reserva/${data}`);
+  }
+
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="titulo-reserva">
+        <div className="hoja-cabeza">
+          <div>
+            <h2 id="titulo-reserva" style={{ fontSize: 26 }}>
+              {turno.hora} a {turno.hora_fin}
+            </h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>{fechaLarga(fecha)}</div>
+          </div>
+          <button className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+
+        <div className="caja" style={{ marginBottom: 16 }}>
+          <div className="fila"><span>Turno</span><b>{pesos(turno.precio)}</b></div>
+          {sena < turno.precio ? (
+            <>
+              <div className="fila"><span>Seña ahora (transferencia)</span><b>{pesos(sena)}</b></div>
+              <div className="fila"><span>Resto en la cancha</span><b>{pesos(turno.precio - sena)}</b></div>
+            </>
+          ) : null}
+        </div>
+
+        <form onSubmit={reservar}>
+          <div className="campo">
+            <label htmlFor="nombre">Tu nombre</label>
+            <input id="nombre" autoComplete="name" required minLength={2} maxLength={60}
+              value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Juan Pérez" />
+          </div>
+          <div className="campo">
+            <label htmlFor="celular">Tu celular (WhatsApp)</label>
+            <input id="celular" type="tel" inputMode="tel" autoComplete="tel" required
+              value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 7658-5684" />
+          </div>
+
+          {error ? <p className="error" role="alert">{error}</p> : null}
+
+          <button className="btn btn-bloque" disabled={enviando}>
+            {enviando ? "Reservando…" : "Reservar y ver datos de pago"}
+          </button>
+          <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>
+            Te guardamos el turno {info.minutos_vencimiento} minutos para que mandes la seña.
+          </p>
+        </form>
+      </div>
+    </div>
+  );
+}
