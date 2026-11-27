@@ -1,0 +1,150 @@
+/* ===== Marca Villars Padel Club ===== */
+:root {
+  --azul: #0060d0;        /* azul cancha (principal) */
+  --noche: #061a47;       /* fondos */
+  --profundo: #03102e;    /* barras */
+  --lima: #b4f80a;        /* botones y llamados a la acción */
+  --blanco: #ffffff;
+  --texto-suave: #a9b8d9;
+  --linea: rgba(255, 255, 255, 0.1);
+  --tarjeta: #0b2560;
+  --alerta: #ffb547;
+  --peligro: #ff6b6b;
+  --radio: 14px;
+  --titulos: "Poppins", system-ui, sans-serif;
+  --cuerpo: "Inter", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--noche);
+  color: var(--blanco);
+  font-family: var(--cuerpo);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+a { color: inherit; }
+button { font: inherit; cursor: pointer; }
+input, select, textarea { font: inherit; }
+
+.contenedor { width: 100%; max-width: 560px; margin: 0 auto; padding: 0 16px; }
+.contenedor-ancho { width: 100%; max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+main { flex: 1; }
+
+/* Títulos: Poppins extra bold itálica */
+.titulo, h1, h2, h3 {
+  font-family: var(--titulos);
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  margin: 0;
+}
+
+/* ===== Barra superior ===== */
+.barra { background: var(--profundo); border-bottom: 1px solid var(--linea); position: sticky; top: 0; z-index: 20; }
+.barra .contenedor, .barra .contenedor-ancho { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 12px; }
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+.logo-pelota { width: 30px; height: 30px; flex: none; }
+.logo-texto { font-family: var(--titulos); font-weight: 800; font-style: italic; font-size: 17px; line-height: 1; text-transform: uppercase; }
+.logo-texto span { color: var(--lima); }
+.barra-link { font-size: 14px; color: var(--texto-suave); text-decoration: none; }
+
+/* ===== Portada ===== */
+.portada { padding: 28px 0 8px; }
+.portada h1 { font-size: 34px; }
+.portada h1 em { color: var(--lima); font-style: italic; }
+.portada p { color: var(--texto-suave); margin: 10px 0 0; }
+.datos-rapidos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.chip-dato { background: rgba(0, 96, 208, 0.25); border: 1px solid rgba(0, 96, 208, 0.6); border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+
+.aviso { margin-top: 16px; background: rgba(255, 181, 71, 0.12); border: 1px solid var(--alerta); color: #ffe2b3; padding: 10px 14px; border-radius: var(--radio); font-size: 14px; }
+
+/* ===== Tira de días ===== */
+.dias { display: flex; gap: 8px; overflow-x: auto; padding: 18px 16px 6px; margin: 0 -16px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.dias::-webkit-scrollbar { display: none; }
+.dia {
+  flex: none; width: 62px; padding: 10px 0; border-radius: var(--radio);
+  border: 1px solid var(--linea); background: var(--tarjeta); color: var(--blanco);
+  display: flex; flex-direction: column; align-items: center; gap: 2px; scroll-snap-align: start;
+}
+.dia small { font-size: 12px; text-transform: capitalize; color: var(--texto-suave); }
+.dia b { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 22px; }
+.dia[aria-pressed="true"] { background: var(--lima); color: var(--profundo); border-color: var(--lima); }
+.dia[aria-pressed="true"] small { color: var(--profundo); }
+
+.fecha-titulo { margin: 18px 0 10px; font-size: 15px; color: var(--texto-suave); font-family: var(--cuerpo); font-style: normal; font-weight: 600; }
+
+/* ===== Turnos ===== */
+.turnos { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.turno {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px 16px;
+}
+.turno-hora { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 22px; line-height: 1; }
+.turno-hora small { font-family: var(--cuerpo); font-style: normal; font-weight: 500; font-size: 14px; color: var(--texto-suave); }
+.turno-precio { font-size: 14px; color: var(--texto-suave); margin-top: 4px; }
+.turno.no-disponible { opacity: 0.55; }
+.turno.no-disponible .turno-hora { text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: rgba(255,255,255,.35); }
+.etiqueta { font-size: 13px; font-weight: 600; padding: 6px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: var(--texto-suave); white-space: nowrap; }
+.etiqueta.pendiente { background: rgba(255, 181, 71, 0.15); color: var(--alerta); }
+
+/* ===== Botones ===== */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border: 0; border-radius: 999px; padding: 12px 20px; font-weight: 700; text-decoration: none;
+  background: var(--lima); color: var(--profundo); min-height: 44px; white-space: nowrap;
+}
+.btn:active { transform: scale(0.98); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-bloque { width: 100%; }
+.btn-secundario { background: transparent; color: var(--blanco); border: 1px solid rgba(255,255,255,.35); }
+.btn-azul { background: var(--azul); color: var(--blanco); }
+.btn-peligro { background: transparent; color: var(--peligro); border: 1px solid var(--peligro); }
+.btn-chico { padding: 7px 14px; min-height: 34px; font-size: 14px; }
+.btn-whatsapp { background: #25d366; color: #05301a; }
+
+/* ===== Estados vacíos / carga ===== */
+.vacio { text-align: center; color: var(--texto-suave); padding: 36px 12px; border: 1px dashed var(--linea); border-radius: var(--radio); }
+.esqueleto { height: 74px; border-radius: var(--radio); background: linear-gradient(90deg, var(--tarjeta), #12306f, var(--tarjeta)); background-size: 200% 100%; animation: brillo 1.2s infinite; }
+@keyframes brillo { to { background-position: -200% 0; } }
+
+/* ===== Pie ===== */
+.pie { background: var(--profundo); border-top: 1px solid var(--linea); margin-top: 40px; padding: 24px 0 32px; font-size: 14px; color: var(--texto-suave); }
+.pie-redes { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.pie-redes a { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--blanco); background: var(--tarjeta); padding: 10px 14px; border-radius: 999px; border: 1px solid var(--linea); }
+.pie-redes svg { width: 18px; height: 18px; }
+
+/* ===== Formularios ===== */
+.campo { display: grid; gap: 6px; margin-bottom: 14px; }
+.campo label { font-size: 14px; font-weight: 600; }
+.campo input, .campo select, .campo textarea {
+  width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2);
+  background: var(--profundo); color: var(--blanco); font-size: 16px; min-height: 46px;
+}
+.campo input:focus, .campo select:focus, .campo textarea:focus { outline: 2px solid var(--lima); outline-offset: 1px; border-color: transparent; }
+.ayuda { font-size: 13px; color: var(--texto-suave); }
+.error { color: var(--peligro); font-size: 14px; margin: 0 0 12px; }
+
+/* ===== Hoja inferior (modal mobile) ===== */
+.fondo-modal { position: fixed; inset: 0; background: rgba(3, 16, 46, 0.75); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.hoja { background: var(--noche); width: 100%; max-width: 560px; border-radius: 22px 22px 0 0; border-top: 3px solid var(--lima); padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); max-height: 92dvh; overflow-y: auto; animation: subir .2s ease-out; }
+@media (min-width: 600px) { .fondo-modal { align-items: center; } .hoja { border-radius: 22px; } }
+@keyframes subir { from { transform: translateY(30px); opacity: 0; } }
+.hoja-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+.cerrar { background: none; border: 0; color: var(--texto-suave); font-size: 26px; line-height: 1; padding: 0 4px; }
+
+/* ===== Caja de info ===== */
+.caja { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 16px; }
+.caja + .caja { margin-top: 12px; }
+.fila { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.fila span:first-child { color: var(--texto-suave); }
+.fila b { text-align: right; }
+.separador { height: 1px; background: var(--linea); margin: 8px 0; }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
