@@ -44,6 +44,9 @@ export function Pie() {
           </a>
         </div>
         <p style={{ margin: 0 }}>{CLUB.textoPie}</p>
+        <p style={{ margin: "14px 0 0", fontSize: 12 }}>
+          <Link href="/admin" style={{ color: "var(--texto-suave)" }}>Acceso socios</Link>
+        </p>
       </div>
     </footer>
   );
