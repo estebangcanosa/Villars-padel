@@ -21,5 +21,5 @@ export const CLUB = {
   chips: ["Turnos de 1 h 30", "Cancha al aire libre", "Seña por transferencia"],
 
   // Pie
-  textoPie: "Cancha al aire libre en Villars, Buenos Aires. La manejamos entre vecinos.",
+  textoPie: "Villars Padel, un club de amigos.",
 };
