@@ -18,8 +18,18 @@ export default function Ingreso({ titulo, bajada, volverA }: { titulo: string; b
 
   async function conGoogle() {
     setError("");
-    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: urlVuelta() } });
-    if (error) setError(/not enabled|unsupported provider/i.test(error.message) ? "El ingreso con Google todavía no está activado. Usá email y contraseña." : error.message);
+    const noActivo = "El ingreso con Google todavía no está activado. Usá email y contraseña.";
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: urlVuelta(), skipBrowserRedirect: true },
+    });
+    if (error || !data.url) return setError(error && /not enabled|unsupported provider/i.test(error.message) ? noActivo : error?.message ?? noActivo);
+    // Antes de salir de la web, verifica que Google esté activado en Supabase
+    try {
+      const r = await fetch(data.url, { redirect: "manual" });
+      if (r.status === 400) return setError(noActivo);
+    } catch {}
+    location.href = data.url;
   }
 
   async function enviar(e: React.FormEvent) {
