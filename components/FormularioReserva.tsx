@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { fechaLarga, InfoPublica, pesos, Turno } from "@/lib/formato";
 import { guardarReservaLocal } from "@/lib/misReservas";
+import { datosDe, useSesion } from "@/lib/sesion";
 
 type Props = {
   turno: Turno;
@@ -20,6 +21,15 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
   const [celular, setCelular] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState("");
+  const { user } = useSesion();
+
+  // Si tiene cuenta, completa nombre y celular solos
+  useEffect(() => {
+    if (!user) return;
+    const d = datosDe(user);
+    setNombre((n) => n || d.nombre);
+    setCelular((c) => c || d.celular);
+  }, [user]);
 
   const sena = Math.min(info.sena, turno.precio);
 
@@ -39,6 +49,11 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
       return;
     }
     guardarReservaLocal(String(data));
+    if (user) {
+      const d = datosDe(user);
+      if (d.nombre !== nombre.trim() || d.celular !== celular.trim())
+        await supabase.auth.updateUser({ data: { nombre: nombre.trim(), celular: celular.trim() } });
+    }
     router.push(`/reserva/${data}`);
   }
 
@@ -78,6 +93,14 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
           </div>
 
           {error ? <p className="error" role="alert">{error}</p> : null}
+
+          {!user ? (
+            <p className="ayuda" style={{ marginTop: -4 }}>
+              No necesitás cuenta. Si querés guardar tu historial, <a href={`/ingresar?volver=/`} style={{ color: "var(--lima)" }}>ingresá</a>.
+            </p>
+          ) : (
+            <p className="ayuda" style={{ marginTop: -4 }}>La reserva queda guardada en tu cuenta ({user.email}).</p>
+          )}
 
           <button className="btn btn-bloque" disabled={enviando}>
             {enviando ? "Reservando…" : "Reservar y ver datos de pago"}

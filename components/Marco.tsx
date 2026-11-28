@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CLUB } from "@/lib/club";
+import MenuUsuario from "@/components/MenuUsuario";
 
 const WHATSAPP = CLUB.whatsapp;
 const INSTAGRAM = CLUB.instagram;
@@ -14,7 +15,7 @@ export function Barra({ derecha }: { derecha?: React.ReactNode }) {
             Villars <span>Padel</span> Club
           </span>
         </Link>
-        {derecha}
+        {derecha ?? <MenuUsuario />}
       </div>
     </header>
   );

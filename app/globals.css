@@ -218,3 +218,16 @@ main { flex: 1; }
 .dias-check label { display: inline-flex; gap: 4px; align-items: center; background: var(--profundo); border: 1px solid var(--linea); border-radius: 999px; padding: 6px 10px; font-size: 14px; }
 .campo input[type="time"], .campo input[type="date"] { color-scheme: dark; }
 .ok-msj { color: var(--lima); font-size: 14px; margin: 8px 0 0; }
+
+/* ===== Cuenta del cliente ===== */
+.btn-google { background: #fff; color: #1f1f1f; }
+.menu-usuario { position: relative; }
+.menu-usuario > .btn { padding-left: 6px; gap: 6px; max-width: 190px; }
+.avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--lima); color: var(--profundo); display: inline-grid; place-items: center; font-weight: 800; font-size: 13px; flex: none; }
+.menu-desplegable { position: absolute; right: 0; top: calc(100% + 8px); background: var(--profundo); border: 1px solid var(--linea); border-radius: var(--radio); min-width: 200px; padding: 6px; box-shadow: 0 12px 30px rgba(0,0,0,.4); display: grid; z-index: 40; }
+.menu-desplegable a, .menu-desplegable button { text-align: left; padding: 11px 12px; border-radius: 10px; text-decoration: none; color: var(--blanco); background: none; border: 0; font-size: 15px; }
+.menu-desplegable a:hover, .menu-desplegable button:hover { background: var(--tarjeta); }
+@media (max-width: 400px) {
+  .logo-texto { font-size: 15px; }
+  .barra .logo-texto .solo-ancho { display: none; }
+}

@@ -61,6 +61,8 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Dirección | Qué es |
 |---|---|
 | `/` | Portada: días, turnos libres/ocupados y formulario de reserva. Si el celular ya tiene una reserva activa, muestra un cartel para volver a verla. |
+| `/ingresar` | Ingreso de clientes y socios (Google o email + contraseña). Es opcional para reservar. |
+| `/mis-reservas` | Historial del cliente logueado y sus datos (nombre y celular). |
 | `/reserva/<código>` | La reserva del cliente: cuenta regresiva, datos para transferir, botón de WhatsApp, cancelar. Este link es único y secreto. |
 | `/admin` | Panel de socios: **Agenda** (día/semana) |
 | `/admin/fijos` | Turnos fijos semanales |
@@ -70,11 +72,21 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 ---
 
-## 3 bis. Cómo se usa el panel (`/admin`)
+## 3 bis. Cuentas de clientes (opcionales)
+
+- Arriba a la derecha hay un botón **Ingresar**. Con sesión iniciada muestra **Hola, <nombre>** y un menú: *Mis reservas*, *Reservar turno*, *Panel de socios* (sólo socios) y *Salir*.
+- Se puede reservar **con o sin cuenta**. Con cuenta, el nombre y el celular se completan solos y la reserva queda en *Mis reservas*.
+- Si alguien reservó sin cuenta y después ingresa desde el mismo celular, esas reservas se suman solas a su historial.
+- Los datos del cliente (nombre, celular) se guardan en su cuenta de Supabase Auth; se editan en *Mis reservas → Mis datos*.
+- **Límite de mails:** Supabase gratis manda pocos mails por hora (confirmaciones y "olvidé mi contraseña"). Por eso conviene activar **Google** (sin mails). Si se registran muchos con email, se puede conectar un servicio de mails gratis (ej. Resend) en *Authentication → Emails → SMTP Settings*.
+
+---
+
+## 3 ter. Cómo se usa el panel (`/admin`)
 
 **Entrar por primera vez**
 1. Otro socio te agrega en *Socios* con tu email (el primer socio se carga a mano, ver Puesta en marcha).
-2. Entrás a `/admin` → **Es mi primera vez** → tu email y una contraseña.
+2. Entrás a `/admin` → **Entrar con Google** (si está activado) o **No tengo cuenta: crear una** → tu email y una contraseña.
 3. Te llega un mail de confirmación: tocás el link y listo. Desde ahí entrás con email y contraseña.
 4. ¿Te olvidaste la contraseña? **Me olvidé la contraseña** y te llega un link por mail.
 
@@ -111,6 +123,11 @@ app/reserva/[codigo]/page.tsx  ← pantalla de la reserva (pago / cancelar)
 app/admin/                     ← pantallas del panel de socios
 components/admin/Panel.tsx     ← login del panel y pestañas
 lib/admin.ts                   ← funciones comunes del panel
+app/ingresar/page.tsx          ← ingreso de clientes
+app/mis-reservas/page.tsx      ← historial del cliente
+components/Ingreso.tsx         ← formulario de ingreso (Google / email)
+components/MenuUsuario.tsx     ← botón "Ingresar" / "Hola, …" de arriba
+lib/sesion.ts                  ← sesión del usuario
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono
@@ -156,7 +173,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 
 ### Ingreso con Google (opcional, recomendado)
 
-Así los socios entran con su cuenta de Google, sin contraseñas ni mails de confirmación. El email de Google tiene que estar en *Socios*.
+Así los clientes y los socios entran con su cuenta de Google, sin contraseñas ni mails de confirmación. El email de Google tiene que estar en *Socios*.
 
 **A. En Google (una sola vez, ~10 minutos)**
 1. Entrá a **https://console.cloud.google.com** con tu cuenta de Google y aceptá los términos.
@@ -191,6 +208,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 28/11/2026 | Cuentas opcionales para clientes (Google o email): saludo arriba, historial en *Mis reservas*, datos que se autocompletan. Se sigue pudiendo reservar sin cuenta. |
 | 27/11/2026 | Se agrega ingreso al panel con Google (opcional). Web publicada en `https://villars-padel.vercel.app`. |
 | 27/11/2026 | El link de la reserva se le muestra al cliente en pantalla y viaja dentro del mensaje de WhatsApp con el comprobante (no hay emails). |
 

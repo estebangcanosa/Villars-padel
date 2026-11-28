@@ -89,6 +89,10 @@ create table if not exists public.reservas (
   check (fin > inicio)
 );
 
+-- Cuenta del cliente (si reservó logueado). Vacío = reservó sin cuenta.
+alter table public.reservas add column if not exists user_id uuid;
+create index if not exists reservas_user_idx on public.reservas (user_id);
+
 -- *** LA REGLA CLAVE ***: dos reservas activas nunca se pueden superponer.
 -- La valida la base de datos, aunque dos personas reserven en el mismo segundo.
 do $$ begin
@@ -340,10 +344,10 @@ begin
     raise exception 'Uy, ese turno ya no está libre. Elegí otro.';
   end if;
 
-  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, vence_at)
+  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, vence_at, user_id)
   values ('cliente', 'pendiente', v_turno.inicio, v_turno.fin, v_nombre, v_cel,
           v_turno.precio, least(cfg.sena, v_turno.precio),
-          now() + make_interval(mins => cfg.minutos_vencimiento))
+          now() + make_interval(mins => cfg.minutos_vencimiento), auth.uid())
   returning codigo into v_codigo;
   return v_codigo;
 
@@ -784,3 +788,39 @@ begin
   perform cron.schedule('generar-fijos', '10 6 * * *', 'select public.generar_fijos()');
 exception when others then null;
 end $$;
+
+
+-- ---------------------------------------------------------------------
+-- 8. CUENTAS DE CLIENTES (opcionales)
+--    El nombre y el celular del cliente se guardan en su cuenta (Supabase Auth).
+--    Acá sólo se vinculan las reservas a la cuenta para mostrar el historial.
+-- ---------------------------------------------------------------------
+
+-- Historial de reservas de quien está logueado.
+create or replace function public.mis_reservas() returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(json_build_object(
+           'codigo', r.codigo,
+           'estado', case when r.estado = 'pendiente' and r.vence_at <= now() then 'vencida' else r.estado end,
+           'inicio', r.inicio, 'fin', r.fin, 'nombre', r.nombre,
+           'precio', r.precio, 'cobrado', r.cobrado)
+         order by r.inicio desc), '[]')
+    from public.reservas r
+   where auth.uid() is not null and r.user_id = auth.uid() and r.tipo = 'cliente'
+$$;
+
+-- Al iniciar sesión, suma a la cuenta las reservas hechas desde ese celular sin cuenta.
+-- Sólo se pueden reclamar con el código secreto de cada reserva (el del link).
+create or replace function public.reclamar_reservas(p_codigos uuid[]) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if auth.uid() is null then return 0; end if;
+  update public.reservas set user_id = auth.uid()
+   where codigo = any (p_codigos) and user_id is null and tipo = 'cliente';
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+grant execute on function public.mis_reservas(), public.reclamar_reservas(uuid[]) to authenticated;
+revoke execute on function public.mis_reservas(), public.reclamar_reservas(uuid[]) from public, anon;

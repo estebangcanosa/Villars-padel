@@ -100,7 +100,7 @@ export default function PaginaReserva() {
 
   return (
     <>
-      <Barra derecha={<Link href="/" className="barra-link">Ver turnos</Link>} />
+      <Barra />
       <main>
         <div className="contenedor" style={{ paddingTop: 24 }}>
           {cargando ? <div className="esqueleto" style={{ height: 200 }} /> : null}

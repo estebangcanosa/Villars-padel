@@ -22,7 +22,7 @@ export default function Socios() {
     setError(""); setOk("");
     try {
       await rpc("admin_agregar_socio", { p_email: email, p_nombre: nombre });
-      setOk(`Listo. Avisale a ${nombre || email} que entre a ${location.origin}/admin, toque “Es mi primera vez” y elija su contraseña con ese email.`);
+      setOk(`Listo. Avisale a ${nombre || email} que entre a ${location.origin}/admin, entre con Google o toque “No tengo cuenta: crear una” usando ese mismo email.`);
       setEmail(""); setNombre(""); cargar();
     } catch (err) { setError((err as Error).message); }
   }
