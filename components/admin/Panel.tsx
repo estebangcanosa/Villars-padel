@@ -13,6 +13,7 @@ export const useSocio = () => useContext(SocioCtx);
 
 const SECCIONES = [
   { href: "/admin", texto: "Agenda" },
+  { href: "/admin/ventas", texto: "Ventas" },
   { href: "/admin/fijos", texto: "Turnos fijos" },
   { href: "/admin/configuracion", texto: "Precios y horarios" },
   { href: "/admin/ingresos", texto: "Ingresos" },

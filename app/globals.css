@@ -238,3 +238,19 @@ main { flex: 1; }
 .cambio ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
 .cambio del { color: var(--peligro); text-decoration: line-through; }
 .cambio ins { color: var(--lima); text-decoration: none; }
+
+/* ===== Ventas ===== */
+.grilla-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.producto { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); overflow: hidden; display: flex; flex-direction: column; }
+.producto.en-carrito { border-color: var(--lima); }
+.producto.sin-stock { opacity: .45; }
+.producto-toque { background: none; border: 0; color: var(--blanco); text-align: left; padding: 12px; display: grid; gap: 2px; flex: 1; align-content: start; }
+.producto-toque b { font-size: 15px; line-height: 1.2; }
+.producto-toque span { font-weight: 700; color: var(--lima); }
+.producto-toque small { color: var(--texto-suave); font-size: 12px; }
+.producto-cant { display: flex; align-items: center; justify-content: space-between; background: var(--profundo); padding: 4px; }
+.producto-cant button { width: 36px; height: 32px; border-radius: 8px; border: 0; background: var(--lima); color: var(--profundo); font-size: 20px; font-weight: 800; line-height: 1; }
+.ticket { position: sticky; bottom: 0; background: var(--profundo); border: 2px solid var(--lima); border-radius: 18px 18px 0 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); margin: 16px -16px 0; z-index: 10; box-shadow: 0 -10px 30px rgba(0,0,0,.35); }
+.input-simple { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: var(--noche); color: var(--blanco); font-size: 16px; }
+.ticket { position: fixed; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 820px; max-height: 80dvh; overflow-y: auto; }
+.ticket-cerrado { display: flex; justify-content: space-between; align-items: center; width: 100%; color: var(--blanco); font: inherit; text-align: left; cursor: pointer; }

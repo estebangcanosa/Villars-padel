@@ -12,6 +12,7 @@ type Cambio = {
 const TABLAS: Record<string, string> = {
   reservas: "Reserva", pagos: "Cobro", configuracion: "Configuración", horarios: "Horario",
   tarifas: "Tarifa", turnos_fijos: "Turno fijo", admins: "Socio",
+  productos: "Producto", ventas: "Venta", movimientos_stock: "Stock",
 };
 const CAMPOS: Record<string, string> = {
   estado: "Estado", precio: "Precio", sena: "Seña", nombre: "Nombre", celular: "Celular", nota: "Nota", tipo: "Tipo",
@@ -20,9 +21,11 @@ const CAMPOS: Record<string, string> = {
   dias_anticipacion: "Días para reservar", minutos_vencimiento: "Minutos para pagar", horas_cancelacion: "Horas para cancelar",
   alias: "Alias", titular: "Titular", whatsapp: "WhatsApp", aviso: "Aviso", texto_cancelacion: "Texto de cancelación",
   abierto: "Abierto", apertura: "Apertura", cierre: "Cierre", dias: "Días", desde: "Desde", hasta: "Hasta",
-  activa: "Activa", activo: "Activo", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
+  activa: "Activa", activo: "Activo", categoria: "Categoría", stock: "Stock", stock_minimo: "Stock mínimo",
+  controla_stock: "Controla stock", cantidad: "Cantidad", motivo: "Motivo", quien: "Quién", total: "Total",
+  vendido_por: "Vendió", anulada_por: "Anulada por", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
 };
-const MONEDA = new Set(["precio", "sena", "monto", "precio_base"]);
+const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total"]);
 const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };
 
 function valor(campo: string, v: unknown): string {
@@ -55,7 +58,7 @@ export default function Cambios() {
         <h1>Cambios</h1>
         <select value={filtro} onChange={(e) => setFiltro(e.target.value)} className="btn btn-chico btn-secundario" aria-label="Filtrar">
           <option value="">Todo</option>
-          {Object.entries(TABLAS).map(([k, v]) => <option key={k} value={k}>{v}s</option>)}
+          {Object.entries(TABLAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </div>
       <p className="ayuda" style={{ marginTop: -8 }}>Todo lo que se modifica queda anotado acá solo: quién, cuándo y qué cambió. No se puede borrar.</p>

@@ -12,11 +12,19 @@ type Resumen = {
   deudas: { id: string; inicio: string; nombre: string; celular: string; falta: number }[];
 };
 
+type ResumenVentas = {
+  total: number; cantidad: number; por_metodo: Record<string, number>;
+  por_socio: { socio: string; total: number }[]; por_categoria: { categoria: string; total: number }[];
+  top: { nombre: string; cantidad: number; total: number }[]; stock_bajo: { nombre: string; stock: number }[];
+};
+const CATEG: Record<string, string> = { bebidas: "Bebidas", alimentos: "Alimentos", pelotas: "Pelotas", paletas: "Paletas", alquiler: "Alquiler", otros: "Otros" };
+
 const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
 export default function Ingresos() {
   const [mes, setMes] = useState<{ anio: number; mes: number } | null>(null);
   const [r, setR] = useState<Resumen | null>(null);
+  const [v, setV] = useState<ResumenVentas | null>(null);
 
   useEffect(() => {
     rpc<{ hoy: string }>("info_publica").then((i) => setMes({ anio: Number(i.hoy.slice(0, 4)), mes: Number(i.hoy.slice(5, 7)) }));
@@ -25,6 +33,8 @@ export default function Ingresos() {
     if (!mes) return;
     setR(null);
     rpc<Resumen>("admin_resumen_mes", { p_anio: mes.anio, p_mes: mes.mes }).then(setR).catch((e) => alert(e.message));
+    setV(null);
+    rpc<ResumenVentas>("admin_resumen_ventas", { p_anio: mes.anio, p_mes: mes.mes }).then(setV).catch(() => setV(null));
   }, [mes]);
 
   const mover = (n: number) => mes && setMes(() => {
@@ -46,7 +56,10 @@ export default function Ingresos() {
       {!r ? <div className="esqueleto" style={{ height: 300 }} /> : (
         <>
           <div className="tarjetas-num">
-            <div className="num grande"><small>Cobrado en el mes</small><b>{pesos(r.cobrado)}</b></div>
+            <div className="num grande">
+              <small>Total del mes (turnos + ventas)</small><b>{pesos(r.cobrado + (v?.total ?? 0))}</b>
+              <small>Turnos {pesos(r.cobrado)} · Ventas {pesos(v?.total ?? 0)}</small>
+            </div>
             <div className="num"><small>Reservas web y a mano</small><b>{pesos(r.cobrado_web)}</b></div>
             <div className="num"><small>Turnos fijos</small><b>{pesos(r.cobrado_fijos)}</b></div>
             <div className="num"><small>Falta cobrar (turnos ya jugados)</small><b style={{ color: r.por_cobrar ? "var(--peligro)" : undefined }}>{pesos(r.por_cobrar)}</b></div>
@@ -58,7 +71,7 @@ export default function Ingresos() {
           </div>
 
           <section className="seccion" style={{ marginTop: 24 }}>
-            <h2>Cómo se cobró</h2>
+            <h2>Turnos: cómo se cobró</h2>
             <div className="tarjetas-num">
               <div className="num"><small>Transferencia</small><b>{pesos(r.por_metodo.transferencia ?? 0)}</b></div>
               <div className="num"><small>Efectivo</small><b>{pesos(r.por_metodo.efectivo ?? 0)}</b></div>
@@ -74,6 +87,38 @@ export default function Ingresos() {
               </div>
             ) : null}
           </section>
+
+          {v ? (
+            <section className="seccion" style={{ marginTop: 24 }}>
+              <h2>Ventas (buffet y tienda)</h2>
+              <div className="tarjetas-num">
+                <div className="num"><small>Vendido ({v.cantidad} ventas)</small><b>{pesos(v.total)}</b></div>
+                <div className="num"><small>Efectivo</small><b>{pesos(v.por_metodo.efectivo ?? 0)}</b></div>
+                <div className="num"><small>Transferencia</small><b>{pesos(v.por_metodo.transferencia ?? 0)}</b></div>
+              </div>
+              {v.por_categoria.length ? (
+                <div className="caja" style={{ marginTop: 10 }}>
+                  <b>Por categoría</b>
+                  {v.por_categoria.map((c) => <div key={c.categoria} className="fila"><span>{CATEG[c.categoria] ?? c.categoria}</span><b>{pesos(c.total)}</b></div>)}
+                </div>
+              ) : null}
+              {v.top.length ? (
+                <div className="caja" style={{ marginTop: 10 }}>
+                  <b>Lo más vendido</b>
+                  {v.top.map((t) => <div key={t.nombre} className="fila"><span>{t.nombre} × {t.cantidad}</span><b>{pesos(t.total)}</b></div>)}
+                </div>
+              ) : null}
+              {v.por_socio.length ? (
+                <div className="caja" style={{ marginTop: 10 }}>
+                  <b>Quién vendió</b>
+                  {v.por_socio.map((x) => <div key={x.socio} className="fila"><span>{x.socio.split("@")[0]}</span><b>{pesos(x.total)}</b></div>)}
+                </div>
+              ) : null}
+              {v.stock_bajo.length ? (
+                <div className="aviso">Para reponer: {v.stock_bajo.map((x) => `${x.nombre} (${x.stock})`).join(", ")}</div>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="seccion" style={{ marginTop: 24 }}>
             <h2>Turnos jugados con saldo pendiente</h2>

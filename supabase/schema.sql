@@ -934,7 +934,8 @@ declare
   v_nuevo jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
   v_fila  jsonb := coalesce(v_nuevo, v_viejo);
   v_ignorar text[] := array['id','codigo','user_id','creada_at','creado_at','actualizado_at','confirmada_at',
-                            'cancelada_at','anulado_at','vence_at','reserva_id','turno_fijo_id'];
+                            'cancelada_at','anulado_at','anulada_at','vence_at','reserva_id','turno_fijo_id',
+                            'producto_id','venta_id'];
   v_detalle jsonb;
   v_quien text;
   v_ref text;
@@ -968,6 +969,10 @@ begin
     when 'tarifas' then v_fila ->> 'nombre'
     when 'turnos_fijos' then v_fila ->> 'nombre'
     when 'admins' then v_fila ->> 'email'
+    when 'productos' then v_fila ->> 'nombre'
+    when 'ventas' then 'Venta $' || (v_fila ->> 'total') || ' · ' || (v_fila ->> 'metodo')
+    when 'movimientos_stock' then (select nombre from public.productos where id = (v_fila ->> 'producto_id')::uuid)
+                                  || ' · ' || (v_fila ->> 'motivo')
     else 'Configuración'
   end;
 
@@ -1007,3 +1012,253 @@ insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
 select r.id, r.cobrado, 'otro', coalesce(r.confirmada_por, ''), 'Cobro cargado antes del registro de pagos'
   from public.reservas r
  where r.cobrado > 0 and not exists (select 1 from public.pagos p where p.reserva_id = r.id);
+
+
+-- ---------------------------------------------------------------------
+-- 10. VENTAS DEL BUFFET Y TIENDA (sólo socios)
+--     Productos con precio y stock, ventas con efectivo/transferencia,
+--     y cada movimiento de stock registrado.
+-- ---------------------------------------------------------------------
+create table if not exists public.productos (
+  id             uuid primary key default gen_random_uuid(),
+  nombre         text not null,
+  categoria      text not null default 'otros'
+                 check (categoria in ('bebidas', 'alimentos', 'pelotas', 'paletas', 'alquiler', 'otros')),
+  precio         int  not null default 0 check (precio >= 0),
+  controla_stock boolean not null default true,   -- false para alquileres y servicios
+  stock          int  not null default 0,
+  stock_minimo   int  not null default 0,         -- avisa cuando queda esto o menos
+  activo         boolean not null default true,
+  creado_at      timestamptz not null default now()
+);
+
+create table if not exists public.ventas (
+  id          uuid primary key default gen_random_uuid(),
+  creado_at   timestamptz not null default now(),
+  vendido_por text not null default '',
+  metodo      text not null check (metodo in ('efectivo', 'transferencia')),
+  total       int  not null check (total >= 0),
+  nota        text not null default '',
+  anulada_at  timestamptz,
+  anulada_por text
+);
+create index if not exists ventas_fecha_idx on public.ventas (creado_at desc);
+
+create table if not exists public.venta_items (
+  id          uuid primary key default gen_random_uuid(),
+  venta_id    uuid not null references public.ventas(id) on delete cascade,
+  producto_id uuid references public.productos(id) on delete set null,
+  nombre      text not null,                -- copia del nombre al momento de vender
+  cantidad    int  not null check (cantidad > 0),
+  precio_unit int  not null check (precio_unit >= 0),
+  subtotal    int  not null
+);
+create index if not exists venta_items_venta_idx on public.venta_items (venta_id);
+
+-- Historial de stock: ventas, ingresos de mercadería, ajustes (roturas, vencidos) y anulaciones.
+create table if not exists public.movimientos_stock (
+  id          uuid primary key default gen_random_uuid(),
+  producto_id uuid not null references public.productos(id) on delete cascade,
+  cantidad    int  not null,                -- + entra, - sale
+  motivo      text not null check (motivo in ('venta', 'ingreso', 'ajuste', 'anulacion', 'inicial')),
+  venta_id    uuid references public.ventas(id) on delete set null,
+  quien       text not null default '',
+  nota        text not null default '',
+  creado_at   timestamptz not null default now()
+);
+create index if not exists movimientos_producto_idx on public.movimientos_stock (producto_id, creado_at desc);
+
+-- Seguridad: sólo socios
+grant select, insert, update, delete on public.productos, public.ventas, public.venta_items, public.movimientos_stock to authenticated;
+revoke all on public.productos, public.ventas, public.venta_items, public.movimientos_stock from anon;
+do $$
+declare t text;
+begin
+  foreach t in array array['productos','ventas','venta_items','movimientos_stock'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists socios_todo on public.%I', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', t);
+  end loop;
+  -- Registro de cambios
+  foreach t in array array['productos','ventas','movimientos_stock'] loop
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+create or replace function public.admin_productos() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((select json_agg(row_to_json(p) order by p.activo desc, p.categoria, p.nombre)
+                     from public.productos p), '[]');
+end $$;
+
+-- Alta o edición. p = {id?, nombre, categoria, precio, controla_stock, stock_minimo, activo, stock_inicial?}
+-- El stock no se edita acá: se mueve con admin_mover_stock (así queda registrado).
+create or replace function public.admin_guardar_producto(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  v_id uuid := nullif(p ->> 'id', '')::uuid;
+  v_inicial int := coalesce(nullif(p ->> 'stock_inicial', '')::int, 0);
+begin
+  if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if coalesce((p ->> 'precio')::int, -1) < 0 then raise exception 'Poné un precio (0 o más).'; end if;
+  if v_id is null then
+    insert into public.productos (nombre, categoria, precio, controla_stock, stock_minimo, activo)
+    values (trim(p ->> 'nombre'), coalesce(p ->> 'categoria', 'otros'), (p ->> 'precio')::int,
+            coalesce((p ->> 'controla_stock')::boolean, true), coalesce(nullif(p ->> 'stock_minimo', '')::int, 0),
+            coalesce((p ->> 'activo')::boolean, true))
+    returning id into v_id;
+    if v_inicial <> 0 then
+      perform admin_mover_stock(v_id, v_inicial, 'inicial', 'Stock inicial');
+    end if;
+  else
+    update public.productos set
+      nombre = trim(p ->> 'nombre'), categoria = coalesce(p ->> 'categoria', categoria), precio = (p ->> 'precio')::int,
+      controla_stock = coalesce((p ->> 'controla_stock')::boolean, controla_stock),
+      stock_minimo = coalesce(nullif(p ->> 'stock_minimo', '')::int, stock_minimo),
+      activo = coalesce((p ->> 'activo')::boolean, activo)
+    where id = v_id;
+  end if;
+  return v_id;
+end $$;
+
+-- Ingreso de mercadería (+), ajuste (+/-, ej. rotura o vencido).
+create or replace function public.admin_mover_stock(p_producto uuid, p_cantidad int, p_motivo text, p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin();
+begin
+  if coalesce(p_cantidad, 0) = 0 then raise exception 'Poné una cantidad distinta de 0.'; end if;
+  if p_motivo not in ('ingreso', 'ajuste', 'inicial') then raise exception 'Motivo inválido.'; end if;
+  if p_motivo = 'ingreso' and p_cantidad < 0 then raise exception 'Un ingreso tiene que ser positivo. Para descontar usá "Ajuste".'; end if;
+  update public.productos set stock = stock + p_cantidad where id = p_producto;
+  if not found then raise exception 'No encontramos ese producto.'; end if;
+  insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota)
+  values (p_producto, p_cantidad, p_motivo, v_email, coalesce(trim(p_nota), ''));
+end $$;
+
+-- Registra una venta. p_items = [{producto_id, cantidad, precio_unit?}]  (precio_unit vacío = precio del producto)
+create or replace function public.admin_vender(p_items jsonb, p_metodo text, p_nota text default '') returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  v_venta uuid;
+  v_item jsonb;
+  v_prod public.productos;
+  v_cant int;
+  v_precio int;
+  v_total int := 0;
+begin
+  if p_metodo not in ('efectivo', 'transferencia') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Agregá al menos un producto.'; end if;
+
+  insert into public.ventas (vendido_por, metodo, total, nota) values (v_email, p_metodo, 0, coalesce(trim(p_nota), ''))
+  returning id into v_venta;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    select * into v_prod from public.productos where id = (v_item ->> 'producto_id')::uuid for update;
+    if not found then raise exception 'Un producto ya no existe. Actualizá la página.'; end if;
+    v_cant := (v_item ->> 'cantidad')::int;
+    if coalesce(v_cant, 0) <= 0 then raise exception 'Cantidad inválida para %.', v_prod.nombre; end if;
+    v_precio := coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio);
+    if v_precio < 0 then raise exception 'Precio inválido para %.', v_prod.nombre; end if;
+    if v_prod.controla_stock and v_prod.stock < v_cant then
+      raise exception 'No alcanza el stock de % (quedan %).', v_prod.nombre, v_prod.stock;
+    end if;
+
+    insert into public.venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, subtotal)
+    values (v_venta, v_prod.id, v_prod.nombre, v_cant, v_precio, v_cant * v_precio);
+    v_total := v_total + v_cant * v_precio;
+
+    if v_prod.controla_stock then
+      update public.productos set stock = stock - v_cant where id = v_prod.id;
+      insert into public.movimientos_stock (producto_id, cantidad, motivo, venta_id, quien)
+      values (v_prod.id, -v_cant, 'venta', v_venta, v_email);
+    end if;
+  end loop;
+
+  update public.ventas set total = v_total where id = v_venta;
+  return v_venta;
+end $$;
+
+-- Anula una venta y devuelve el stock. Queda registrada (no se borra).
+create or replace function public.admin_anular_venta(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); m record;
+begin
+  update public.ventas set anulada_at = now(), anulada_por = v_email where id = p_id and anulada_at is null;
+  if not found then raise exception 'Esa venta ya estaba anulada.'; end if;
+  for m in select producto_id, cantidad from public.movimientos_stock where venta_id = p_id and motivo = 'venta' loop
+    update public.productos set stock = stock - m.cantidad where id = m.producto_id;
+    insert into public.movimientos_stock (producto_id, cantidad, motivo, venta_id, quien, nota)
+    values (m.producto_id, -m.cantidad, 'anulacion', p_id, v_email, 'Venta anulada');
+  end loop;
+end $$;
+
+-- Ventas de un día (hora argentina), con sus productos.
+create or replace function public.admin_ventas_dia(p_fecha date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((
+    select json_agg(json_build_object(
+             'id', v.id, 'creado_at', v.creado_at, 'vendido_por', v.vendido_por, 'metodo', v.metodo,
+             'total', v.total, 'nota', v.nota, 'anulada_at', v.anulada_at, 'anulada_por', v.anulada_por,
+             'items', (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad,
+                                                         'precio_unit', i.precio_unit, 'subtotal', i.subtotal))
+                         from public.venta_items i where i.venta_id = v.id))
+           order by v.creado_at desc)
+      from public.ventas v
+     where (v.creado_at at time zone 'America/Argentina/Buenos_Aires')::date = p_fecha), '[]');
+end $$;
+
+-- Movimientos de stock de un producto (los últimos 50).
+create or replace function public.admin_movimientos(p_producto uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((select json_agg(row_to_json(m) order by m.creado_at desc) from (
+            select * from public.movimientos_stock where producto_id = p_producto
+             order by creado_at desc limit 50) m), '[]');
+end $$;
+
+-- Resumen de ventas del mes.
+create or replace function public.admin_resumen_ventas(p_anio int, p_mes int) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_desde timestamptz := instante_ar(make_date(p_anio, p_mes, 1), '00:00');
+  v_hasta timestamptz := instante_ar((make_date(p_anio, p_mes, 1) + interval '1 month')::date, '00:00');
+begin
+  perform exigir_admin();
+  return (
+    with v as (select * from public.ventas where creado_at >= v_desde and creado_at < v_hasta and anulada_at is null)
+    select json_build_object(
+      'total',      coalesce((select sum(total) from v), 0),
+      'cantidad',   (select count(*) from v),
+      'por_metodo', coalesce((select json_object_agg(metodo, t) from (select metodo, sum(total) t from v group by metodo) x), '{}'),
+      'por_socio',  coalesce((select json_agg(json_build_object('socio', vendido_por, 'total', t) order by t desc)
+                                from (select vendido_por, sum(total) t from v group by vendido_por) x), '[]'),
+      'por_categoria', coalesce((select json_agg(json_build_object('categoria', categoria, 'total', t) order by t desc) from (
+                                  select coalesce(p.categoria, 'otros') categoria, sum(i.subtotal) t
+                                    from v join public.venta_items i on i.venta_id = v.id
+                                    left join public.productos p on p.id = i.producto_id group by 1) x), '[]'),
+      'top',        coalesce((select json_agg(json_build_object('nombre', nombre, 'cantidad', c, 'total', t) order by c desc) from (
+                                  select i.nombre, sum(i.cantidad) c, sum(i.subtotal) t
+                                    from v join public.venta_items i on i.venta_id = v.id
+                                   group by i.nombre order by sum(i.cantidad) desc limit 5) x), '[]'),
+      'stock_bajo', coalesce((select json_agg(json_build_object('nombre', nombre, 'stock', stock) order by stock)
+                                from public.productos where activo and controla_stock and stock <= stock_minimo), '[]')));
+end $$;
+
+grant execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text),
+  public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
+  public.admin_resumen_ventas(int, int) to authenticated;
+revoke execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text),
+  public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
+  public.admin_resumen_ventas(int, int) from public, anon;

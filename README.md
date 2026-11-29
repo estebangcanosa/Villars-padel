@@ -109,6 +109,13 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 **Ingresos**: cobrado en el mes (web y fijos), **cuánto por transferencia y cuánto en efectivo**, **cuánto cobró cada socio**, lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, turnos gratis, cancelados, vencidos y bloqueados.
 
+**Ventas** (buffet y tienda, sólo socios):
+- **Vender**: tocás los productos (cada toque suma 1; con − y + ajustás), abajo aparece la barra con el total → **Ver y cobrar** → elegís **Efectivo** o **Transferencia** → **Cobrar**. Si hace falta, *cambiar precio* de un producto sólo para esa venta (ej. promo). Si no alcanza el stock, no deja vender.
+- **Historial**: ventas del día con total en efectivo y en transferencia, quién vendió y qué. **Anular venta** devuelve el stock (no se borra: queda tachada y en *Cambios*).
+- **Productos**: **+ Nuevo producto** (nombre, categoría, precio, stock inicial y "avisar con" N unidades). Para alquileres o servicios se destilda *Controlar stock*. Botón **Stock** → *Entró mercadería* (suma) o *Ajuste* (ej. −2 por roturas), con historial de movimientos. Un producto que ya no se vende se desactiva en *Editar* (no se borra, para no perder el historial).
+- Arriba avisa los productos con **stock bajo**.
+- En **Ingresos** se suman las ventas del mes: total, efectivo/transferencia, por categoría, lo más vendido, quién vendió y qué reponer.
+
 **Cambios**: registro automático de **todo** lo que se modifica (reservas, cobros, precios, horarios, tarifas, turnos fijos, socios): quién, cuándo y qué valor tenía antes y después. Lo escribe la base de datos sola; nadie lo puede editar ni borrar. Se puede filtrar por tipo. "cliente (web)" = lo hizo un cliente desde la web; "sistema" = algo automático (ej. una reserva que venció).
 
 **Socios**: agregar o quitar. Nadie se puede quitar a sí mismo.
@@ -124,7 +131,7 @@ app/globals.css                ← colores y estilos
 app/layout.tsx                 ← tipografías y título de la pestaña
 app/page.tsx                   ← portada
 app/reserva/[codigo]/page.tsx  ← pantalla de la reserva (pago / cancelar)
-app/admin/                     ← pantallas del panel de socios
+app/admin/                     ← pantallas del panel de socios (app/admin/ventas = buffet y tienda)
 components/admin/Panel.tsx     ← login del panel y pestañas
 lib/admin.ts                   ← funciones comunes del panel
 app/ingresar/page.tsx          ← ingreso de clientes
@@ -155,6 +162,9 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
 | `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`. |
 | `admins` | Emails de los socios que pueden entrar al panel. |
+| `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, stock, stock mínimo, si controla stock, activo. |
+| `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
+| `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
 | `pagos` | Cada cobro: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
 | `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida). Base para el bot de WhatsApp y la cerradura. |
@@ -216,6 +226,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 29/11/2026 | Sector de **Ventas** para socios: productos con stock, ventas en efectivo/transferencia, anulación, ingresos de mercadería y ajustes; resumen en Ingresos. |
 | 29/11/2026 | Cobros con monto libre, método (efectivo/transferencia) y socio que cobró; anulación de cobros; cambio de precio por reserva; reservas gratis desde el panel; registro de cambios automático (pestaña *Cambios*). Los cobros anteriores se migraron con método "otro". |
 | 28/11/2026 | Cuentas opcionales para clientes (Google o email): saludo arriba, historial en *Mis reservas*, datos que se autocompletan. Se sigue pudiendo reservar sin cuenta. |
 | 27/11/2026 | Se agrega ingreso al panel con Google (opcional). Web publicada en `https://villars-padel.vercel.app`. |
