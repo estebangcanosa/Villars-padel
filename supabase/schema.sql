@@ -131,6 +131,35 @@ create table if not exists public.eventos (
 );
 
 
+-- Cobros: cada pago de una reserva queda registrado con monto, método y quién lo cobró.
+-- reservas.cobrado es siempre la suma de los pagos no anulados.
+create table if not exists public.pagos (
+  id          uuid primary key default gen_random_uuid(),
+  reserva_id  uuid not null references public.reservas(id) on delete cascade,
+  monto       int  not null check (monto > 0),
+  metodo      text not null default 'transferencia' check (metodo in ('efectivo', 'transferencia', 'otro')),
+  cobrado_por text not null default '',
+  nota        text not null default '',
+  creado_at   timestamptz not null default now(),
+  anulado_at  timestamptz,
+  anulado_por text
+);
+create index if not exists pagos_reserva_idx on public.pagos (reserva_id);
+
+-- Registro de cambios: lo completa la base sola (no se puede editar ni borrar desde el panel).
+create table if not exists public.cambios (
+  id         bigint generated always as identity primary key,
+  creado_at  timestamptz not null default now(),
+  quien      text not null,          -- email del socio/cliente, "cliente (web)" o "sistema"
+  tabla      text not null,          -- reservas, pagos, configuracion, horarios, tarifas, turnos_fijos, admins
+  operacion  text not null,          -- alta | cambio | baja
+  registro   text not null default '',
+  referencia text not null default '', -- ej. "Ana · 29/11 19:30"
+  detalle    jsonb not null default '{}' -- campo: {antes, despues}
+);
+create index if not exists cambios_fecha_idx on public.cambios (creado_at desc);
+
+
 -- ---------------------------------------------------------------------
 -- 2. FUNCIONES AUXILIARES
 -- ---------------------------------------------------------------------
@@ -278,11 +307,16 @@ alter table public.eventos       enable row level security;
 do $$
 declare t text;
 begin
-  foreach t in array array['configuracion','horarios','tarifas','turnos_fijos','reservas','admins','eventos'] loop
+  foreach t in array array['configuracion','horarios','tarifas','turnos_fijos','reservas','admins','eventos','pagos'] loop
     execute format('drop policy if exists socios_todo on public.%I', t);
     execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', t);
   end loop;
 end $$;
+
+alter table public.pagos   enable row level security;
+alter table public.cambios enable row level security;
+drop policy if exists socios_leen on public.cambios;
+create policy socios_leen on public.cambios for select to authenticated using (public.es_admin());
 
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -435,7 +469,10 @@ create or replace function public.reserva_en(p_inicio timestamptz, p_fin timesta
 language sql stable security definer set search_path = public as $$
   select row_to_json(x) from (
     select r.id, r.codigo, r.tipo, r.estado, r.inicio, r.fin, r.nombre, r.celular, r.precio, r.sena,
-           r.cobrado, r.vence_at, r.nota, r.turno_fijo_id, r.creada_at, r.confirmada_por
+           r.cobrado, r.vence_at, r.nota, r.turno_fijo_id, r.creada_at, r.confirmada_por,
+           coalesce((select json_agg(json_build_object('id', p.id, 'monto', p.monto, 'metodo', p.metodo,
+                       'cobrado_por', p.cobrado_por, 'nota', p.nota, 'creado_at', p.creado_at) order by p.creado_at)
+                       from public.pagos p where p.reserva_id = r.id and p.anulado_at is null), '[]') as pagos
       from public.reservas r
      where tstzrange(r.inicio, r.fin, '[)') && tstzrange(p_inicio, p_fin, '[)')
        and (r.estado = 'confirmada' or (r.estado = 'pendiente' and r.vence_at > now()))
@@ -488,27 +525,70 @@ begin
       from generate_series(p_desde, p_desde + 6, interval '1 day') d);
 end $$;
 
-create or replace function public.admin_confirmar(p_id uuid, p_cobrado int default null) returns void
+drop function if exists public.admin_confirmar(uuid, int);
+drop function if exists public.admin_cobrar(uuid, int);
+drop function if exists public.admin_reservar(timestamptz, text, text, int);
+
+-- Recalcula el total cobrado de una reserva a partir de sus pagos.
+create or replace function public.recalcular_cobrado(p_reserva uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.reservas
+     set cobrado = coalesce((select sum(monto) from public.pagos where reserva_id = p_reserva and anulado_at is null), 0)
+   where id = p_reserva
+$$;
+
+-- Registra un cobro. p_metodo: efectivo | transferencia | otro
+create or replace function public.admin_registrar_pago(p_reserva uuid, p_monto int, p_metodo text, p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin();
+begin
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'otro') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if not exists (select 1 from public.reservas where id = p_reserva and tipo <> 'bloqueo') then
+    raise exception 'No encontramos esa reserva.';
+  end if;
+  insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+  values (p_reserva, p_monto, p_metodo, v_email, coalesce(trim(p_nota), ''));
+  perform recalcular_cobrado(p_reserva);
+end $$;
+
+-- Anula un cobro cargado por error (queda en el registro de cambios).
+create or replace function public.admin_anular_pago(p_pago uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_reserva uuid;
+begin
+  update public.pagos set anulado_at = now(), anulado_por = v_email
+   where id = p_pago and anulado_at is null
+  returning reserva_id into v_reserva;
+  if v_reserva is null then raise exception 'Ese cobro ya estaba anulado.'; end if;
+  perform recalcular_cobrado(v_reserva);
+end $$;
+
+-- Cambia el precio de una reserva (descuento, precio especial o 0 = gratis).
+create or replace function public.admin_cambiar_precio(p_id uuid, p_precio int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  if p_precio is null or p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
+  update public.reservas set precio = p_precio, sena = least(sena, p_precio) where id = p_id and tipo <> 'bloqueo';
+end $$;
+
+-- Confirma una reserva pendiente (o vencida, si el turno sigue libre) y registra el cobro si hubo.
+create or replace function public.admin_confirmar(p_id uuid, p_cobrado int default 0, p_metodo text default 'transferencia', p_nota text default '')
+returns void
 language plpgsql security definer set search_path = public as $$
 declare v_email text := exigir_admin();
 begin
   update public.reservas
-     set estado = 'confirmada', vence_at = null,
-         cobrado = coalesce(p_cobrado, greatest(cobrado, sena)),
-         confirmada_at = now(), confirmada_por = v_email
+     set estado = 'confirmada', vence_at = null, confirmada_at = now(), confirmada_por = v_email
    where id = p_id and estado in ('pendiente', 'vencida');
   if not found then raise exception 'Esa reserva ya no está pendiente.'; end if;
+  if coalesce(p_cobrado, 0) > 0 then
+    perform admin_registrar_pago(p_id, p_cobrado, p_metodo, p_nota);
+  end if;
 exception when exclusion_violation then
   raise exception 'No se puede: ese horario ya lo ocupó otra reserva.';
-end $$;
-
--- Registrar cuánto se cobró en total de un turno (ej. el resto en la cancha).
-create or replace function public.admin_cobrar(p_id uuid, p_cobrado int) returns void
-language plpgsql security definer set search_path = public as $$
-begin
-  perform exigir_admin();
-  if p_cobrado < 0 then raise exception 'El monto no puede ser negativo.'; end if;
-  update public.reservas set cobrado = p_cobrado where id = p_id;
 end $$;
 
 create or replace function public.admin_cancelar(p_id uuid) returns void
@@ -520,21 +600,30 @@ begin
 end $$;
 
 -- Reserva cargada a mano por un socio (alguien que llamó o escribió). Queda confirmada.
-create or replace function public.admin_reservar(p_inicio timestamptz, p_nombre text, p_celular text, p_cobrado int default 0)
+-- p_precio: vacío = precio normal del turno; 0 = gratis.
+create or replace function public.admin_reservar(p_inicio timestamptz, p_nombre text, p_celular text,
+                                                 p_precio int default null, p_cobrado int default 0,
+                                                 p_metodo text default 'efectivo', p_nota text default '')
 returns void
 language plpgsql security definer set search_path = public as $$
 declare
   v_email text := exigir_admin();
   v_turno record;
+  v_id uuid;
 begin
   select * into v_turno from turnos_del_dia((p_inicio at time zone 'America/Argentina/Buenos_Aires')::date) t
    where t.inicio = p_inicio;
   if not found then raise exception 'Ese horario no existe.'; end if;
   if coalesce(trim(p_nombre), '') = '' then raise exception 'Poné un nombre.'; end if;
-  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, cobrado,
+  if p_precio is not null and p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
+  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, nota,
                                confirmada_at, confirmada_por)
   values ('cliente', 'confirmada', v_turno.inicio, v_turno.fin, trim(p_nombre), normalizar_celular(p_celular),
-          v_turno.precio, 0, coalesce(p_cobrado, 0), now(), v_email);
+          coalesce(p_precio, v_turno.precio), 0, coalesce(trim(p_nota), ''), now(), v_email)
+  returning id into v_id;
+  if coalesce(p_cobrado, 0) > 0 then
+    perform admin_registrar_pago(v_id, p_cobrado, p_metodo);
+  end if;
 exception when exclusion_violation then
   raise exception 'Ese turno ya está ocupado.';
 end $$;
@@ -767,14 +856,22 @@ begin
       'bloqueados',       (select count(*) from public.reservas
                             where tipo = 'bloqueo' and estado = 'confirmada'
                               and inicio >= instante_ar(v_desde, '00:00') and inicio < instante_ar(v_hasta, '00:00')),
+      'por_metodo',       coalesce((select json_object_agg(metodo, total) from (
+                             select p.metodo, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
+                              where p.anulado_at is null group by p.metodo) x), '{}'),
+      'por_socio',        coalesce((select json_agg(json_build_object('socio', cobrado_por, 'total', total) order by total desc) from (
+                             select p.cobrado_por, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
+                              where p.anulado_at is null group by p.cobrado_por) x), '[]'),
+      'gratis',           (select count(*) from r where estado = 'confirmada' and precio = 0),
       'deudas',           coalesce((select json_agg(json_build_object('id', id, 'inicio', inicio, 'nombre', nombre, 'celular', celular, 'falta', precio - cobrado) order by inicio)
                                       from r where estado = 'confirmada' and inicio < now() and precio > cobrado), '[]'))
   );
 end $$;
 
 grant execute on function
-  public.es_admin(), public.admin_dia(date), public.admin_semana(date), public.admin_confirmar(uuid, int),
-  public.admin_cobrar(uuid, int), public.admin_cancelar(uuid), public.admin_reservar(timestamptz, text, text, int),
+  public.es_admin(), public.admin_dia(date), public.admin_semana(date), public.admin_confirmar(uuid, int, text, text),
+  public.admin_registrar_pago(uuid, int, text, text), public.admin_anular_pago(uuid), public.admin_cambiar_precio(uuid, int),
+  public.admin_cancelar(uuid), public.admin_reservar(timestamptz, text, text, int, int, text, text),
   public.admin_bloquear(timestamptz[], text), public.generar_fijos(int, uuid), public.admin_fijos(),
   public.admin_guardar_fijo(jsonb), public.admin_baja_fijo(uuid), public.admin_config(),
   public.admin_guardar_config(jsonb), public.admin_guardar_horarios(jsonb), public.admin_guardar_tarifa(jsonb),
@@ -824,3 +921,89 @@ end $$;
 
 grant execute on function public.mis_reservas(), public.reclamar_reservas(uuid[]) to authenticated;
 revoke execute on function public.mis_reservas(), public.reclamar_reservas(uuid[]) from public, anon;
+
+
+-- ---------------------------------------------------------------------
+-- 9. REGISTRO DE CAMBIOS (automático)
+--    Cada alta, cambio o baja en estas tablas queda anotado con quién y qué cambió.
+-- ---------------------------------------------------------------------
+create or replace function public.registrar_cambio() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_viejo jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
+  v_nuevo jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
+  v_fila  jsonb := coalesce(v_nuevo, v_viejo);
+  v_ignorar text[] := array['id','codigo','user_id','creada_at','creado_at','actualizado_at','confirmada_at',
+                            'cancelada_at','anulado_at','vence_at','reserva_id','turno_fijo_id'];
+  v_detalle jsonb;
+  v_quien text;
+  v_ref text;
+  k text;
+begin
+  -- En reservas, el total cobrado se ve en los pagos: no se repite acá.
+  if tg_table_name = 'reservas' then v_ignorar := v_ignorar || array['cobrado']; end if;
+
+  if tg_op = 'UPDATE' then
+    v_detalle := '{}';
+    for k in select jsonb_object_keys(v_nuevo) loop
+      continue when k = any (v_ignorar) or (v_viejo -> k) is not distinct from (v_nuevo -> k);
+      v_detalle := v_detalle || jsonb_build_object(k, jsonb_build_object('antes', v_viejo -> k, 'despues', v_nuevo -> k));
+    end loop;
+    if v_detalle = '{}' then return new; end if;
+  else
+    v_detalle := v_fila - v_ignorar;
+  end if;
+
+  v_quien := coalesce(nullif(auth.jwt() ->> 'email', ''),
+                      case when coalesce(auth.jwt() ->> 'role', '') = 'anon' then 'cliente (web)' else 'sistema' end);
+  -- Las reservas que vencen solas las libera el sistema, no quien estaba usando la web en ese momento.
+  if tg_table_name = 'reservas' and tg_op = 'UPDATE' and v_nuevo ->> 'estado' = 'vencida' then v_quien := 'sistema'; end if;
+
+  v_ref := case tg_table_name
+    when 'reservas' then (v_fila ->> 'nombre') || ' · ' ||
+                         to_char((v_fila ->> 'inicio')::timestamptz at time zone 'America/Argentina/Buenos_Aires', 'DD/MM HH24:MI')
+    when 'pagos' then (select r.nombre || ' · ' || to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'DD/MM HH24:MI')
+                         from public.reservas r where r.id = (v_fila ->> 'reserva_id')::uuid)
+    when 'horarios' then (array['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'])[(v_fila ->> 'dia')::int + 1]
+    when 'tarifas' then v_fila ->> 'nombre'
+    when 'turnos_fijos' then v_fila ->> 'nombre'
+    when 'admins' then v_fila ->> 'email'
+    else 'Configuración'
+  end;
+
+  insert into public.cambios (quien, tabla, operacion, registro, referencia, detalle)
+  values (v_quien, tg_table_name,
+          case tg_op when 'INSERT' then 'alta' when 'UPDATE' then 'cambio' else 'baja' end,
+          coalesce(v_fila ->> 'id', v_fila ->> 'dia', v_fila ->> 'email', ''), coalesce(v_ref, ''), v_detalle);
+  return coalesce(new, old);
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['reservas','pagos','configuracion','horarios','tarifas','turnos_fijos','admins'] loop
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+-- Lista de cambios para el panel (más nuevos primero). p_antes = para ver más viejos.
+create or replace function public.admin_cambios(p_antes bigint default null, p_limite int default 100) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((select json_agg(row_to_json(c) order by c.id desc) from (
+            select * from public.cambios
+             where p_antes is null or id < p_antes
+             order by id desc limit least(p_limite, 500)) c), '[]');
+end $$;
+
+grant execute on function public.admin_cambios(bigint, int) to authenticated;
+revoke execute on function public.admin_cambios(bigint, int) from anon;
+
+-- Migración: cobros anteriores a esta versión pasan a la tabla de pagos (método "otro").
+insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+select r.id, r.cobrado, 'otro', coalesce(r.confirmada_por, ''), 'Cobro cargado antes del registro de pagos'
+  from public.reservas r
+ where r.cobrado > 0 and not exists (select 1 from public.pagos p where p.reserva_id = r.id);

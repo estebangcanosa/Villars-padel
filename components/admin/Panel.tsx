@@ -17,6 +17,7 @@ const SECCIONES = [
   { href: "/admin/configuracion", texto: "Precios y horarios" },
   { href: "/admin/ingresos", texto: "Ingresos" },
   { href: "/admin/socios", texto: "Socios" },
+  { href: "/admin/cambios", texto: "Cambios" },
 ];
 
 type Estado = "cargando" | "fuera" | "no-socio" | "dentro" | "nueva-clave";

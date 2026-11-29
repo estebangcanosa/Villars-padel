@@ -93,11 +93,13 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 **Agenda** (lo de todos los días)
 - Arriba elegís **Día** o **Semana** y te movés con las flechas.
 - Colores: 🟧 esperando seña · 🟦 reserva confirmada · 🟩 turno fijo · rayado = bloqueado.
-- **Confirmar pago**: cuando llega el comprobante por WhatsApp. Pregunta cuánto transfirió (por defecto, la seña).
+- **Confirmar pago**: cuando llega el comprobante por WhatsApp. Se abre una hoja para poner **cuánto pagó** (por defecto, la seña; se puede poner otro monto o 0), **cómo** (transferencia o efectivo) y una nota.
 - **Avisar por WhatsApp**: le manda al cliente "tu turno quedó confirmado" con su link.
-- **Cobré el total**: cuando pagan el resto en la cancha. **Editar cobro** para poner otro monto.
+- **Registrar cobro**: cada vez que entra plata (ej. el resto en la cancha). Monto libre + efectivo/transferencia + nota. Queda guardado **quién lo cobró y cuándo**.
+- **Ver cobros**: lista de cobros de esa reserva. Si uno se cargó mal, **Anular** (no se borra: queda en *Cambios*).
+- **Cambiar precio**: otro monto para esa reserva (descuento, precio especial) o **0 = gratis**.
 - **Cancelar**: libera el turno. En un fijo dice **Liberar esta fecha** (sólo esa semana).
-- **+ Reserva**: cargar a mano a alguien que pidió por teléfono (queda confirmada).
+- **+ Reserva**: cargar a mano a alguien que pidió por teléfono, o un uso de socios. Se puede poner **otro precio** o tocar **Gratis**, cuánto pagó ya, cómo, y una nota (ej. "partido entre socios"). Queda confirmada.
 - **Bloquear**: tildá uno o varios turnos libres → *Bloquear* → escribí el motivo (lluvia, torneo, socios). O **Bloquear todo el día**. Para volver atrás: *Desbloquear*.
 - Abajo de todo, **Canceladas y vencidas**: si alguien pagó tarde y el turno sigue libre, *Confirmar igual*.
 
@@ -105,7 +107,9 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 **Precios y horarios**: precio, seña, tarifas especiales, horario de cada día, reglas (duración, días para reservar, minutos para pagar, horas para cancelar), alias, titular, WhatsApp, cartel de aviso y texto de cancelación. Cada bloque tiene su botón *Guardar*.
 
-**Ingresos**: cobrado en el mes (web y fijos), lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, cancelados, vencidos y bloqueados.
+**Ingresos**: cobrado en el mes (web y fijos), **cuánto por transferencia y cuánto en efectivo**, **cuánto cobró cada socio**, lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, turnos gratis, cancelados, vencidos y bloqueados.
+
+**Cambios**: registro automático de **todo** lo que se modifica (reservas, cobros, precios, horarios, tarifas, turnos fijos, socios): quién, cuándo y qué valor tenía antes y después. Lo escribe la base de datos sola; nadie lo puede editar ni borrar. Se puede filtrar por tipo. "cliente (web)" = lo hizo un cliente desde la web; "sistema" = algo automático (ej. una reserva que venció).
 
 **Socios**: agregar o quitar. Nadie se puede quitar a sí mismo.
 
@@ -139,7 +143,9 @@ supabase/schema.sql            ← TODA la base de datos (tablas, reglas, funcio
 
 ## 5. Base de datos (Supabase)
 
-Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor → Run**. Se puede volver a correr sin perder datos (por ejemplo, después de una actualización).
+Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor → Run**. Se puede volver a correr sin perder datos.
+
+> ⚠️ **Cada vez que se actualiza la web con cambios en la base, hay que volver a correr `schema.sql` en Supabase** (copiar el archivo de GitHub → SQL Editor → New query → pegar → Run). Si no, el panel puede dar errores como "Could not find the function".
 
 | Tabla | Para qué |
 |---|---|
@@ -149,6 +155,8 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
 | `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`. |
 | `admins` | Emails de los socios que pueden entrar al panel. |
+| `pagos` | Cada cobro: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
+| `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
 | `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida). Base para el bot de WhatsApp y la cerradura. |
 
 **Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`. Los socios logueados (tabla `admins`) ven y editan todo, siempre a través de funciones `admin_*` que primero verifican que seas socio.
@@ -208,6 +216,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 29/11/2026 | Cobros con monto libre, método (efectivo/transferencia) y socio que cobró; anulación de cobros; cambio de precio por reserva; reservas gratis desde el panel; registro de cambios automático (pestaña *Cambios*). Los cobros anteriores se migraron con método "otro". |
 | 28/11/2026 | Cuentas opcionales para clientes (Google o email): saludo arriba, historial en *Mis reservas*, datos que se autocompletan. Se sigue pudiendo reservar sin cuenta. |
 | 27/11/2026 | Se agrega ingreso al panel con Google (opcional). Web publicada en `https://villars-padel.vercel.app`. |
 | 27/11/2026 | El link de la reserva se le muestra al cliente en pantalla y viaja dentro del mensaje de WhatsApp con el comprobante (no hay emails). |

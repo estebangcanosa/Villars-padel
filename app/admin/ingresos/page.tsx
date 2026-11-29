@@ -7,7 +7,8 @@ import { celularLindo, fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib
 type Resumen = {
   cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number;
   turnos_jugados: number; turnos_reservados: number; turnos_fijos: number; cancelados: number; vencidos: number;
-  turnos_totales: number; bloqueados: number;
+  turnos_totales: number; bloqueados: number; gratis: number;
+  por_metodo: Record<string, number>; por_socio: { socio: string; total: number }[];
   deudas: { id: string; inicio: string; nombre: string; celular: string; falta: number }[];
 };
 
@@ -53,7 +54,26 @@ export default function Ingresos() {
             <div className="num"><small>Turnos jugados</small><b>{r.turnos_jugados}</b><small>Fijos agendados en el mes: {r.turnos_fijos}</small></div>
             <div className="num"><small>Cancelados / vencidos</small><b>{r.cancelados} / {r.vencidos}</b></div>
             <div className="num"><small>Bloqueados</small><b>{r.bloqueados}</b></div>
+            <div className="num"><small>Turnos gratis</small><b>{r.gratis}</b></div>
           </div>
+
+          <section className="seccion" style={{ marginTop: 24 }}>
+            <h2>Cómo se cobró</h2>
+            <div className="tarjetas-num">
+              <div className="num"><small>Transferencia</small><b>{pesos(r.por_metodo.transferencia ?? 0)}</b></div>
+              <div className="num"><small>Efectivo</small><b>{pesos(r.por_metodo.efectivo ?? 0)}</b></div>
+              {r.por_metodo.otro ? <div className="num"><small>Sin método (cobros viejos)</small><b>{pesos(r.por_metodo.otro)}</b></div> : null}
+            </div>
+            {r.por_socio.length ? (
+              <div className="caja" style={{ marginTop: 10 }}>
+                <b>Quién cobró</b>
+                {r.por_socio.map((s) => (
+                  <div key={s.socio} className="fila"><span>{s.socio ? s.socio.split("@")[0] : "Sin dato"}</span><b>{pesos(s.total)}</b></div>
+                ))}
+                <p className="ayuda" style={{ marginBottom: 0 }}>Útil para saber cuánta plata tiene cada socio (efectivo o en su cuenta).</p>
+              </div>
+            ) : null}
+          </section>
 
           <section className="seccion" style={{ marginTop: 24 }}>
             <h2>Turnos jugados con saldo pendiente</h2>
@@ -76,7 +96,7 @@ export default function Ingresos() {
                 })}
               </div>
             )}
-            <p className="ayuda">Para registrar un cobro, andá a la Agenda de ese día y tocá “Cobré el total”.</p>
+            <p className="ayuda">Para registrar un cobro, andá a la Agenda de ese día y tocá “Registrar cobro”.</p>
           </section>
         </>
       )}

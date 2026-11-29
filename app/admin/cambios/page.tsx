@@ -1,0 +1,98 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { rpc } from "@/lib/admin";
+import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
+
+type Cambio = {
+  id: number; creado_at: string; quien: string; tabla: string; operacion: "alta" | "cambio" | "baja";
+  registro: string; referencia: string; detalle: Record<string, unknown>;
+};
+
+const TABLAS: Record<string, string> = {
+  reservas: "Reserva", pagos: "Cobro", configuracion: "Configuración", horarios: "Horario",
+  tarifas: "Tarifa", turnos_fijos: "Turno fijo", admins: "Socio",
+};
+const CAMPOS: Record<string, string> = {
+  estado: "Estado", precio: "Precio", sena: "Seña", nombre: "Nombre", celular: "Celular", nota: "Nota", tipo: "Tipo",
+  inicio: "Inicio", fin: "Fin", monto: "Monto", metodo: "Método", cobrado_por: "Cobró", anulado_por: "Anulado por",
+  confirmada_por: "Confirmó", cancelada_por: "Canceló", precio_base: "Precio base", duracion_min: "Duración (min)",
+  dias_anticipacion: "Días para reservar", minutos_vencimiento: "Minutos para pagar", horas_cancelacion: "Horas para cancelar",
+  alias: "Alias", titular: "Titular", whatsapp: "WhatsApp", aviso: "Aviso", texto_cancelacion: "Texto de cancelación",
+  abierto: "Abierto", apertura: "Apertura", cierre: "Cierre", dias: "Días", desde: "Desde", hasta: "Hasta",
+  activa: "Activa", activo: "Activo", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
+};
+const MONEDA = new Set(["precio", "sena", "monto", "precio_base"]);
+const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };
+
+function valor(campo: string, v: unknown): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (MONEDA.has(campo) && typeof v === "number") return pesos(v);
+  if ((campo === "inicio" || campo === "fin") && typeof v === "string") return `${fechaCortaDeInstante(v)} ${horaDeInstante(v)}`;
+  if (typeof v === "boolean") return v ? "sí" : "no";
+  if (Array.isArray(v)) return v.join(", ");
+  if (typeof v === "string" && /^\d{2}:\d{2}:\d{2}$/.test(v)) return v.slice(0, 5);
+  return String(v);
+}
+
+export default function Cambios() {
+  const [cambios, setCambios] = useState<Cambio[] | null>(null);
+  const [hayMas, setHayMas] = useState(false);
+  const [filtro, setFiltro] = useState("");
+
+  async function cargar(antes?: number) {
+    const nuevos = await rpc<Cambio[]>("admin_cambios", { p_antes: antes ?? null, p_limite: 100 });
+    setCambios((c) => (antes ? [...(c ?? []), ...nuevos] : nuevos));
+    setHayMas(nuevos.length === 100);
+  }
+  useEffect(() => { cargar().catch((e) => alert(e.message)); }, []);
+
+  const visibles = (cambios ?? []).filter((c) => !filtro || c.tabla === filtro);
+
+  return (
+    <>
+      <div className="cabecera-admin">
+        <h1>Cambios</h1>
+        <select value={filtro} onChange={(e) => setFiltro(e.target.value)} className="btn btn-chico btn-secundario" aria-label="Filtrar">
+          <option value="">Todo</option>
+          {Object.entries(TABLAS).map(([k, v]) => <option key={k} value={k}>{v}s</option>)}
+        </select>
+      </div>
+      <p className="ayuda" style={{ marginTop: -8 }}>Todo lo que se modifica queda anotado acá solo: quién, cuándo y qué cambió. No se puede borrar.</p>
+
+      {cambios === null ? <div className="esqueleto" style={{ height: 300 }} /> : null}
+      {cambios && !visibles.length ? <div className="vacio">Todavía no hay cambios.</div> : null}
+
+      <div style={{ display: "grid", gap: 8 }}>
+        {visibles.map((c) => {
+          const campos = Object.entries(c.detalle).filter(([, v]) => c.operacion !== "alta" || (v !== null && v !== ""));
+          return (
+            <div key={c.id} className="cambio">
+              <div className="cambio-cabeza">
+                <span>{fechaCortaDeInstante(c.creado_at)} {horaDeInstante(c.creado_at)} · <b style={{ color: "var(--blanco)" }}>{c.quien.split("@")[0]}</b></span>
+                <span className="insignia">{OPERACION[c.operacion]}</span>
+              </div>
+              <div style={{ marginTop: 4 }}><b>{TABLAS[c.tabla] ?? c.tabla}</b>{c.referencia ? ` · ${c.referencia}` : ""}</div>
+              {c.operacion === "cambio" ? (
+                <ul>
+                  {campos.map(([k, v]) => {
+                    const d = v as { antes: unknown; despues: unknown };
+                    return <li key={k}>{CAMPOS[k] ?? k}: <del>{valor(k, d.antes)}</del> → <ins>{valor(k, d.despues)}</ins></li>;
+                  })}
+                </ul>
+              ) : (
+                <div className="mini" style={{ marginTop: 4 }}>
+                  {campos.filter(([k]) => !["fin", "tipo", "cancelada_por", "anulado_por"].includes(k)).slice(0, 6)
+                    .map(([k, v]) => `${CAMPOS[k] ?? k}: ${valor(k, v)}`).join(" · ")}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {hayMas ? (
+        <button className="btn btn-chico btn-secundario" style={{ marginTop: 16 }} onClick={() => cargar(cambios?.at(-1)?.id)}>Ver más viejos</button>
+      ) : null}
+    </>
+  );
+}

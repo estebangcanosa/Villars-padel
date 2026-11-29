@@ -231,3 +231,10 @@ main { flex: 1; }
   .logo-texto { font-size: 15px; }
   .barra .logo-texto .solo-ancho { display: none; }
 }
+.lista-pagos { margin-top: 8px; border-top: 1px solid var(--linea); }
+.pago { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--linea); font-size: 14px; }
+.cambio { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 14px; }
+.cambio-cabeza { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--texto-suave); }
+.cambio ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+.cambio del { color: var(--peligro); text-decoration: line-through; }
+.cambio ins { color: var(--lima); text-decoration: none; }

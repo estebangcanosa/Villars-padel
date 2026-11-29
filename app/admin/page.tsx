@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
-import { celularLindo, diaCorto, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias } from "@/lib/formato";
+import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias } from "@/lib/formato";
 
 type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null }[] };
 type DiaSemana = { fecha: string; turnos: { hora: string; estado: string; tipo: string | null; nombre: string | null; pagado: boolean | null }[] };
@@ -50,6 +50,7 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
   const [dia, setDia] = useState<Dia | null>(null);
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cargarEn, setCargarEn] = useState<TurnoAdmin | null>(null);
+  const [confirmarTarde, setConfirmarTarde] = useState<{ id: string; nombre: string } | null>(null);
   const [error, setError] = useState("");
 
   const cargar = useCallback(async () => {
@@ -124,10 +125,7 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
                 {h.cancelada_por ? <div className="mini">Canceló: {h.cancelada_por}</div> : null}
                 {h.estado === "vencida" ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
-                    <button className="btn btn-chico" onClick={() => {
-                      const m = prompt("Pagó tarde. ¿Cuánto cobraste?", String(sena));
-                      if (m !== null) hacer(() => rpc("admin_confirmar", { p_id: h.id, p_cobrado: Number(m) || 0 }));
-                    }}>Confirmar igual</button>
+                    <button className="btn btn-chico" onClick={() => setConfirmarTarde({ id: h.id, nombre: h.nombre })}>Confirmar igual</button>
                   </div>
                 ) : null}
               </div>
@@ -144,6 +142,20 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
             <button className="btn btn-chico" onClick={() => bloquear(elegidos)}>Bloquear</button>
           </span>
         </div>
+      ) : null}
+
+      {confirmarTarde ? (
+        <HojaCobro
+          titulo={`Confirmar a ${confirmarTarde.nombre}`}
+          bajada="Pagó tarde: se confirma si el turno sigue libre."
+          sugerido={sena}
+          permitirCero
+          onCerrar={() => setConfirmarTarde(null)}
+          onGuardar={async (monto, metodo, nota) => {
+            await rpc("admin_confirmar", { p_id: confirmarTarde.id, p_cobrado: monto, p_metodo: metodo, p_nota: nota });
+            setConfirmarTarde(null); cargar();
+          }}
+        />
       ) : null}
 
       {cargarEn ? <CargarReserva t={cargarEn} sena={sena} onCerrar={() => setCargarEn(null)} onListo={() => { setCargarEn(null); cargar(); }} /> : null}
@@ -195,10 +207,23 @@ function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer }: {
   );
 }
 
+const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", otro: "Otro" };
+
 function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
+  const [hoja, setHoja] = useState<"confirmar" | "cobrar" | null>(null);
+  const [verPagos, setVerPagos] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
-  const falta = r.precio - r.cobrado;
+  const falta = Math.max(0, r.precio - r.cobrado);
+  const gratis = r.precio === 0;
   const venceEn = r.vence_at ? Math.max(0, Math.round((new Date(r.vence_at).getTime() - Date.now()) / 60000)) : 0;
+
+  function cambiarPrecio() {
+    const m = prompt("Nuevo precio de este turno (0 = gratis):", String(r.precio));
+    if (m === null) return;
+    const n = Number(m.replace(/\D/g, ""));
+    if (Number.isNaN(n)) return alert("Poné sólo números.");
+    hacer(() => rpc("admin_cambiar_precio", { p_id: r.id, p_precio: n }));
+  }
 
   return (
     <>
@@ -206,37 +231,48 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         {r.estado === "pendiente" ? <span className="insignia pendiente">Esperando seña · vence en {venceEn} min</span> : null}
         {r.estado === "confirmada" && r.tipo === "fijo" ? <span className="insignia fijo">Fijo</span> : null}
         {r.estado === "confirmada" && r.tipo === "cliente" ? <span className="insignia cliente">Confirmada</span> : null}
+        {gratis ? <span className="insignia ok">Gratis</span> : null}
         <b>{r.nombre}</b>
         {r.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(r.celular)}</a> : celularLindo(r.celular)}</> : null}
       </div>
-      {r.estado === "confirmada" ? (
+      {r.nota ? <div className="mini" style={{ marginTop: 2 }}>📝 {r.nota}</div> : null}
+
+      {r.estado === "confirmada" && !gratis ? (
         <div className="mini" style={{ marginTop: 4 }}>
           {falta > 0
             ? <><span className="insignia debe">Falta {pesos(falta)}</span>Cobrado {pesos(r.cobrado)} de {pesos(r.precio)}</>
             : <><span className="insignia ok">Pagado</span>{pesos(r.cobrado)}</>}
+          {r.pagos?.length ? (
+            <button className="link" style={{ marginLeft: 8, fontSize: 13 }} onClick={() => setVerPagos(!verPagos)}>
+              {verPagos ? "Ocultar cobros" : `Ver cobros (${r.pagos.length})`}
+            </button>
+          ) : null}
         </div>
-      ) : (
-        <div className="mini" style={{ marginTop: 4 }}>Seña {pesos(r.sena)} · turno {pesos(r.precio)}</div>
-      )}
+      ) : null}
+      {r.estado === "pendiente" ? <div className="mini" style={{ marginTop: 4 }}>Seña {pesos(r.sena)} · turno {pesos(r.precio)}</div> : null}
+
+      {verPagos && r.pagos?.length ? (
+        <div className="lista-pagos">
+          {r.pagos.map((p) => (
+            <div key={p.id} className="pago">
+              <span>
+                <b>{pesos(p.monto)}</b> · {METODOS[p.metodo] ?? p.metodo}
+                <span className="mini" style={{ display: "block" }}>
+                  {p.cobrado_por.split("@")[0] || "—"} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
+                </span>
+              </span>
+              <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
+                if (confirm(`¿Anular el cobro de ${pesos(p.monto)}? Queda registrado en Cambios.`)) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
+              }}>Anular</button>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       <div className="acciones">
-        {r.estado === "pendiente" ? (
-          <button className="btn btn-chico" onClick={() => {
-            const m = prompt("¿Cuánto transfirió?", String(r.sena));
-            if (m !== null) hacer(() => rpc("admin_confirmar", { p_id: r.id, p_cobrado: Number(m) || 0 }));
-          }}>Confirmar pago</button>
-        ) : null}
-        {r.estado === "confirmada" && falta > 0 ? (
-          <button className="btn btn-chico" onClick={() => hacer(() => rpc("admin_cobrar", { p_id: r.id, p_cobrado: r.precio }))}>
-            Cobré el total
-          </button>
-        ) : null}
-        {r.estado === "confirmada" ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => {
-            const m = prompt("Total cobrado de este turno:", String(r.cobrado));
-            if (m !== null) hacer(() => rpc("admin_cobrar", { p_id: r.id, p_cobrado: Number(m) || 0 }));
-          }}>Editar cobro</button>
-        ) : null}
+        {r.estado === "pendiente" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
+        {r.estado === "confirmada" && falta > 0 ? <button className="btn btn-chico" onClick={() => setHoja("cobrar")}>Registrar cobro</button> : null}
+        <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button>
         {wa && r.estado === "confirmada" && r.tipo === "cliente" ? (
           <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
         ) : null}
@@ -245,20 +281,98 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           if (confirm(txt)) hacer(() => rpc("admin_cancelar", { p_id: r.id }));
         }}>{r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar"}</button>
       </div>
+
+      {hoja ? (
+        <HojaCobro
+          titulo={hoja === "confirmar" ? `Confirmar a ${r.nombre}` : `Cobro de ${r.nombre}`}
+          bajada={hoja === "confirmar" ? `Seña sugerida ${pesos(r.sena)} · turno ${pesos(r.precio)}` : `Falta ${pesos(falta)} de ${pesos(r.precio)}`}
+          sugerido={hoja === "confirmar" ? r.sena : falta}
+          metodoInicial={hoja === "confirmar" ? "transferencia" : "efectivo"}
+          permitirCero={hoja === "confirmar"}
+          onCerrar={() => setHoja(null)}
+          onGuardar={async (monto, metodo, nota) => {
+            if (hoja === "confirmar") await rpc("admin_confirmar", { p_id: r.id, p_cobrado: monto, p_metodo: metodo, p_nota: nota });
+            else await rpc("admin_registrar_pago", { p_reserva: r.id, p_monto: monto, p_metodo: metodo, p_nota: nota });
+            setHoja(null);
+            hacer(async () => {});
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+// Hoja para registrar un cobro: monto libre + efectivo/transferencia + nota.
+function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", permitirCero = false, onCerrar, onGuardar }: {
+  titulo: string; bajada?: string; sugerido: number; metodoInicial?: string; permitirCero?: boolean;
+  onCerrar: () => void; onGuardar: (monto: number, metodo: string, nota: string) => Promise<void>;
+}) {
+  const [monto, setMonto] = useState(String(sugerido));
+  const [metodo, setMetodo] = useState(metodoInicial);
+  const [nota, setNota] = useState("");
+  const [error, setError] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  async function guardar(e: React.FormEvent) {
+    e.preventDefault();
+    const n = Number(monto.replace(/\D/g, "")) || 0;
+    if (n <= 0 && !permitirCero) return setError("Poné un monto mayor a 0.");
+    setEnviando(true); setError("");
+    try { await onGuardar(n, metodo, nota); } catch (err) { setError((err as Error).message); setEnviando(false); }
+  }
+
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <form className="hoja" onClick={(e) => e.stopPropagation()} onSubmit={guardar}>
+        <div className="hoja-cabeza">
+          <div>
+            <h2 style={{ fontSize: 22 }}>{titulo}</h2>
+            {bajada ? <div className="ayuda" style={{ marginTop: 4 }}>{bajada}</div> : null}
+          </div>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <div className="campo">
+          <label htmlFor="hc-monto">Monto cobrado</label>
+          <input id="hc-monto" inputMode="numeric" value={monto} onChange={(e) => setMonto(e.target.value)} autoFocus />
+          {permitirCero ? <span className="ayuda">Poné 0 si confirmás sin cobrar nada todavía.</span> : null}
+        </div>
+        <div className="campo">
+          <label>Cómo pagó</label>
+          <div className="segmentado" role="group" aria-label="Método de pago" style={{ width: "fit-content" }}>
+            <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+            <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
+          </div>
+        </div>
+        <div className="campo">
+          <label htmlFor="hc-nota">Nota (opcional)</label>
+          <input id="hc-nota" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej. pagó la mitad cada uno" />
+        </div>
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-bloque" disabled={enviando}>{enviando ? "Guardando…" : "Guardar"}</button>
+        <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>Queda registrado quién lo cobró y cuándo.</p>
+      </form>
+    </div>
   );
 }
 
 function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: number; onCerrar: () => void; onListo: () => void }) {
   const [nombre, setNombre] = useState("");
   const [celular, setCelular] = useState("");
+  const [precio, setPrecio] = useState(String(t.precio));
   const [cobrado, setCobrado] = useState("0");
+  const [metodo, setMetodo] = useState("efectivo");
+  const [nota, setNota] = useState("");
   const [error, setError] = useState("");
+  const precioN = Number(precio.replace(/\D/g, "")) || 0;
+  const gratis = precioN === 0;
 
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await rpc("admin_reservar", { p_inicio: t.inicio, p_nombre: nombre, p_celular: celular, p_cobrado: Number(cobrado) || 0 });
+      await rpc("admin_reservar", {
+        p_inicio: t.inicio, p_nombre: nombre, p_celular: celular, p_precio: precioN,
+        p_cobrado: gratis ? 0 : Number(cobrado.replace(/\D/g, "")) || 0, p_metodo: metodo, p_nota: nota,
+      });
       onListo();
     } catch (err) { setError((err as Error).message); }
   }
@@ -270,17 +384,44 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
           <h2 style={{ fontSize: 22 }}>Cargar reserva · {t.hora}</h2>
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
         </div>
-        <p className="ayuda" style={{ marginTop: 0 }}>Para alguien que pidió por teléfono o WhatsApp. Queda confirmada.</p>
+        <p className="ayuda" style={{ marginTop: 0 }}>Para alguien que pidió por teléfono o WhatsApp, o un uso de socios. Queda confirmada.</p>
         <div className="campo"><label htmlFor="cr-n">Nombre</label><input id="cr-n" required value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
         <div className="campo"><label htmlFor="cr-c">Celular (opcional)</label><input id="cr-c" type="tel" value={celular} onChange={(e) => setCelular(e.target.value)} /></div>
         <div className="campo">
-          <label htmlFor="cr-p">¿Cuánto pagó ya?</label>
-          <select id="cr-p" value={cobrado} onChange={(e) => setCobrado(e.target.value)}>
-            <option value="0">Nada todavía</option>
-            <option value={String(sena)}>Seña ({pesos(sena)})</option>
-            <option value={String(t.precio)}>Todo ({pesos(t.precio)})</option>
-          </select>
+          <label htmlFor="cr-pr">Precio del turno</label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input id="cr-pr" inputMode="numeric" value={precio} onChange={(e) => setPrecio(e.target.value)} />
+            <button type="button" className={`btn btn-chico ${gratis ? "" : "btn-secundario"}`} onClick={() => setPrecio(gratis ? String(t.precio) : "0")}>
+              {gratis ? "✓ Gratis" : "Gratis"}
+            </button>
+          </div>
+          <span className="ayuda">Precio normal: {pesos(t.precio)}. Podés poner otro monto.</span>
         </div>
+        {!gratis ? (
+          <>
+            <div className="campo">
+              <label htmlFor="cr-p">¿Cuánto pagó ya?</label>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                {[0, Math.min(sena, precioN), precioN].filter((v, i, a) => a.indexOf(v) === i).map((v) => (
+                  <button key={v} type="button" className={`btn btn-chico ${Number(cobrado) === v ? "" : "btn-secundario"}`} onClick={() => setCobrado(String(v))}>
+                    {v === 0 ? "Nada" : v === precioN ? `Todo ${pesos(v)}` : `Seña ${pesos(v)}`}
+                  </button>
+                ))}
+              </div>
+              <input id="cr-p" inputMode="numeric" value={cobrado} onChange={(e) => setCobrado(e.target.value)} aria-label="Monto pagado" />
+            </div>
+            {Number(cobrado) > 0 ? (
+              <div className="campo">
+                <label>Cómo pagó</label>
+                <div className="segmentado" role="group" style={{ width: "fit-content" }}>
+                  <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+                  <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        <div className="campo"><label htmlFor="cr-nota">Nota (opcional)</label><input id="cr-nota" value={nota} onChange={(e) => setNota(e.target.value)} placeholder={gratis ? "Ej. turno de socios, torneo, invitado" : ""} /></div>
         {error ? <p className="error">{error}</p> : null}
         <button className="btn btn-bloque">Guardar reserva</button>
       </form>
