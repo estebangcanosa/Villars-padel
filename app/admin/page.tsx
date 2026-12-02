@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useSocio } from "@/components/admin/Panel";
 import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias } from "@/lib/formato";
 
@@ -210,6 +211,7 @@ function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer }: {
 const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", otro: "Otro" };
 
 function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
+  const { esSocio } = useSocio();
   const [hoja, setHoja] = useState<"confirmar" | "cobrar" | null>(null);
   const [verPagos, setVerPagos] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
@@ -261,9 +263,11 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
                   {p.cobrado_por.split("@")[0] || "—"} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
                 </span>
               </span>
-              <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
-                if (confirm(`¿Anular el cobro de ${pesos(p.monto)}? Queda registrado en Cambios.`)) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
-              }}>Anular</button>
+              {esSocio ? (
+                <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
+                  if (confirm(`¿Anular el cobro de ${pesos(p.monto)}? Queda registrado en Cambios.`)) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
+                }}>Anular</button>
+              ) : null}
             </div>
           ))}
         </div>
@@ -272,7 +276,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
       <div className="acciones">
         {r.estado === "pendiente" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
         {r.estado === "confirmada" && falta > 0 ? <button className="btn btn-chico" onClick={() => setHoja("cobrar")}>Registrar cobro</button> : null}
-        <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button>
+        {esSocio ? <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button> : null}
         {wa && r.estado === "confirmada" && r.tipo === "cliente" ? (
           <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
         ) : null}
@@ -356,6 +360,7 @@ function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", 
 }
 
 function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: number; onCerrar: () => void; onListo: () => void }) {
+  const { esSocio } = useSocio();
   const [nombre, setNombre] = useState("");
   const [celular, setCelular] = useState("");
   const [precio, setPrecio] = useState(String(t.precio));
@@ -387,6 +392,7 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
         <p className="ayuda" style={{ marginTop: 0 }}>Para alguien que pidió por teléfono o WhatsApp, o un uso de socios. Queda confirmada.</p>
         <div className="campo"><label htmlFor="cr-n">Nombre</label><input id="cr-n" required value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
         <div className="campo"><label htmlFor="cr-c">Celular (opcional)</label><input id="cr-c" type="tel" value={celular} onChange={(e) => setCelular(e.target.value)} /></div>
+        {esSocio ? (
         <div className="campo">
           <label htmlFor="cr-pr">Precio del turno</label>
           <div style={{ display: "flex", gap: 8 }}>
@@ -397,6 +403,7 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
           </div>
           <span className="ayuda">Precio normal: {pesos(t.precio)}. Podés poner otro monto.</span>
         </div>
+        ) : <p className="ayuda">Precio del turno: <b>{pesos(t.precio)}</b></p>}
         {!gratis ? (
           <>
             <div className="campo">

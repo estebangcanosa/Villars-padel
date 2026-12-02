@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { rpc } from "@/lib/admin";
+import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 
 type Producto = {
@@ -22,6 +23,7 @@ const CATEGORIAS: Record<string, string> = {
 const MOTIVOS: Record<string, string> = { venta: "Venta", ingreso: "Ingreso", ajuste: "Ajuste", anulacion: "Venta anulada", inicial: "Stock inicial" };
 
 export default function Ventas() {
+  const { esSocio } = useSocio();
   const [vista, setVista] = useState<"vender" | "historial" | "productos">("vender");
   const [productos, setProductos] = useState<Producto[] | null>(null);
   const cargarProductos = useCallback(() => rpc<Producto[]>("admin_productos").then(setProductos).catch((e) => alert(e.message)), []);
@@ -36,7 +38,7 @@ export default function Ventas() {
         <div className="segmentado" role="group" aria-label="Sección">
           <button aria-pressed={vista === "vender"} onClick={() => setVista("vender")}>Vender</button>
           <button aria-pressed={vista === "historial"} onClick={() => setVista("historial")}>Historial</button>
-          <button aria-pressed={vista === "productos"} onClick={() => setVista("productos")}>Productos</button>
+          {esSocio ? <button aria-pressed={vista === "productos"} onClick={() => setVista("productos")}>Productos</button> : null}
         </div>
       </div>
       {bajos.length && vista !== "historial" ? (
@@ -47,7 +49,7 @@ export default function Ventas() {
       {!productos ? <div className="esqueleto" style={{ height: 300 }} /> : null}
       {productos && vista === "vender" ? <Vender productos={productos} onVenta={cargarProductos} irAProductos={() => setVista("productos")} /> : null}
       {vista === "historial" ? <Historial onCambio={cargarProductos} /> : null}
-      {productos && vista === "productos" ? <Productos productos={productos} onCambio={cargarProductos} /> : null}
+      {productos && vista === "productos" && esSocio ? <Productos productos={productos} onCambio={cargarProductos} /> : null}
     </>
   );
 }
@@ -55,6 +57,7 @@ export default function Ventas() {
 /* ------------------------------ VENDER ------------------------------ */
 
 function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; onVenta: () => void; irAProductos: () => void }) {
+  const { esSocio } = useSocio();
   const [carrito, setCarrito] = useState<Record<string, number>>({});
   const [precios, setPrecios] = useState<Record<string, number>>({});
   const [metodo, setMetodo] = useState("efectivo");
@@ -106,7 +109,7 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
     return (
       <div className="vacio">
         Todavía no hay productos cargados.
-        <div style={{ marginTop: 12 }}><button className="btn" onClick={irAProductos}>Cargar productos</button></div>
+        {esSocio ? <div style={{ marginTop: 12 }}><button className="btn" onClick={irAProductos}>Cargar productos</button></div> : <div className="ayuda">Un socio los tiene que cargar.</div>}
       </div>
     );
   }
@@ -156,10 +159,12 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
             <div key={l.p.id} className="fila" style={{ alignItems: "center" }}>
               <span>{l.cantidad} × {l.p.nombre}</span>
               <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <button className="link" style={{ fontSize: 12 }} onClick={() => {
-                  const v = prompt(`Precio unitario de ${l.p.nombre}:`, String(l.precio));
-                  if (v !== null && !Number.isNaN(Number(v))) setPrecios((x) => ({ ...x, [l.p.id]: Number(v) }));
-                }}>{l.precio !== l.p.precio ? "precio especial" : "cambiar precio"}</button>
+                {esSocio ? (
+                  <button className="link" style={{ fontSize: 12 }} onClick={() => {
+                    const v = prompt(`Precio unitario de ${l.p.nombre}:`, String(l.precio));
+                    if (v !== null && !Number.isNaN(Number(v))) setPrecios((x) => ({ ...x, [l.p.id]: Number(v) }));
+                  }}>{l.precio !== l.p.precio ? "precio especial" : "cambiar precio"}</button>
+                ) : null}
                 <b>{pesos(l.subtotal)}</b>
               </span>
             </div>
@@ -186,6 +191,7 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
 /* ------------------------------ HISTORIAL ------------------------------ */
 
 function Historial({ onCambio }: { onCambio: () => void }) {
+  const { esSocio } = useSocio();
   const [fecha, setFecha] = useState("");
   const [ventas, setVentas] = useState<Venta[] | null>(null);
 
@@ -230,9 +236,9 @@ function Historial({ onCambio }: { onCambio: () => void }) {
             <div className="mini">{v.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}{v.nota ? ` · ${v.nota}` : ""}</div>
             {v.anulada_at ? (
               <div className="mini" style={{ color: "var(--peligro)", marginTop: 4 }}>Anulada por {v.anulada_por?.split("@")[0]}</div>
-            ) : (
+            ) : esSocio ? (
               <button className="link" style={{ color: "var(--peligro)", fontSize: 13, marginTop: 6 }} onClick={() => anular(v)}>Anular venta</button>
-            )}
+            ) : null}
           </div>
         ))}
       </div>

@@ -111,12 +111,16 @@ create unique index if not exists reservas_fijo_unico
 
 create index if not exists reservas_inicio_idx on public.reservas (inicio);
 
--- Socios que pueden entrar al panel.
+-- Equipo que puede entrar al panel. rol: 'socio' (todo) o 'empleado' (operación del día a día).
 create table if not exists public.admins (
   email     text primary key check (email = lower(email)),
   nombre    text not null default '',
   creado_at timestamptz not null default now()
 );
+alter table public.admins add column if not exists rol text not null default 'socio';
+do $$ begin
+  alter table public.admins add constraint admins_rol_valido check (rol in ('socio', 'empleado'));
+exception when duplicate_object then null; end $$;
 
 -- Registro de eventos. Preparado para el futuro bot de WhatsApp y la cerradura:
 -- un servicio externo puede leer los eventos sin procesar (procesado_at vacío)
@@ -172,10 +176,22 @@ language sql stable as $$ select (now() at time zone 'America/Argentina/Buenos_A
 create or replace function public.instante_ar(p_fecha date, p_hora time) returns timestamptz
 language sql immutable as $$ select (p_fecha + p_hora) at time zone 'America/Argentina/Buenos_Aires' $$;
 
--- ¿El usuario logueado es socio administrador?
+-- ¿El usuario logueado es parte del equipo (socio o empleado)?
 create or replace function public.es_admin() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.admins where email = lower(coalesce(auth.jwt() ->> 'email', '')))
+$$;
+
+-- ¿Es socio? (acceso total: stock, precios, equipo, números)
+create or replace function public.es_socio() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where email = lower(coalesce(auth.jwt() ->> 'email', '')) and rol = 'socio')
+$$;
+
+-- Rol del usuario logueado: 'socio', 'empleado' o null.
+create or replace function public.mi_rol() returns text
+language sql stable security definer set search_path = public as $$
+  select rol from public.admins where email = lower(coalesce(auth.jwt() ->> 'email', ''))
 $$;
 
 -- Precio de un turno según día y hora de inicio.
@@ -309,14 +325,14 @@ declare t text;
 begin
   foreach t in array array['configuracion','horarios','tarifas','turnos_fijos','reservas','admins','eventos','pagos'] loop
     execute format('drop policy if exists socios_todo on public.%I', t);
-    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
   end loop;
 end $$;
 
 alter table public.pagos   enable row level security;
 alter table public.cambios enable row level security;
 drop policy if exists socios_leen on public.cambios;
-create policy socios_leen on public.cambios for select to authenticated using (public.es_admin());
+create policy socios_leen on public.cambios for select to authenticated using (public.es_socio());
 
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -464,6 +480,14 @@ begin
   return lower(auth.jwt() ->> 'email');
 end $$;
 
+-- Para lo que sólo pueden hacer los socios (no empleados).
+create or replace function public.exigir_socio() returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not es_socio() then raise exception 'Esto lo puede hacer sólo un socio.'; end if;
+  return lower(auth.jwt() ->> 'email');
+end $$;
+
 -- Reserva activa (o bloqueo) que ocupa un horario, con todos sus datos.
 create or replace function public.reserva_en(p_inicio timestamptz, p_fin timestamptz) returns json
 language sql stable security definer set search_path = public as $$
@@ -556,7 +580,7 @@ end $$;
 -- Anula un cobro cargado por error (queda en el registro de cambios).
 create or replace function public.admin_anular_pago(p_pago uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_admin(); v_reserva uuid;
+declare v_email text := exigir_socio(); v_reserva uuid;
 begin
   update public.pagos set anulado_at = now(), anulado_por = v_email
    where id = p_pago and anulado_at is null
@@ -569,7 +593,7 @@ end $$;
 create or replace function public.admin_cambiar_precio(p_id uuid, p_precio int) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   if p_precio is null or p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
   update public.reservas set precio = p_precio, sena = least(sena, p_precio) where id = p_id and tipo <> 'bloqueo';
 end $$;
@@ -616,6 +640,9 @@ begin
   if not found then raise exception 'Ese horario no existe.'; end if;
   if coalesce(trim(p_nombre), '') = '' then raise exception 'Poné un nombre.'; end if;
   if p_precio is not null and p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
+  if p_precio is not null and p_precio <> v_turno.precio and not es_socio() then
+    raise exception 'Sólo un socio puede cargar reservas gratis o con otro precio.';
+  end if;
   insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, nota,
                                confirmada_at, confirmada_por)
   values ('cliente', 'confirmada', v_turno.inicio, v_turno.fin, trim(p_nombre), normalizar_celular(p_celular),
@@ -689,7 +716,7 @@ end $$;
 create or replace function public.admin_fijos() returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   return coalesce((select json_agg(row_to_json(f) order by f.dia, f.hora)
                      from public.turnos_fijos f where f.activo), '[]');
 end $$;
@@ -699,7 +726,7 @@ create or replace function public.admin_guardar_fijo(p jsonb) returns json
 language plpgsql security definer set search_path = public as $$
 declare v_id uuid := nullif(p ->> 'id', '')::uuid;
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
   if v_id is null then
     insert into public.turnos_fijos (dia, hora, nombre, celular, desde, hasta, precio)
@@ -723,7 +750,7 @@ end $$;
 create or replace function public.admin_baja_fijo(p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   update public.turnos_fijos set activo = false where id = p_id;
   delete from public.reservas where turno_fijo_id = p_id and inicio > now() and cobrado = 0;
 end $$;
@@ -732,7 +759,7 @@ end $$;
 create or replace function public.admin_config() returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   return json_build_object(
     'config', (select row_to_json(c) from public.configuracion c where id = 1),
     'horarios', (select json_agg(row_to_json(h) order by h.dia) from public.horarios h),
@@ -742,7 +769,7 @@ end $$;
 create or replace function public.admin_guardar_config(p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   update public.configuracion set
     precio_base         = coalesce((p ->> 'precio_base')::int, precio_base),
     sena                = coalesce((p ->> 'sena')::int, sena),
@@ -764,7 +791,7 @@ create or replace function public.admin_guardar_horarios(p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare h jsonb;
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   for h in select * from jsonb_array_elements(p) loop
     update public.horarios
        set abierto = (h ->> 'abierto')::boolean, apertura = (h ->> 'apertura')::time, cierre = (h ->> 'cierre')::time
@@ -777,7 +804,7 @@ create or replace function public.admin_guardar_tarifa(p jsonb) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_dias smallint[] := array(select jsonb_array_elements_text(p -> 'dias')::smallint);
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre a la tarifa.'; end if;
   if cardinality(v_dias) = 0 then raise exception 'Elegí al menos un día.'; end if;
   if nullif(p ->> 'id', '') is null then
@@ -795,7 +822,7 @@ end $$;
 create or replace function public.admin_borrar_tarifa(p_id bigint) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   delete from public.tarifas where id = p_id;
 end $$;
 
@@ -803,25 +830,39 @@ end $$;
 create or replace function public.admin_socios() returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   return coalesce((select json_agg(row_to_json(a) order by a.creado_at) from public.admins a), '[]');
 end $$;
 
-create or replace function public.admin_agregar_socio(p_email text, p_nombre text default '') returns void
+drop function if exists public.admin_agregar_socio(text, text);
+create or replace function public.admin_agregar_socio(p_email text, p_nombre text default '', p_rol text default 'socio') returns void
 language plpgsql security definer set search_path = public as $$
 declare v text := lower(trim(p_email));
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   if v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Ese email no parece válido.'; end if;
-  insert into public.admins (email, nombre) values (v, coalesce(trim(p_nombre), ''))
-  on conflict (email) do update set nombre = excluded.nombre;
+  if p_rol not in ('socio', 'empleado') then raise exception 'Elegí socio o empleado.'; end if;
+  insert into public.admins (email, nombre, rol) values (v, coalesce(trim(p_nombre), ''), p_rol)
+  on conflict (email) do update set nombre = excluded.nombre, rol = excluded.rol;
+end $$;
+
+create or replace function public.admin_cambiar_rol(p_email text, p_rol text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_yo text := exigir_socio();
+begin
+  if p_rol not in ('socio', 'empleado') then raise exception 'Elegí socio o empleado.'; end if;
+  if lower(p_email) = v_yo then raise exception 'No podés cambiar tu propio rol. Pedíselo a otro socio.'; end if;
+  update public.admins set rol = p_rol where email = lower(p_email);
 end $$;
 
 create or replace function public.admin_quitar_socio(p_email text) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_yo text := exigir_admin();
+declare v_yo text := exigir_socio();
 begin
   if lower(p_email) = v_yo then raise exception 'No te podés quitar a vos mismo. Pedíselo a otro socio.'; end if;
+  if (select count(*) from public.admins where rol = 'socio' and email <> lower(p_email)) = 0 then
+    raise exception 'Tiene que quedar al menos un socio.';
+  end if;
   delete from public.admins where email = lower(p_email);
 end $$;
 
@@ -833,7 +874,7 @@ declare
   v_hasta date := (make_date(p_anio, p_mes, 1) + interval '1 month')::date;
   v_turnos_totales int;
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   select count(*) into v_turnos_totales
     from generate_series(v_desde, v_hasta - 1, interval '1 day') d, lateral turnos_del_dia(d::date);
 
@@ -875,7 +916,8 @@ grant execute on function
   public.admin_bloquear(timestamptz[], text), public.generar_fijos(int, uuid), public.admin_fijos(),
   public.admin_guardar_fijo(jsonb), public.admin_baja_fijo(uuid), public.admin_config(),
   public.admin_guardar_config(jsonb), public.admin_guardar_horarios(jsonb), public.admin_guardar_tarifa(jsonb),
-  public.admin_borrar_tarifa(bigint), public.admin_socios(), public.admin_agregar_socio(text, text),
+  public.admin_borrar_tarifa(bigint), public.admin_socios(), public.admin_agregar_socio(text, text, text),
+  public.admin_cambiar_rol(text, text), public.mi_rol(), public.es_socio(),
   public.admin_quitar_socio(text), public.admin_resumen_mes(int, int)
 to authenticated;
 revoke execute on function public.generar_fijos(int, uuid) from public, anon;
@@ -997,7 +1039,7 @@ end $$;
 create or replace function public.admin_cambios(p_antes bigint default null, p_limite int default 100) returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   return coalesce((select json_agg(row_to_json(c) order by c.id desc) from (
             select * from public.cambios
              where p_antes is null or id < p_antes
@@ -1077,7 +1119,7 @@ begin
   foreach t in array array['productos','ventas','venta_items','movimientos_stock'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists socios_todo on public.%I', t);
-    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
   end loop;
   -- Registro de cambios
   foreach t in array array['productos','ventas','movimientos_stock'] loop
@@ -1100,7 +1142,7 @@ end $$;
 create or replace function public.admin_guardar_producto(p jsonb) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
-  v_email text := exigir_admin();
+  v_email text := exigir_socio();
   v_id uuid := nullif(p ->> 'id', '')::uuid;
   v_inicial int := coalesce(nullif(p ->> 'stock_inicial', '')::int, 0);
 begin
@@ -1130,7 +1172,7 @@ end $$;
 create or replace function public.admin_mover_stock(p_producto uuid, p_cantidad int, p_motivo text, p_nota text default '')
 returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_admin();
+declare v_email text := exigir_socio();
 begin
   if coalesce(p_cantidad, 0) = 0 then raise exception 'Poné una cantidad distinta de 0.'; end if;
   if p_motivo not in ('ingreso', 'ajuste', 'inicial') then raise exception 'Motivo inválido.'; end if;
@@ -1166,6 +1208,9 @@ begin
     if coalesce(v_cant, 0) <= 0 then raise exception 'Cantidad inválida para %.', v_prod.nombre; end if;
     v_precio := coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio);
     if v_precio < 0 then raise exception 'Precio inválido para %.', v_prod.nombre; end if;
+    if v_precio <> v_prod.precio and not es_socio() then
+      raise exception 'Sólo un socio puede cambiar el precio de %.', v_prod.nombre;
+    end if;
     if v_prod.controla_stock and v_prod.stock < v_cant then
       raise exception 'No alcanza el stock de % (quedan %).', v_prod.nombre, v_prod.stock;
     end if;
@@ -1188,7 +1233,7 @@ end $$;
 -- Anula una venta y devuelve el stock. Queda registrada (no se borra).
 create or replace function public.admin_anular_venta(p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_admin(); m record;
+declare v_email text := exigir_socio(); m record;
 begin
   update public.ventas set anulada_at = now(), anulada_por = v_email where id = p_id and anulada_at is null;
   if not found then raise exception 'Esa venta ya estaba anulada.'; end if;
@@ -1220,7 +1265,7 @@ end $$;
 create or replace function public.admin_movimientos(p_producto uuid) returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   return coalesce((select json_agg(row_to_json(m) order by m.creado_at desc) from (
             select * from public.movimientos_stock where producto_id = p_producto
              order by creado_at desc limit 50) m), '[]');
@@ -1233,7 +1278,7 @@ declare
   v_desde timestamptz := instante_ar(make_date(p_anio, p_mes, 1), '00:00');
   v_hasta timestamptz := instante_ar((make_date(p_anio, p_mes, 1) + interval '1 month')::date, '00:00');
 begin
-  perform exigir_admin();
+  perform exigir_socio();
   return (
     with v as (select * from public.ventas where creado_at >= v_desde and creado_at < v_hasta and anulada_at is null)
     select json_build_object(

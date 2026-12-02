@@ -46,7 +46,7 @@ export default function MenuUsuario() {
         <div className="menu-desplegable" role="menu">
           <Link href="/mis-reservas" role="menuitem" onClick={() => setAbierto(false)}>Mis reservas</Link>
           <Link href="/" role="menuitem" onClick={() => setAbierto(false)}>Reservar turno</Link>
-          {esSocio ? <Link href="/admin" role="menuitem" onClick={() => setAbierto(false)}>Panel de socios</Link> : null}
+          {esSocio ? <Link href="/admin" role="menuitem" onClick={() => setAbierto(false)}>Panel del club</Link> : null}
           <button role="menuitem" onClick={() => { setAbierto(false); supabase.auth.signOut(); }}>Salir</button>
         </div>
       ) : null}

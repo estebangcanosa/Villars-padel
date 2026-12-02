@@ -4,56 +4,104 @@ import { useCallback, useEffect, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 
-type Socio = { email: string; nombre: string; creado_at: string };
+type Miembro = { email: string; nombre: string; rol: "socio" | "empleado"; creado_at: string };
 
-export default function Socios() {
+export default function Equipo() {
   const { email: yo } = useSocio();
-  const [socios, setSocios] = useState<Socio[] | null>(null);
+  const [equipo, setEquipo] = useState<Miembro[] | null>(null);
   const [email, setEmail] = useState("");
   const [nombre, setNombre] = useState("");
+  const [rol, setRol] = useState<"socio" | "empleado">("empleado");
   const [error, setError] = useState("");
   const [ok, setOk] = useState("");
 
-  const cargar = useCallback(() => { rpc<Socio[]>("admin_socios").then(setSocios); }, []);
+  const cargar = useCallback(() => { rpc<Miembro[]>("admin_socios").then(setEquipo); }, []);
   useEffect(cargar, [cargar]);
 
   async function agregar(e: React.FormEvent) {
     e.preventDefault();
     setError(""); setOk("");
     try {
-      await rpc("admin_agregar_socio", { p_email: email, p_nombre: nombre });
-      setOk(`Listo. Avisale a ${nombre || email} que entre a ${location.origin}/admin, entre con Google o toque “No tengo cuenta: crear una” usando ese mismo email.`);
+      await rpc("admin_agregar_socio", { p_email: email, p_nombre: nombre, p_rol: rol });
+      setOk(`Listo. Avisale a ${nombre || email} que entre a ${location.origin}/admin con Google o tocando “No tengo cuenta: crear una” con ese mismo email.`);
       setEmail(""); setNombre(""); cargar();
     } catch (err) { setError((err as Error).message); }
   }
 
-  async function quitar(s: Socio) {
-    if (!confirm(`¿Quitarle el acceso al panel a ${s.nombre || s.email}?`)) return;
-    try { await rpc("admin_quitar_socio", { p_email: s.email }); cargar(); } catch (e) { alert((e as Error).message); }
+  async function quitar(m: Miembro) {
+    if (!confirm(`¿Quitarle el acceso al panel a ${m.nombre || m.email}?`)) return;
+    try { await rpc("admin_quitar_socio", { p_email: m.email }); cargar(); } catch (e) { alert((e as Error).message); }
   }
+
+  async function cambiarRol(m: Miembro) {
+    const nuevo = m.rol === "socio" ? "empleado" : "socio";
+    if (!confirm(`¿Pasar a ${m.nombre || m.email} a ${nuevo}?`)) return;
+    try { await rpc("admin_cambiar_rol", { p_email: m.email, p_rol: nuevo }); cargar(); } catch (e) { alert((e as Error).message); }
+  }
+
+  const grupos: { rol: Miembro["rol"]; titulo: string }[] = [
+    { rol: "socio", titulo: "Socios" },
+    { rol: "empleado", titulo: "Empleados" },
+  ];
 
   return (
     <>
-      <div className="cabecera-admin"><h1>Socios</h1></div>
-      <p className="ayuda" style={{ marginTop: -8 }}>Las personas de esta lista pueden entrar al panel y hacer todo.</p>
+      <div className="cabecera-admin"><h1>Equipo</h1></div>
 
-      <div style={{ display: "grid", gap: 8, marginBottom: 24 }}>
-        {socios === null ? <div className="esqueleto" /> : socios.map((s) => (
-          <div key={s.email} className="caja fila" style={{ alignItems: "center" }}>
-            <span>
-              <b style={{ color: "var(--blanco)" }}>{s.nombre || s.email.split("@")[0]}</b>
-              {s.email === yo ? <span className="insignia ok" style={{ marginLeft: 8 }}>Vos</span> : null}
-              <span className="mini" style={{ display: "block" }}>{s.email}</span>
-            </span>
-            {s.email !== yo ? <button className="btn btn-chico btn-peligro" onClick={() => quitar(s)}>Quitar</button> : null}
-          </div>
-        ))}
+      <div className="caja" style={{ marginBottom: 20 }}>
+        <div className="fila"><span><b style={{ color: "var(--blanco)" }}>Socio</b></span><span className="mini">Acceso total</span></div>
+        <div className="fila">
+          <span><b style={{ color: "var(--blanco)" }}>Empleado</b></span>
+          <span className="mini" style={{ textAlign: "right" }}>Agenda (confirmar, cobrar, cargar reservas, bloquear) y Ventas (vender, ver el día)</span>
+        </div>
+        <p className="ayuda" style={{ marginBottom: 0 }}>
+          Un empleado <b>no puede</b>: modificar stock ni productos, cambiar precios, cargar turnos gratis, anular cobros o ventas,
+          tocar horarios, tarifas o turnos fijos, ver Ingresos o Cambios, ni agregar gente al equipo.
+        </p>
       </div>
 
+      {equipo === null ? <div className="esqueleto" /> : grupos.map((g) => {
+        const lista = equipo.filter((m) => (m.rol ?? "socio") === g.rol);
+        return (
+          <section key={g.rol} style={{ marginBottom: 20 }}>
+            <h2 style={{ fontSize: 20, marginBottom: 8 }}>{g.titulo}</h2>
+            {!lista.length ? <div className="vacio" style={{ padding: 14 }}>Ninguno todavía.</div> : null}
+            <div style={{ display: "grid", gap: 8 }}>
+              {lista.map((m) => (
+                <div key={m.email} className="caja">
+                  <div className="fila" style={{ alignItems: "center" }}>
+                    <span>
+                      <b style={{ color: "var(--blanco)" }}>{m.nombre || m.email.split("@")[0]}</b>
+                      {m.email === yo ? <span className="insignia ok" style={{ marginLeft: 8 }}>Vos</span> : null}
+                      <span className="mini" style={{ display: "block" }}>{m.email}</span>
+                    </span>
+                  </div>
+                  {m.email !== yo ? (
+                    <div className="acciones" style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                      <button className="btn btn-chico btn-secundario" onClick={() => cambiarRol(m)}>
+                        Pasar a {m.rol === "socio" ? "empleado" : "socio"}
+                      </button>
+                      <button className="btn btn-chico btn-peligro" onClick={() => quitar(m)}>Quitar</button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+
       <form className="caja" onSubmit={agregar}>
-        <h2 style={{ fontSize: 20, marginBottom: 12 }}>Agregar socio</h2>
+        <h2 style={{ fontSize: 20, marginBottom: 12 }}>Agregar al equipo</h2>
         <div className="campo"><label htmlFor="s-e">Email</label><input id="s-e" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
         <div className="campo"><label htmlFor="s-n">Nombre</label><input id="s-n" value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
+        <div className="campo">
+          <label>Rol</label>
+          <div className="segmentado" role="group" aria-label="Rol" style={{ width: "fit-content" }}>
+            <button type="button" aria-pressed={rol === "empleado"} onClick={() => setRol("empleado")}>Empleado</button>
+            <button type="button" aria-pressed={rol === "socio"} onClick={() => setRol("socio")}>Socio</button>
+          </div>
+        </div>
         {error ? <p className="error">{error}</p> : null}
         {ok ? <p className="ok-msj" style={{ marginBottom: 12 }}>{ok}</p> : null}
         <button className="btn btn-chico">Agregar</button>

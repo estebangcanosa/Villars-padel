@@ -28,7 +28,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Texto que ve el cliente al cancelar (devolución de seña) | Panel → Precios y horarios · `configuracion` → `texto_cancelacion` | No |
 | Bloquear turnos (lluvia, torneo, socios) | Panel → Agenda | No |
 | Turnos fijos semanales | Panel → Turnos fijos | No |
-| Socios que entran al panel | Panel → Socios | No |
+| Socios y empleados que entran al panel | Panel → Equipo | No |
 | Títulos y textos de la portada, Instagram, texto del pie | `lib/club.ts` | Sí, textos |
 | Colores | `app/globals.css`, arriba de todo (`--azul`, `--noche`, `--profundo`, `--lima`) | Sí, 1 línea |
 | Tipografías | `app/layout.tsx` (link de Google Fonts) y `app/globals.css` (`--titulos`, `--cuerpo`) | Sí |
@@ -68,7 +68,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | `/admin/fijos` | Turnos fijos semanales |
 | `/admin/configuracion` | Precio, seña, tarifas, horarios, reglas, alias y textos |
 | `/admin/ingresos` | Resumen del mes y quién debe plata |
-| `/admin/socios` | Quién puede entrar al panel |
+| `/admin/socios` | **Equipo**: quién puede entrar al panel y con qué rol (socio o empleado) |
 
 ---
 
@@ -118,7 +118,20 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 **Cambios**: registro automático de **todo** lo que se modifica (reservas, cobros, precios, horarios, tarifas, turnos fijos, socios): quién, cuándo y qué valor tenía antes y después. Lo escribe la base de datos sola; nadie lo puede editar ni borrar. Se puede filtrar por tipo. "cliente (web)" = lo hizo un cliente desde la web; "sistema" = algo automático (ej. una reserva que venció).
 
-**Socios**: agregar o quitar. Nadie se puede quitar a sí mismo.
+**Equipo** (antes "Socios"): agregar gente como **Socio** o **Empleado**, cambiar el rol o quitarla. Nadie se puede quitar ni cambiar el rol a sí mismo, y siempre tiene que quedar al menos un socio.
+
+| Puede… | Socio | Empleado |
+|---|---|---|
+| Agenda: ver, confirmar pagos, registrar cobros, cancelar, bloquear, avisar por WhatsApp | ✅ | ✅ |
+| Cargar reservas a mano a precio normal | ✅ | ✅ |
+| Reservas gratis o con otro precio, cambiar precio de una reserva | ✅ | ❌ |
+| Anular cobros | ✅ | ❌ |
+| Ventas: vender y ver el historial del día | ✅ | ✅ |
+| Cambiar el precio de un producto en una venta, anular ventas | ✅ | ❌ |
+| Productos y stock (alta, edición, ingresos, ajustes) | ✅ | ❌ |
+| Turnos fijos, Precios y horarios, Ingresos, Cambios, Equipo | ✅ | ❌ |
+
+Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no sólo la pantalla: un empleado no puede saltearlas. Para cambiar qué puede hacer un empleado, en `supabase/schema.sql` se cambia `exigir_socio()` por `exigir_admin()` (o al revés) en la función correspondiente, y en `components/admin/Panel.tsx` la lista `SECCIONES` (`soloSocio`).
 
 ---
 
@@ -161,7 +174,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `tarifas` | Precios especiales: nombre, días, desde, hasta, precio, activa. |
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
 | `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`. |
-| `admins` | Emails de los socios que pueden entrar al panel. |
+| `admins` | Equipo que puede entrar al panel: email, nombre y **rol** (`socio` o `empleado`). |
 | `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, stock, stock mínimo, si controla stock, activo. |
 | `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
@@ -226,6 +239,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 02/12/2026 | Perfiles de acceso: **socio** (todo) y **empleado** (agenda y ventas, sin stock, precios, anulaciones, números ni equipo). Pestaña *Socios* pasa a llamarse *Equipo*. |
 | 29/11/2026 | Sector de **Ventas** para socios: productos con stock, ventas en efectivo/transferencia, anulación, ingresos de mercadería y ajustes; resumen en Ingresos. |
 | 29/11/2026 | Cobros con monto libre, método (efectivo/transferencia) y socio que cobró; anulación de cobros; cambio de precio por reserva; reservas gratis desde el panel; registro de cambios automático (pestaña *Cambios*). Los cobros anteriores se migraron con método "otro". |
 | 28/11/2026 | Cuentas opcionales para clientes (Google o email): saludo arriba, historial en *Mis reservas*, datos que se autocompletan. Se sigue pudiendo reservar sin cuenta. |
