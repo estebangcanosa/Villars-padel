@@ -216,7 +216,11 @@ supabase/schema.sql            ← TODA la base de datos (tablas, reglas, funcio
 
 Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor → Run**. Se puede volver a correr sin perder datos.
 
-> ⚠️ **Cada vez que se actualiza la web con cambios en la base, hay que volver a correr `schema.sql` en Supabase** (copiar el archivo de GitHub → SQL Editor → New query → pegar → Run). Si no, el panel puede dar errores como "Could not find the function".
+> ✅ **Las actualizaciones de la base se aplican solas.** El proyecto de Supabase (*supabase-aureolin-ribbon*, organización *Villars*) está conectado a GitHub en **Project Settings → Integrations → GitHub** con *Deploy to production* en la rama `main`. Cada archivo nuevo en `supabase/migrations/` se aplica una sola vez, en orden, cuando llega a `main`. Para ver si se aplicó: en Supabase, **Database → Migrations** (o el estado de la integración en GitHub, en el commit).
+>
+> **Cómo se trabaja:** `supabase/schema.sql` es la foto completa de la base (sirve para instalar de cero a mano). Cada cambio en la base se agrega **además** como un archivo nuevo `supabase/migrations/AAAAMMDDHHMMSS_descripcion.sql`. Nunca se editan migraciones ya aplicadas.
+>
+> **Plan B (a mano):** copiar `supabase/schema.sql` → Supabase → SQL Editor → New query → pegar → Run. Se puede correr las veces que haga falta sin perder datos.
 
 | Tabla | Para qué |
 |---|---|
@@ -308,6 +312,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 03/12/2026 | **Actualización automática de la base**: integración GitHub de Supabase con *Deploy to production* (rama `main`) sobre `supabase/migrations/`. La primera migración es el esquema completo (idempotente). Se descarta el GitHub Action con contraseña. |
 | 03/12/2026 | **Cambiar fecha/hora de una reserva** (sólo socios): mueve la misma reserva a otro turno libre, con sus cobros; guarda el horario original (`inicio_original`) para que los turnos fijos no se regeneren; evento `reserva_reprogramada` para integraciones. |
 | 02/12/2026 | **Estadísticas y reportes** para socios. Decisiones: "no se presentó" se cuenta aparte (ingreso = seña retenida); cancelación por **lluvia** devuelve la seña y hay "Suspender por lluvia"; **torneo** y **cancha abierta** son bloqueos que cuentan como uso; sin distinción diurno/nocturno; buffet aparte; efectivo en la **caja** de quien cobra y transferencias a la **cuenta**; **liquidaciones** de caja para socios y empleados; **celular obligatorio** en fijos y reservas a mano; costos fijos por tramos; montos con formato `$ 20.000`. |
 | 02/12/2026 | **No vino (ausente)**: se retiene la seña y no se reclama el resto. **Cancelar con devolución o retención** de lo cobrado; devoluciones registradas como pagos negativos (sólo socios). Ingresos muestra ausentes, señas retenidas y devoluciones. |

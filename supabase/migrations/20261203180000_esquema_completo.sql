@@ -1,0 +1,2133 @@
+-- =====================================================================
+--  VILLARS PADEL CLUB · Base de datos (Supabase / Postgres)
+--  Migración aplicada automáticamente por la integración GitHub de Supabase.
+--  Es una copia de supabase/schema.sql: se puede aplicar sobre una base existente sin borrar datos.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- 1. TABLAS
+-- ---------------------------------------------------------------------
+
+-- Configuración general (una sola fila). Se edita desde el panel.
+create table if not exists public.configuracion (
+  id                  int primary key default 1 check (id = 1),
+  duracion_min        int  not null default 90  check (duracion_min between 30 and 240),
+  dias_anticipacion   int  not null default 6   check (dias_anticipacion between 0 and 60),
+  minutos_vencimiento int  not null default 30  check (minutos_vencimiento between 5 and 1440),
+  horas_cancelacion   int  not null default 24  check (horas_cancelacion between 0 and 168),
+  precio_base         int  not null default 30000 check (precio_base >= 0),
+  sena                int  not null default 10000 check (sena >= 0),
+  alias               text not null default 'villars.padel',
+  titular             text not null default 'Esteban Canosa',
+  whatsapp            text not null default '5491176585684',
+  instagram           text not null default 'villarspadelclub',
+  aviso               text not null default '',   -- cartel opcional arriba de los turnos ("Hoy llueve, cerramos")
+  texto_cancelacion   text not null default 'Si cancelás con más de 24 h de anticipación te devolvemos la seña. Escribinos por WhatsApp.',
+  actualizado_at      timestamptz not null default now()
+);
+insert into public.configuracion (id) values (1) on conflict (id) do nothing;
+
+-- Horario de cada día de la semana (0 = domingo ... 6 = sábado).
+-- Si "cierre" es menor o igual que "apertura" se toma como del día siguiente (ej. 00:00 = medianoche).
+create table if not exists public.horarios (
+  dia      smallint primary key check (dia between 0 and 6),
+  abierto  boolean not null default true,
+  apertura time    not null default '09:00',
+  cierre   time    not null default '00:00'
+);
+insert into public.horarios (dia) select g from generate_series(0, 6) g on conflict (dia) do nothing;
+
+-- Tarifas especiales por día y franja. Si ninguna aplica, se usa configuracion.precio_base.
+-- Si se superponen, gana la creada más recientemente.
+create table if not exists public.tarifas (
+  id        bigint generated always as identity primary key,
+  nombre    text     not null,                       -- ej. "Nocturno", "Fin de semana"
+  dias      smallint[] not null default '{0,1,2,3,4,5,6}',
+  desde     time     not null,                       -- hora de inicio del turno, incluida
+  hasta     time     not null,                       -- excluida; 00:00 = hasta el final del día
+  precio    int      not null check (precio >= 0),
+  activa    boolean  not null default true,
+  creada_at timestamptz not null default now()
+);
+
+-- Turnos fijos semanales (ej. "todos los martes 20:30, Juan").
+create table if not exists public.turnos_fijos (
+  id        uuid primary key default gen_random_uuid(),
+  dia       smallint not null check (dia between 0 and 6),
+  hora      time     not null,
+  nombre    text     not null,
+  celular   text     not null default '',
+  desde     date     not null default current_date,
+  hasta     date,
+  precio    int      check (precio >= 0),            -- vacío = tarifa normal
+  activo    boolean  not null default true,
+  creado_at timestamptz not null default now()
+);
+
+-- Reservas, turnos fijos generados y bloqueos: todo vive acá,
+-- así la regla "no se pisan dos turnos" vale para todo.
+create table if not exists public.reservas (
+  id             uuid primary key default gen_random_uuid(),
+  codigo         uuid not null unique default gen_random_uuid(),   -- va en el link del cliente
+  tipo           text not null default 'cliente' check (tipo in ('cliente', 'fijo', 'bloqueo')),
+  estado         text not null default 'pendiente',   -- pendiente | confirmada | cancelada | vencida | ausente (no vino)
+  inicio         timestamptz not null,
+  fin            timestamptz not null,
+  nombre         text not null,
+  celular        text not null default '',
+  precio         int  not null default 0,
+  sena           int  not null default 0,
+  cobrado        int  not null default 0,            -- lo que efectivamente entró
+  vence_at       timestamptz,                         -- sólo para pendientes
+  turno_fijo_id  uuid references public.turnos_fijos(id) on delete set null,
+  nota           text not null default '',
+  creada_at      timestamptz not null default now(),
+  confirmada_at  timestamptz,
+  confirmada_por text,
+  cancelada_at   timestamptz,
+  cancelada_por  text,
+  check (fin > inicio)
+);
+
+alter table public.reservas drop constraint if exists reservas_estado_check;
+alter table public.reservas add constraint reservas_estado_check
+  check (estado in ('pendiente', 'confirmada', 'cancelada', 'vencida', 'ausente'));
+
+-- Motivo: de una cancelación (lluvia, cliente, club, otro) o de un bloqueo (lluvia, torneo, cancha_abierta, socios, otro).
+alter table public.reservas add column if not exists motivo text;
+alter table public.reservas drop constraint if exists reservas_motivo_check;
+alter table public.reservas add constraint reservas_motivo_check
+  check (motivo is null or motivo in ('lluvia', 'cliente', 'club', 'otro', 'torneo', 'cancha_abierta', 'socios'));
+
+-- Cuenta del cliente (si reservó logueado). Vacío = reservó sin cuenta.
+alter table public.reservas add column if not exists user_id uuid;
+-- Si la reserva se cambió de fecha/hora: el horario en que estaba originalmente (para turnos fijos).
+alter table public.reservas add column if not exists inicio_original timestamptz;
+create index if not exists reservas_user_idx on public.reservas (user_id);
+
+-- *** LA REGLA CLAVE ***: dos reservas activas nunca se pueden superponer.
+-- La valida la base de datos, aunque dos personas reserven en el mismo segundo.
+do $$ begin
+  alter table public.reservas add constraint reservas_sin_superposicion
+    exclude using gist (tstzrange(inicio, fin, '[)') with &&)
+    where (estado in ('pendiente', 'confirmada'));
+exception when duplicate_object or duplicate_table then null; end $$;
+
+-- Anti-chistosos: un mismo celular sólo puede tener UNA reserva pendiente de pago.
+create unique index if not exists reservas_una_pendiente_por_celular
+  on public.reservas (celular) where (estado = 'pendiente' and tipo = 'cliente');
+
+-- Un turno fijo genera como máximo una reserva por fecha (aunque se cancele).
+create unique index if not exists reservas_fijo_unico
+  on public.reservas (turno_fijo_id, inicio) where (turno_fijo_id is not null);
+
+create index if not exists reservas_inicio_idx on public.reservas (inicio);
+
+-- Equipo que puede entrar al panel. rol: 'socio' (todo) o 'empleado' (operación del día a día).
+create table if not exists public.admins (
+  email     text primary key check (email = lower(email)),
+  nombre    text not null default '',
+  creado_at timestamptz not null default now()
+);
+alter table public.admins add column if not exists rol text not null default 'socio';
+do $$ begin
+  alter table public.admins add constraint admins_rol_valido check (rol in ('socio', 'empleado'));
+exception when duplicate_object then null; end $$;
+
+-- Registro de eventos. Preparado para el futuro bot de WhatsApp y la cerradura:
+-- un servicio externo puede leer los eventos sin procesar (procesado_at vacío)
+-- o recibirlos al instante con un "Database Webhook" de Supabase.
+create table if not exists public.eventos (
+  id           bigint generated always as identity primary key,
+  tipo         text not null,   -- reserva_creada | reserva_confirmada | reserva_cancelada | reserva_vencida
+  reserva_id   uuid,
+  datos        jsonb not null default '{}',
+  creado_at    timestamptz not null default now(),
+  procesado_at timestamptz
+);
+
+
+-- Cobros: cada pago de una reserva queda registrado con monto, método y quién lo cobró.
+-- reservas.cobrado es siempre la suma de los pagos no anulados.
+create table if not exists public.pagos (
+  id          uuid primary key default gen_random_uuid(),
+  reserva_id  uuid not null references public.reservas(id) on delete cascade,
+  monto       int  not null,               -- positivo = cobro · negativo = devolución
+  metodo      text not null default 'transferencia' check (metodo in ('efectivo', 'transferencia', 'otro')),
+  cobrado_por text not null default '',
+  nota        text not null default '',
+  creado_at   timestamptz not null default now(),
+  anulado_at  timestamptz,
+  anulado_por text
+);
+create index if not exists pagos_reserva_idx on public.pagos (reserva_id);
+alter table public.pagos drop constraint if exists pagos_monto_check;
+alter table public.pagos add constraint pagos_monto_check check (monto <> 0);
+
+-- Registro de cambios: lo completa la base sola (no se puede editar ni borrar desde el panel).
+create table if not exists public.cambios (
+  id         bigint generated always as identity primary key,
+  creado_at  timestamptz not null default now(),
+  quien      text not null,          -- email del socio/cliente, "cliente (web)" o "sistema"
+  tabla      text not null,          -- reservas, pagos, configuracion, horarios, tarifas, turnos_fijos, admins
+  operacion  text not null,          -- alta | cambio | baja
+  registro   text not null default '',
+  referencia text not null default '', -- ej. "Ana · 29/11 19:30"
+  detalle    jsonb not null default '{}' -- campo: {antes, despues}
+);
+create index if not exists cambios_fecha_idx on public.cambios (creado_at desc);
+
+
+-- ---------------------------------------------------------------------
+-- 2. FUNCIONES AUXILIARES
+-- ---------------------------------------------------------------------
+
+-- Fecha de hoy en Argentina.
+create or replace function public.hoy_ar() returns date
+language sql stable as $$ select (now() at time zone 'America/Argentina/Buenos_Aires')::date $$;
+
+-- Fecha + hora local argentina -> instante exacto.
+create or replace function public.instante_ar(p_fecha date, p_hora time) returns timestamptz
+language sql immutable as $$ select (p_fecha + p_hora) at time zone 'America/Argentina/Buenos_Aires' $$;
+
+-- ¿El usuario logueado es parte del equipo (socio o empleado)?
+create or replace function public.es_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where email = lower(coalesce(auth.jwt() ->> 'email', '')))
+$$;
+
+-- ¿Es socio? (acceso total: stock, precios, equipo, números)
+create or replace function public.es_socio() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins where email = lower(coalesce(auth.jwt() ->> 'email', '')) and rol = 'socio')
+$$;
+
+-- Rol del usuario logueado: 'socio', 'empleado' o null.
+create or replace function public.mi_rol() returns text
+language sql stable security definer set search_path = public as $$
+  select rol from public.admins where email = lower(coalesce(auth.jwt() ->> 'email', ''))
+$$;
+
+-- Precio de un turno según día y hora de inicio.
+create or replace function public.precio_turno(p_fecha date, p_hora time) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select t.precio from public.tarifas t
+      where t.activa
+        and extract(dow from p_fecha)::smallint = any (t.dias)
+        and p_hora >= t.desde
+        and (p_hora < t.hasta or t.hasta = '00:00')
+      order by t.id desc limit 1),
+    (select precio_base from public.configuracion where id = 1))
+$$;
+
+-- Libera las reservas pendientes vencidas. La corre un reloj cada minuto
+-- y también cada vez que alguien reserva, así nunca queda un turno trabado.
+create or replace function public.vencer_pendientes() returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  update public.reservas set estado = 'vencida'
+   where estado = 'pendiente' and vence_at is not null and vence_at <= now();
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- Grilla de turnos de un día con su estado (sin datos personales).
+-- estado: libre | pendiente | ocupado | bloqueado | pasado
+create or replace function public.turnos_del_dia(p_fecha date)
+returns table (inicio timestamptz, fin timestamptz, hora text, hora_fin text, estado text, precio int)
+language sql stable security definer set search_path = public as $$
+  with cfg as (select * from public.configuracion where id = 1),
+  h as (
+    select instante_ar(p_fecha, ho.apertura) as abre,
+           case when ho.cierre <= ho.apertura then instante_ar(p_fecha + 1, ho.cierre)
+                else instante_ar(p_fecha, ho.cierre) end as cierra
+      from public.horarios ho
+     where ho.dia = extract(dow from p_fecha) and ho.abierto
+  ),
+  grilla as (
+    select g as inicio, g + make_interval(mins => cfg.duracion_min) as fin
+      from h, cfg,
+           generate_series(h.abre, h.cierra - make_interval(mins => cfg.duracion_min),
+                           make_interval(mins => cfg.duracion_min)) g
+  )
+  select gr.inicio, gr.fin,
+         to_char(gr.inicio at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI'),
+         to_char(gr.fin    at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI'),
+         case
+           when r.tipo = 'bloqueo' then 'bloqueado'
+           when r.estado = 'confirmada' then 'ocupado'
+           when r.estado = 'pendiente' then 'pendiente'
+           when gr.inicio <= now() then 'pasado'
+           else 'libre'
+         end,
+         precio_turno(p_fecha, (gr.inicio at time zone 'America/Argentina/Buenos_Aires')::time)
+    from grilla gr
+    left join lateral (
+      select x.tipo, x.estado from public.reservas x
+       where tstzrange(x.inicio, x.fin, '[)') && tstzrange(gr.inicio, gr.fin, '[)')
+         and (x.estado = 'confirmada'
+              or (x.estado = 'pendiente' and (x.vence_at is null or x.vence_at > now())))
+       order by (x.tipo = 'bloqueo') desc, (x.estado = 'confirmada') desc
+       limit 1
+    ) r on true
+   order by gr.inicio
+$$;
+
+-- Datos públicos para la página (precio, seña, días que se pueden reservar, etc.)
+create or replace function public.info_publica() returns json
+language sql stable security definer set search_path = public as $$
+  select json_build_object(
+    'hoy', hoy_ar(),
+    'dias_anticipacion', c.dias_anticipacion,
+    'duracion_min', c.duracion_min,
+    'minutos_vencimiento', c.minutos_vencimiento,
+    'horas_cancelacion', c.horas_cancelacion,
+    'precio_base', c.precio_base,
+    'sena', c.sena,
+    'alias', c.alias,
+    'titular', c.titular,
+    'whatsapp', c.whatsapp,
+    'instagram', c.instagram,
+    'aviso', c.aviso)
+  from public.configuracion c where c.id = 1
+$$;
+
+
+-- ---------------------------------------------------------------------
+-- 3. EVENTOS AUTOMÁTICOS (preparado para bot de WhatsApp / cerradura)
+-- ---------------------------------------------------------------------
+create or replace function public.registrar_evento() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare t text;
+begin
+  if tg_op = 'INSERT' then
+    t := case when new.tipo = 'cliente' then 'reserva_creada' else null end;
+  elsif new.estado is distinct from old.estado then
+    t := 'reserva_' || new.estado;   -- reserva_confirmada / reserva_cancelada / reserva_vencida / reserva_ausente
+  elsif new.inicio is distinct from old.inicio then
+    t := 'reserva_reprogramada';
+  end if;
+  if t is not null then
+    insert into public.eventos (tipo, reserva_id, datos)
+    values (t, new.id, json_build_object(
+      'tipo', new.tipo, 'nombre', new.nombre, 'celular', new.celular,
+      'inicio', new.inicio, 'fin', new.fin, 'codigo', new.codigo)::jsonb);
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists reservas_eventos on public.reservas;
+create trigger reservas_eventos after insert or update of estado, inicio on public.reservas
+  for each row execute function public.registrar_evento();
+
+
+-- ---------------------------------------------------------------------
+-- 4. SEGURIDAD (Row Level Security)
+--    El público NO lee tablas directamente: sólo usa las funciones de arriba.
+--    Los socios (tabla admins) pueden ver y editar todo.
+-- ---------------------------------------------------------------------
+alter table public.configuracion enable row level security;
+alter table public.horarios      enable row level security;
+alter table public.tarifas       enable row level security;
+alter table public.turnos_fijos  enable row level security;
+alter table public.reservas      enable row level security;
+alter table public.admins        enable row level security;
+alter table public.eventos       enable row level security;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['configuracion','horarios','tarifas','turnos_fijos','reservas','admins','eventos','pagos'] loop
+    execute format('drop policy if exists socios_todo on public.%I', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
+  end loop;
+end $$;
+
+alter table public.pagos   enable row level security;
+alter table public.cambios enable row level security;
+drop policy if exists socios_leen on public.cambios;
+create policy socios_leen on public.cambios for select to authenticated using (public.es_socio());
+
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke all on all tables in schema public from anon;
+grant execute on function public.turnos_del_dia(date), public.info_publica(), public.hoy_ar() to anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 5. RESERVAS DEL PÚBLICO (sin cuenta, con link único)
+-- ---------------------------------------------------------------------
+
+-- Deja el celular en 10 dígitos (ej. 1176585684), venga como venga escrito.
+create or replace function public.normalizar_celular(p text) returns text
+language plpgsql immutable as $$
+declare d text := regexp_replace(coalesce(p, ''), '\D', '', 'g');
+begin
+  d := regexp_replace(d, '^54', '');
+  d := regexp_replace(d, '^9', '');
+  d := regexp_replace(d, '^0', '');
+  -- "11 15 7658-5684" -> saca el 15 después de la característica de 2, 3 o 4 dígitos
+  if length(d) = 12 then
+    if substr(d, 3, 2) = '15' then d := substr(d, 1, 2) || substr(d, 5);
+    elsif substr(d, 4, 2) = '15' then d := substr(d, 1, 3) || substr(d, 6);
+    elsif substr(d, 5, 2) = '15' then d := substr(d, 1, 4) || substr(d, 7);
+    end if;
+  end if;
+  return d;
+end $$;
+
+create or replace function public.crear_reserva(p_inicio timestamptz, p_nombre text, p_celular text)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  cfg     public.configuracion;
+  v_fecha date := (p_inicio at time zone 'America/Argentina/Buenos_Aires')::date;
+  v_turno record;
+  v_nombre text := trim(regexp_replace(coalesce(p_nombre, ''), '\s+', ' ', 'g'));
+  v_cel   text := normalizar_celular(p_celular);
+  v_codigo uuid;
+begin
+  select * into cfg from public.configuracion where id = 1;
+  perform vencer_pendientes();
+
+  if length(v_nombre) < 2 or length(v_nombre) > 60 then
+    raise exception 'Poné tu nombre (y apellido si querés).';
+  end if;
+  if length(v_cel) <> 10 then
+    raise exception 'Revisá el celular: tiene que tener característica y número, ej. 11 7658-5684.';
+  end if;
+  if v_fecha < hoy_ar() or v_fecha > hoy_ar() + cfg.dias_anticipacion then
+    raise exception 'Ese día todavía no se puede reservar.';
+  end if;
+
+  select * into v_turno from turnos_del_dia(v_fecha) t where t.inicio = p_inicio;
+  if not found then
+    raise exception 'Ese horario no existe. Actualizá la página y elegí de nuevo.';
+  end if;
+  if v_turno.estado <> 'libre' then
+    raise exception 'Uy, ese turno ya no está libre. Elegí otro.';
+  end if;
+
+  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, vence_at, user_id)
+  values ('cliente', 'pendiente', v_turno.inicio, v_turno.fin, v_nombre, v_cel,
+          v_turno.precio, least(cfg.sena, v_turno.precio),
+          now() + make_interval(mins => cfg.minutos_vencimiento), auth.uid())
+  returning codigo into v_codigo;
+  return v_codigo;
+
+exception
+  when exclusion_violation then
+    raise exception 'Uy, alguien reservó ese turno recién. Elegí otro.';
+  when unique_violation then
+    raise exception 'Ya tenés una reserva pendiente de pago con ese celular. Pagala o cancelala antes de hacer otra.';
+end $$;
+
+-- Datos de una reserva a partir de su código (el link que tiene el cliente).
+create or replace function public.ver_reserva(p_codigo uuid) returns json
+language sql stable security definer set search_path = public as $$
+  select json_build_object(
+    'codigo', r.codigo,
+    'tipo', r.tipo,
+    'estado', case when r.estado = 'pendiente' and r.vence_at <= now() then 'vencida' else r.estado end,
+    'inicio', r.inicio,
+    'fin', r.fin,
+    'nombre', r.nombre,
+    'precio', r.precio,
+    'sena', r.sena,
+    'cobrado', r.cobrado,
+    'vence_at', r.vence_at,
+    'puede_cancelar',
+      r.inicio > now() and (
+        (r.estado = 'pendiente' and r.vence_at > now())
+        or (r.estado = 'confirmada' and r.inicio - now() >= make_interval(hours => c.horas_cancelacion))),
+    'horas_cancelacion', c.horas_cancelacion,
+    'texto_cancelacion', c.texto_cancelacion,
+    'alias', c.alias,
+    'titular', c.titular,
+    'whatsapp', c.whatsapp)
+  from public.reservas r, public.configuracion c
+  where r.codigo = p_codigo and c.id = 1 and r.tipo = 'cliente'
+$$;
+
+create or replace function public.cancelar_reserva(p_codigo uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare v json;
+begin
+  v := ver_reserva(p_codigo);
+  if v is null then raise exception 'No encontramos esa reserva.'; end if;
+  if not (v ->> 'puede_cancelar')::boolean then
+    raise exception 'Esta reserva ya no se puede cancelar desde la web. Escribinos por WhatsApp.';
+  end if;
+  update public.reservas set estado = 'cancelada', cancelada_at = now(), cancelada_por = 'cliente', motivo = 'cliente'
+   where codigo = p_codigo;
+  return ver_reserva(p_codigo);
+end $$;
+
+grant execute on function public.crear_reserva(timestamptz, text, text),
+                          public.ver_reserva(uuid),
+                          public.cancelar_reserva(uuid) to anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 6. RELOJ AUTOMÁTICO (pg_cron): libera pendientes vencidas cada minuto.
+--    Si pg_cron no está disponible no pasa nada: igual se liberan solas
+--    al consultar los turnos o al hacer una reserva nueva.
+-- ---------------------------------------------------------------------
+do $$
+begin
+  create extension if not exists pg_cron;
+  perform cron.schedule('vencer-pendientes', '* * * * *', 'select public.vencer_pendientes()');
+exception when others then
+  raise notice 'pg_cron no disponible (%). No es grave.', sqlerrm;
+end $$;
+
+
+-- ---------------------------------------------------------------------
+-- 7. PANEL DE SOCIOS
+--    Todas estas funciones exigen estar logueado con un email de la tabla admins.
+-- ---------------------------------------------------------------------
+
+create or replace function public.exigir_admin() returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not es_admin() then raise exception 'No tenés permiso para hacer esto.'; end if;
+  return lower(auth.jwt() ->> 'email');
+end $$;
+
+-- Para lo que sólo pueden hacer los socios (no empleados).
+create or replace function public.exigir_socio() returns text
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not es_socio() then raise exception 'Esto lo puede hacer sólo un socio.'; end if;
+  return lower(auth.jwt() ->> 'email');
+end $$;
+
+-- Reserva activa (o bloqueo) que ocupa un horario, con todos sus datos.
+create or replace function public.reserva_en(p_inicio timestamptz, p_fin timestamptz) returns json
+language sql stable security definer set search_path = public as $$
+  select row_to_json(x) from (
+    select r.id, r.codigo, r.tipo, r.estado, r.inicio, r.fin, r.nombre, r.celular, r.precio, r.sena,
+           r.cobrado, r.vence_at, r.nota, r.turno_fijo_id, r.creada_at, r.confirmada_por,
+           coalesce((select json_agg(json_build_object('id', p.id, 'monto', p.monto, 'metodo', p.metodo,
+                       'cobrado_por', p.cobrado_por, 'nota', p.nota, 'creado_at', p.creado_at) order by p.creado_at)
+                       from public.pagos p where p.reserva_id = r.id and p.anulado_at is null), '[]') as pagos
+      from public.reservas r
+     where tstzrange(r.inicio, r.fin, '[)') && tstzrange(p_inicio, p_fin, '[)')
+       and (r.estado = 'confirmada' or (r.estado = 'pendiente' and r.vence_at > now()))
+     order by (r.tipo = 'bloqueo') desc, r.inicio
+     limit 1) x
+$$;
+
+-- Agenda de un día: la grilla de turnos con la reserva de cada uno + historial.
+create or replace function public.admin_dia(p_fecha date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return json_build_object(
+    'fecha', p_fecha,
+    'turnos', coalesce((
+      select json_agg(json_build_object(
+               'inicio', t.inicio, 'fin', t.fin, 'hora', t.hora, 'hora_fin', t.hora_fin,
+               'estado', t.estado, 'precio', t.precio, 'reserva', reserva_en(t.inicio, t.fin))
+             order by t.inicio)
+        from turnos_del_dia(p_fecha) t), '[]'),
+    'historial', coalesce((
+      select json_agg(json_build_object(
+               'id', r.id, 'tipo', r.tipo, 'estado',
+               case when r.estado = 'pendiente' then 'vencida' else r.estado end,
+               'inicio', r.inicio, 'nombre', r.nombre, 'celular', r.celular, 'cancelada_por', r.cancelada_por,
+               'precio', r.precio, 'cobrado', r.cobrado)
+             order by r.inicio)
+        from public.reservas r
+       where (r.inicio at time zone 'America/Argentina/Buenos_Aires')::date = p_fecha
+         and (r.estado in ('cancelada', 'vencida', 'ausente') or (r.estado = 'pendiente' and r.vence_at <= now()))
+         and r.tipo <> 'bloqueo'), '[]'));
+end $$;
+
+-- Vista semanal compacta: 7 días a partir de p_desde.
+create or replace function public.admin_semana(p_desde date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return (
+    select json_agg(json_build_object(
+             'fecha', d::date,
+             'turnos', coalesce((
+               select json_agg(json_build_object(
+                        'hora', t.hora, 'estado', t.estado,
+                        'tipo', r ->> 'tipo', 'nombre', r ->> 'nombre',
+                        'pagado', (r ->> 'cobrado')::int >= (r ->> 'precio')::int)
+                      order by t.inicio)
+                 from turnos_del_dia(d::date) t
+                 left join lateral (select reserva_en(t.inicio, t.fin)::jsonb as r) rr on true), '[]'))
+           order by d)
+      from generate_series(p_desde, p_desde + 6, interval '1 day') d);
+end $$;
+
+drop function if exists public.admin_confirmar(uuid, int);
+drop function if exists public.admin_cobrar(uuid, int);
+drop function if exists public.admin_reservar(timestamptz, text, text, int);
+
+-- Recalcula el total cobrado de una reserva a partir de sus pagos.
+create or replace function public.recalcular_cobrado(p_reserva uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.reservas
+     set cobrado = coalesce((select sum(monto) from public.pagos where reserva_id = p_reserva and anulado_at is null), 0)
+   where id = p_reserva
+$$;
+
+-- Registra un cobro. p_metodo: efectivo | transferencia | otro
+create or replace function public.admin_registrar_pago(p_reserva uuid, p_monto int, p_metodo text, p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin();
+begin
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'otro') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if not exists (select 1 from public.reservas where id = p_reserva and tipo <> 'bloqueo') then
+    raise exception 'No encontramos esa reserva.';
+  end if;
+  insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+  values (p_reserva, p_monto, p_metodo, v_email, coalesce(trim(p_nota), ''));
+  perform recalcular_cobrado(p_reserva);
+end $$;
+
+-- Anula un cobro cargado por error (queda en el registro de cambios).
+create or replace function public.admin_anular_pago(p_pago uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio(); v_reserva uuid;
+begin
+  update public.pagos set anulado_at = now(), anulado_por = v_email
+   where id = p_pago and anulado_at is null
+  returning reserva_id into v_reserva;
+  if v_reserva is null then raise exception 'Ese cobro ya estaba anulado.'; end if;
+  perform recalcular_cobrado(v_reserva);
+end $$;
+
+-- Cambia el precio de una reserva (descuento, precio especial o 0 = gratis).
+create or replace function public.admin_cambiar_precio(p_id uuid, p_precio int) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  if p_precio is null or p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
+  update public.reservas set precio = p_precio, sena = least(sena, p_precio) where id = p_id and tipo <> 'bloqueo';
+end $$;
+
+-- Confirma una reserva pendiente (o vencida, si el turno sigue libre) y registra el cobro si hubo.
+create or replace function public.admin_confirmar(p_id uuid, p_cobrado int default 0, p_metodo text default 'transferencia', p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin();
+begin
+  update public.reservas
+     set estado = 'confirmada', vence_at = null, confirmada_at = now(), confirmada_por = v_email
+   where id = p_id and estado in ('pendiente', 'vencida');
+  if not found then raise exception 'Esa reserva ya no está pendiente.'; end if;
+  if coalesce(p_cobrado, 0) > 0 then
+    perform admin_registrar_pago(p_id, p_cobrado, p_metodo, p_nota);
+  end if;
+exception when exclusion_violation then
+  raise exception 'No se puede: ese horario ya lo ocupó otra reserva.';
+end $$;
+
+drop function if exists public.admin_cancelar(uuid);
+
+-- Devolución (interna): pago negativo con quién y cómo. La usan las funciones de abajo.
+create or replace function public.registrar_devolucion_interna(p_reserva uuid, p_monto int, p_metodo text, p_quien text, p_nota text)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_cobrado int;
+begin
+  select cobrado into v_cobrado from public.reservas where id = p_reserva;
+  if not found then raise exception 'No encontramos esa reserva.'; end if;
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p_monto > v_cobrado then raise exception 'No podés devolver más de lo cobrado (%).', v_cobrado; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'otro') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+  values (p_reserva, -p_monto, p_metodo, p_quien, coalesce(nullif(trim(p_nota), ''), 'Devolución'));
+  perform recalcular_cobrado(p_reserva);
+end $$;
+revoke execute on function public.registrar_devolucion_interna(uuid, int, text, text, text) from public, anon, authenticated;
+
+-- Devolución manual. Sólo socios.
+create or replace function public.admin_registrar_devolucion(p_reserva uuid, p_monto int, p_metodo text, p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  perform registrar_devolucion_interna(p_reserva, p_monto, p_metodo, v_email, p_nota);
+end $$;
+
+-- Cancelar. p_motivo: lluvia | cliente | club | otro.
+--   lluvia: devuelve siempre lo cobrado (la puede hacer cualquiera del equipo).
+--   otros: p_devolver = true devuelve lo cobrado (sólo socios); false = se retiene.
+drop function if exists public.admin_cancelar(uuid, boolean, text);
+create or replace function public.admin_cancelar(p_id uuid, p_devolver boolean default false,
+                                                 p_metodo text default 'transferencia', p_motivo text default 'club')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_cobrado int; v_tipo text;
+begin
+  if p_motivo not in ('lluvia', 'cliente', 'club', 'otro') then raise exception 'Elegí un motivo.'; end if;
+  select tipo into v_tipo from public.reservas where id = p_id;
+  update public.reservas
+     set estado = 'cancelada', cancelada_at = now(), cancelada_por = v_email,
+         motivo = case when v_tipo = 'bloqueo' then motivo else p_motivo end
+   where id = p_id and estado in ('pendiente', 'confirmada')
+  returning cobrado into v_cobrado;
+  if not found then raise exception 'Esa reserva ya no está activa.'; end if;
+  if v_cobrado > 0 and (p_motivo = 'lluvia' or p_devolver) then
+    if p_motivo <> 'lluvia' then perform exigir_socio(); end if;
+    perform registrar_devolucion_interna(p_id, v_cobrado, p_metodo,  v_email,
+      case when p_motivo = 'lluvia' then 'Devolución por lluvia' else 'Devolución por cancelación' end);
+  end if;
+end $$;
+
+-- Suspender por lluvia: cancela (y devuelve la seña de) todos los turnos del día desde una hora,
+-- y bloquea los turnos libres que quedan, con motivo lluvia.
+create or replace function public.admin_suspender_lluvia(p_fecha date, p_desde time default '00:00',
+                                                         p_metodo text default 'transferencia') returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  r record;
+  n_cancel int := 0;
+  v_devuelto int := 0;
+  v_libres timestamptz[];
+  v_bloq json;
+begin
+  for r in select id, cobrado from public.reservas
+            where tipo in ('cliente', 'fijo') and estado in ('pendiente', 'confirmada')
+              and (inicio at time zone 'America/Argentina/Buenos_Aires')::date = p_fecha
+              and inicio >= instante_ar(p_fecha, p_desde) loop
+    perform admin_cancelar(r.id, true, p_metodo, 'lluvia');
+    n_cancel := n_cancel + 1;
+    v_devuelto := v_devuelto + greatest(r.cobrado, 0);
+  end loop;
+  select array_agg(t.inicio) into v_libres from turnos_del_dia(p_fecha) t
+   where t.estado = 'libre' and t.inicio >= instante_ar(p_fecha, p_desde);
+  v_bloq := case when v_libres is null then '{"bloqueados":0}'::json
+                 else admin_bloquear(v_libres, 'Lluvia', 'lluvia') end;
+  return json_build_object('cancelados', n_cancel, 'devuelto', v_devuelto, 'bloqueados', (v_bloq ->> 'bloqueados')::int);
+end $$;
+
+-- No vino: se queda con lo cobrado (la seña) y no se le reclama el resto.
+create or replace function public.admin_marcar_ausente(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  update public.reservas set estado = 'ausente'
+   where id = p_id and estado = 'confirmada' and tipo <> 'bloqueo' and inicio <= now();
+  if not found then raise exception 'Sólo se puede marcar ausente un turno confirmado que ya empezó.'; end if;
+end $$;
+
+-- Deshacer "no vino" (si se marcó por error).
+create or replace function public.admin_deshacer_ausente(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  update public.reservas set estado = 'confirmada' where id = p_id and estado = 'ausente';
+  if not found then raise exception 'Esa reserva no estaba como ausente.'; end if;
+exception when exclusion_violation then
+  raise exception 'No se puede: ese horario ya lo ocupó otra reserva.';
+end $$;
+
+-- Reserva cargada a mano por un socio (alguien que llamó o escribió). Queda confirmada.
+-- p_precio: vacío = precio normal del turno; 0 = gratis.
+create or replace function public.admin_reservar(p_inicio timestamptz, p_nombre text, p_celular text,
+                                                 p_precio int default null, p_cobrado int default 0,
+                                                 p_metodo text default 'efectivo', p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  v_turno record;
+  v_id uuid;
+begin
+  select * into v_turno from turnos_del_dia((p_inicio at time zone 'America/Argentina/Buenos_Aires')::date) t
+   where t.inicio = p_inicio;
+  if not found then raise exception 'Ese horario no existe.'; end if;
+  if coalesce(trim(p_nombre), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if length(normalizar_celular(p_celular)) <> 10 then
+    raise exception 'El celular es obligatorio (característica y número, ej. 11 7658-5684).';
+  end if;
+  if p_precio is not null and p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
+  if p_precio is not null and p_precio <> v_turno.precio and not es_socio() then
+    raise exception 'Sólo un socio puede cargar reservas gratis o con otro precio.';
+  end if;
+  insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, nota,
+                               confirmada_at, confirmada_por)
+  values ('cliente', 'confirmada', v_turno.inicio, v_turno.fin, trim(p_nombre), normalizar_celular(p_celular),
+          coalesce(p_precio, v_turno.precio), 0, coalesce(trim(p_nota), ''), now(), v_email)
+  returning id into v_id;
+  if coalesce(p_cobrado, 0) > 0 then
+    perform admin_registrar_pago(v_id, p_cobrado, p_metodo);
+  end if;
+exception when exclusion_violation then
+  raise exception 'Ese turno ya está ocupado.';
+end $$;
+
+-- Bloquear uno o varios turnos (lluvia, torneo, uso de socios).
+drop function if exists public.admin_bloquear(timestamptz[], text);
+-- p_categoria: lluvia | torneo | cancha_abierta | socios | otro (torneo y cancha abierta cuentan como uso de la cancha)
+create or replace function public.admin_bloquear(p_inicios timestamptz[], p_motivo text, p_categoria text default 'otro') returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  v_ini timestamptz;
+  v_turno record;
+  n_ok int := 0;
+  n_ocupados int := 0;
+begin
+  if p_categoria not in ('lluvia', 'torneo', 'cancha_abierta', 'socios', 'otro') then
+    raise exception 'Elegí un motivo de bloqueo.';
+  end if;
+  foreach v_ini in array p_inicios loop
+    select * into v_turno from turnos_del_dia((v_ini at time zone 'America/Argentina/Buenos_Aires')::date) t
+     where t.inicio = v_ini;
+    continue when not found;
+    begin
+      insert into public.reservas (tipo, estado, inicio, fin, nombre, motivo, confirmada_at, confirmada_por)
+      values ('bloqueo', 'confirmada', v_turno.inicio, v_turno.fin,
+              coalesce(nullif(trim(p_motivo), ''), 'Bloqueado'), p_categoria, now(), v_email);
+      n_ok := n_ok + 1;
+    exception when exclusion_violation then
+      n_ocupados := n_ocupados + 1;
+    end;
+  end loop;
+  return json_build_object('bloqueados', n_ok, 'ocupados', n_ocupados);
+end $$;
+
+-- Genera las reservas de los turnos fijos para los próximos días.
+-- La corre el reloj todas las mañanas y el panel cada vez que se abre.
+drop function if exists public.generar_fijos(int);
+create or replace function public.generar_fijos(p_dias int default 28, p_solo uuid default null) returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  f public.turnos_fijos;
+  d date;
+  v_ini timestamptz;
+  v_dur int := (select duracion_min from public.configuracion where id = 1);
+  n_ok int := 0;
+  v_conflictos json[] := '{}';
+begin
+  for f in select * from public.turnos_fijos where activo and (p_solo is null or id = p_solo) loop
+    for d in select g::date from generate_series(greatest(hoy_ar(), f.desde), hoy_ar() + p_dias, interval '1 day') g loop
+      continue when extract(dow from d) <> f.dia or (f.hasta is not null and d > f.hasta);
+      v_ini := instante_ar(d, f.hora);
+      continue when v_ini <= now();
+      continue when exists (select 1 from public.reservas where turno_fijo_id = f.id
+                              and (inicio = v_ini or inicio_original = v_ini));
+      begin
+        insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, turno_fijo_id, confirmada_at, confirmada_por)
+        values ('fijo', 'confirmada', v_ini, v_ini + make_interval(mins => v_dur), f.nombre, f.celular,
+                coalesce(f.precio, precio_turno(d, f.hora)), f.id, now(), 'turno fijo');
+        n_ok := n_ok + 1;
+      exception when exclusion_violation then
+        v_conflictos := v_conflictos || json_build_object('fecha', d, 'hora', to_char(f.hora, 'HH24:MI'), 'nombre', f.nombre);
+      end;
+    end loop;
+  end loop;
+  return json_build_object('creados', n_ok, 'conflictos', to_json(v_conflictos));
+end $$;
+
+create or replace function public.admin_fijos() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(row_to_json(f) order by f.dia, f.hora)
+                     from public.turnos_fijos f where f.activo), '[]');
+end $$;
+
+-- Crea o modifica un turno fijo. p = {id?, dia, hora, nombre, celular, desde, hasta, precio}
+create or replace function public.admin_guardar_fijo(p jsonb) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid := nullif(p ->> 'id', '')::uuid;
+begin
+  perform exigir_socio();
+  if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if length(normalizar_celular(p ->> 'celular')) <> 10 then
+    raise exception 'El celular es obligatorio (característica y número, ej. 11 7658-5684).';
+  end if;
+  if v_id is null then
+    insert into public.turnos_fijos (dia, hora, nombre, celular, desde, hasta, precio)
+    values ((p ->> 'dia')::smallint, (p ->> 'hora')::time, trim(p ->> 'nombre'), normalizar_celular(p ->> 'celular'),
+            coalesce(nullif(p ->> 'desde', '')::date, hoy_ar()), nullif(p ->> 'hasta', '')::date,
+            nullif(p ->> 'precio', '')::int)
+    returning id into v_id;
+  else
+    -- Se borran las próximas fechas que generó (sin cobrar) y se vuelven a generar con los datos nuevos.
+    delete from public.reservas where turno_fijo_id = v_id and inicio > now() and cobrado = 0;
+    update public.turnos_fijos
+       set dia = (p ->> 'dia')::smallint, hora = (p ->> 'hora')::time, nombre = trim(p ->> 'nombre'),
+           celular = normalizar_celular(p ->> 'celular'),
+           desde = coalesce(nullif(p ->> 'desde', '')::date, desde), hasta = nullif(p ->> 'hasta', '')::date,
+           precio = nullif(p ->> 'precio', '')::int
+     where id = v_id;
+  end if;
+  return generar_fijos(28, v_id);
+end $$;
+
+create or replace function public.admin_baja_fijo(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  update public.turnos_fijos set activo = false where id = p_id;
+  delete from public.reservas where turno_fijo_id = p_id and inicio > now() and cobrado = 0;
+end $$;
+
+-- Configuración, horarios y tarifas en un solo pedido.
+create or replace function public.admin_config() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return json_build_object(
+    'config', (select row_to_json(c) from public.configuracion c where id = 1),
+    'horarios', (select json_agg(row_to_json(h) order by h.dia) from public.horarios h),
+    'tarifas', coalesce((select json_agg(row_to_json(t) order by t.id desc) from public.tarifas t), '[]'));
+end $$;
+
+create or replace function public.admin_guardar_config(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  update public.configuracion set
+    precio_base         = coalesce((p ->> 'precio_base')::int, precio_base),
+    sena                = coalesce((p ->> 'sena')::int, sena),
+    duracion_min        = coalesce((p ->> 'duracion_min')::int, duracion_min),
+    dias_anticipacion   = coalesce((p ->> 'dias_anticipacion')::int, dias_anticipacion),
+    minutos_vencimiento = coalesce((p ->> 'minutos_vencimiento')::int, minutos_vencimiento),
+    horas_cancelacion   = coalesce((p ->> 'horas_cancelacion')::int, horas_cancelacion),
+    alias               = coalesce(trim(p ->> 'alias'), alias),
+    titular             = coalesce(trim(p ->> 'titular'), titular),
+    whatsapp            = coalesce(nullif(regexp_replace(p ->> 'whatsapp', '\D', '', 'g'), ''), whatsapp),
+    aviso               = coalesce(trim(p ->> 'aviso'), aviso),
+    texto_cancelacion   = coalesce(trim(p ->> 'texto_cancelacion'), texto_cancelacion),
+    actualizado_at      = now()
+  where id = 1;
+end $$;
+
+-- p = [{dia, abierto, apertura, cierre}, ...]
+create or replace function public.admin_guardar_horarios(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare h jsonb;
+begin
+  perform exigir_socio();
+  for h in select * from jsonb_array_elements(p) loop
+    update public.horarios
+       set abierto = (h ->> 'abierto')::boolean, apertura = (h ->> 'apertura')::time, cierre = (h ->> 'cierre')::time
+     where dia = (h ->> 'dia')::smallint;
+  end loop;
+end $$;
+
+-- p = {id?, nombre, dias: [..], desde, hasta, precio, activa}
+create or replace function public.admin_guardar_tarifa(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_dias smallint[] := array(select jsonb_array_elements_text(p -> 'dias')::smallint);
+begin
+  perform exigir_socio();
+  if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre a la tarifa.'; end if;
+  if cardinality(v_dias) = 0 then raise exception 'Elegí al menos un día.'; end if;
+  if nullif(p ->> 'id', '') is null then
+    insert into public.tarifas (nombre, dias, desde, hasta, precio, activa)
+    values (trim(p ->> 'nombre'), v_dias, (p ->> 'desde')::time, (p ->> 'hasta')::time, (p ->> 'precio')::int,
+            coalesce((p ->> 'activa')::boolean, true));
+  else
+    update public.tarifas set nombre = trim(p ->> 'nombre'), dias = v_dias, desde = (p ->> 'desde')::time,
+           hasta = (p ->> 'hasta')::time, precio = (p ->> 'precio')::int,
+           activa = coalesce((p ->> 'activa')::boolean, true)
+     where id = (p ->> 'id')::bigint;
+  end if;
+end $$;
+
+create or replace function public.admin_borrar_tarifa(p_id bigint) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  delete from public.tarifas where id = p_id;
+end $$;
+
+-- Socios
+create or replace function public.admin_socios() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(row_to_json(a) order by a.creado_at) from public.admins a), '[]');
+end $$;
+
+drop function if exists public.admin_agregar_socio(text, text);
+create or replace function public.admin_agregar_socio(p_email text, p_nombre text default '', p_rol text default 'socio') returns void
+language plpgsql security definer set search_path = public as $$
+declare v text := lower(trim(p_email));
+begin
+  perform exigir_socio();
+  if v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Ese email no parece válido.'; end if;
+  if p_rol not in ('socio', 'empleado') then raise exception 'Elegí socio o empleado.'; end if;
+  insert into public.admins (email, nombre, rol) values (v, coalesce(trim(p_nombre), ''), p_rol)
+  on conflict (email) do update set nombre = excluded.nombre, rol = excluded.rol;
+end $$;
+
+create or replace function public.admin_cambiar_rol(p_email text, p_rol text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_yo text := exigir_socio();
+begin
+  if p_rol not in ('socio', 'empleado') then raise exception 'Elegí socio o empleado.'; end if;
+  if lower(p_email) = v_yo then raise exception 'No podés cambiar tu propio rol. Pedíselo a otro socio.'; end if;
+  update public.admins set rol = p_rol where email = lower(p_email);
+end $$;
+
+create or replace function public.admin_quitar_socio(p_email text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_yo text := exigir_socio();
+begin
+  if lower(p_email) = v_yo then raise exception 'No te podés quitar a vos mismo. Pedíselo a otro socio.'; end if;
+  if (select count(*) from public.admins where rol = 'socio' and email <> lower(p_email)) = 0 then
+    raise exception 'Tiene que quedar al menos un socio.';
+  end if;
+  delete from public.admins where email = lower(p_email);
+end $$;
+
+-- Resumen de ingresos de un mes.
+create or replace function public.admin_resumen_mes(p_anio int, p_mes int) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_desde date := make_date(p_anio, p_mes, 1);
+  v_hasta date := (make_date(p_anio, p_mes, 1) + interval '1 month')::date;
+  v_turnos_totales int;
+begin
+  perform exigir_socio();
+  select count(*) into v_turnos_totales
+    from generate_series(v_desde, v_hasta - 1, interval '1 day') d, lateral turnos_del_dia(d::date);
+
+  return (
+    with r as (
+      select * from public.reservas
+       where inicio >= instante_ar(v_desde, '00:00') and inicio < instante_ar(v_hasta, '00:00')
+         and tipo <> 'bloqueo')
+    select json_build_object(
+      'cobrado',          coalesce((select sum(cobrado) from r), 0),
+      'cobrado_web',      coalesce((select sum(cobrado) from r where tipo = 'cliente'), 0),
+      'cobrado_fijos',    coalesce((select sum(cobrado) from r where tipo = 'fijo'), 0),
+      'por_cobrar',       coalesce((select sum(precio - cobrado) from r where estado = 'confirmada' and inicio < now() and precio > cobrado), 0),
+      'turnos_jugados',   (select count(*) from r where estado = 'confirmada' and inicio < now()),
+      'turnos_reservados',(select count(*) from r where estado = 'confirmada'),
+      'turnos_fijos',     (select count(*) from r where estado = 'confirmada' and tipo = 'fijo'),
+      'cancelados',       (select count(*) from r where estado = 'cancelada'),
+      'vencidos',         (select count(*) from r where estado = 'vencida'),
+      'turnos_totales',   v_turnos_totales,
+      'bloqueados',       (select count(*) from public.reservas
+                            where tipo = 'bloqueo' and estado = 'confirmada'
+                              and inicio >= instante_ar(v_desde, '00:00') and inicio < instante_ar(v_hasta, '00:00')),
+      'por_metodo',       coalesce((select json_object_agg(metodo, total) from (
+                             select p.metodo, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
+                              where p.anulado_at is null group by p.metodo) x), '{}'),
+      'por_socio',        coalesce((select json_agg(json_build_object('socio', cobrado_por, 'total', total) order by total desc) from (
+                             select p.cobrado_por, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
+                              where p.anulado_at is null group by p.cobrado_por) x), '[]'),
+      'gratis',           (select count(*) from r where estado = 'confirmada' and precio = 0),
+      'ausentes',         (select count(*) from r where estado = 'ausente'),
+      'senas_retenidas',  coalesce((select sum(cobrado) from r where estado in ('ausente', 'cancelada') and cobrado > 0), 0),
+      'devoluciones',     coalesce((select -sum(p.monto) from public.pagos p join r on r.id = p.reserva_id
+                                     where p.monto < 0 and p.anulado_at is null), 0),
+      'deudas',           coalesce((select json_agg(json_build_object('id', id, 'inicio', inicio, 'nombre', nombre, 'celular', celular, 'falta', precio - cobrado) order by inicio)
+                                      from r where estado = 'confirmada' and inicio < now() and precio > cobrado), '[]'))
+  );
+end $$;
+
+grant execute on function
+  public.es_admin(), public.admin_dia(date), public.admin_semana(date), public.admin_confirmar(uuid, int, text, text),
+  public.admin_registrar_pago(uuid, int, text, text), public.admin_anular_pago(uuid), public.admin_cambiar_precio(uuid, int),
+  public.admin_cancelar(uuid, boolean, text, text), public.admin_registrar_devolucion(uuid, int, text, text),
+  public.admin_suspender_lluvia(date, time, text),
+  public.admin_marcar_ausente(uuid), public.admin_deshacer_ausente(uuid), public.admin_reservar(timestamptz, text, text, int, int, text, text),
+  public.admin_bloquear(timestamptz[], text, text), public.generar_fijos(int, uuid), public.admin_fijos(),
+  public.admin_guardar_fijo(jsonb), public.admin_baja_fijo(uuid), public.admin_config(),
+  public.admin_guardar_config(jsonb), public.admin_guardar_horarios(jsonb), public.admin_guardar_tarifa(jsonb),
+  public.admin_borrar_tarifa(bigint), public.admin_socios(), public.admin_agregar_socio(text, text, text),
+  public.admin_cambiar_rol(text, text), public.mi_rol(), public.es_socio(),
+  public.admin_quitar_socio(text), public.admin_resumen_mes(int, int)
+to authenticated;
+revoke execute on function public.generar_fijos(int, uuid) from public, anon;
+
+do $$
+begin
+  perform cron.schedule('generar-fijos', '10 6 * * *', 'select public.generar_fijos()');
+exception when others then null;
+end $$;
+
+
+-- ---------------------------------------------------------------------
+-- 8. CUENTAS DE CLIENTES (opcionales)
+--    El nombre y el celular del cliente se guardan en su cuenta (Supabase Auth).
+--    Acá sólo se vinculan las reservas a la cuenta para mostrar el historial.
+-- ---------------------------------------------------------------------
+
+-- Historial de reservas de quien está logueado.
+create or replace function public.mis_reservas() returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(json_build_object(
+           'codigo', r.codigo,
+           'estado', case when r.estado = 'pendiente' and r.vence_at <= now() then 'vencida' else r.estado end,
+           'inicio', r.inicio, 'fin', r.fin, 'nombre', r.nombre,
+           'precio', r.precio, 'cobrado', r.cobrado)
+         order by r.inicio desc), '[]')
+    from public.reservas r
+   where auth.uid() is not null and r.user_id = auth.uid() and r.tipo = 'cliente'
+$$;
+
+-- Al iniciar sesión, suma a la cuenta las reservas hechas desde ese celular sin cuenta.
+-- Sólo se pueden reclamar con el código secreto de cada reserva (el del link).
+create or replace function public.reclamar_reservas(p_codigos uuid[]) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if auth.uid() is null then return 0; end if;
+  update public.reservas set user_id = auth.uid()
+   where codigo = any (p_codigos) and user_id is null and tipo = 'cliente';
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+grant execute on function public.mis_reservas(), public.reclamar_reservas(uuid[]) to authenticated;
+revoke execute on function public.mis_reservas(), public.reclamar_reservas(uuid[]) from public, anon;
+
+
+-- ---------------------------------------------------------------------
+-- 9. REGISTRO DE CAMBIOS (automático)
+--    Cada alta, cambio o baja en estas tablas queda anotado con quién y qué cambió.
+-- ---------------------------------------------------------------------
+create or replace function public.registrar_cambio() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_viejo jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
+  v_nuevo jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
+  v_fila  jsonb := coalesce(v_nuevo, v_viejo);
+  v_ignorar text[] := array['id','codigo','user_id','creada_at','creado_at','actualizado_at','confirmada_at',
+                            'cancelada_at','anulado_at','anulada_at','vence_at','reserva_id','turno_fijo_id',
+                            'producto_id','venta_id'];
+  v_detalle jsonb;
+  v_quien text;
+  v_ref text;
+  k text;
+begin
+  -- En reservas, el total cobrado se ve en los pagos: no se repite acá.
+  if tg_table_name = 'reservas' then v_ignorar := v_ignorar || array['cobrado']; end if;
+
+  if tg_op = 'UPDATE' then
+    v_detalle := '{}';
+    for k in select jsonb_object_keys(v_nuevo) loop
+      continue when k = any (v_ignorar) or (v_viejo -> k) is not distinct from (v_nuevo -> k);
+      v_detalle := v_detalle || jsonb_build_object(k, jsonb_build_object('antes', v_viejo -> k, 'despues', v_nuevo -> k));
+    end loop;
+    if v_detalle = '{}' then return new; end if;
+  else
+    v_detalle := v_fila - v_ignorar;
+  end if;
+
+  v_quien := coalesce(nullif(auth.jwt() ->> 'email', ''),
+                      case when coalesce(auth.jwt() ->> 'role', '') = 'anon' then 'cliente (web)' else 'sistema' end);
+  -- Las reservas que vencen solas las libera el sistema, no quien estaba usando la web en ese momento.
+  if tg_table_name = 'reservas' and tg_op = 'UPDATE' and v_nuevo ->> 'estado' = 'vencida' then v_quien := 'sistema'; end if;
+
+  v_ref := case tg_table_name
+    when 'reservas' then (v_fila ->> 'nombre') || ' · ' ||
+                         to_char((v_fila ->> 'inicio')::timestamptz at time zone 'America/Argentina/Buenos_Aires', 'DD/MM HH24:MI')
+    when 'pagos' then (select r.nombre || ' · ' || to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'DD/MM HH24:MI')
+                         from public.reservas r where r.id = (v_fila ->> 'reserva_id')::uuid)
+    when 'horarios' then (array['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'])[(v_fila ->> 'dia')::int + 1]
+    when 'tarifas' then v_fila ->> 'nombre'
+    when 'turnos_fijos' then v_fila ->> 'nombre'
+    when 'admins' then v_fila ->> 'email'
+    when 'productos' then v_fila ->> 'nombre'
+    when 'ventas' then 'Venta $' || (v_fila ->> 'total') || ' · ' || (v_fila ->> 'metodo')
+    when 'gastos' then (v_fila ->> 'concepto') || ' · $' || (v_fila ->> 'monto')
+    when 'costos_fijos' then (v_fila ->> 'concepto') || ' desde ' || (v_fila ->> 'vigente_desde')
+    when 'liquidaciones' then 'Liquidación de ' || (v_fila ->> 'persona') || ' · $' || (v_fila ->> 'monto')
+    when 'movimientos_stock' then (select nombre from public.productos where id = (v_fila ->> 'producto_id')::uuid)
+                                  || ' · ' || (v_fila ->> 'motivo')
+    else 'Configuración'
+  end;
+
+  insert into public.cambios (quien, tabla, operacion, registro, referencia, detalle)
+  values (v_quien, tg_table_name,
+          case tg_op when 'INSERT' then 'alta' when 'UPDATE' then 'cambio' else 'baja' end,
+          coalesce(v_fila ->> 'id', v_fila ->> 'dia', v_fila ->> 'email', ''), coalesce(v_ref, ''), v_detalle);
+  return coalesce(new, old);
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['reservas','pagos','configuracion','horarios','tarifas','turnos_fijos','admins'] loop
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+-- Lista de cambios para el panel (más nuevos primero). p_antes = para ver más viejos.
+create or replace function public.admin_cambios(p_antes bigint default null, p_limite int default 100) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(row_to_json(c) order by c.id desc) from (
+            select * from public.cambios
+             where p_antes is null or id < p_antes
+             order by id desc limit least(p_limite, 500)) c), '[]');
+end $$;
+
+grant execute on function public.admin_cambios(bigint, int) to authenticated;
+revoke execute on function public.admin_cambios(bigint, int) from anon;
+
+-- Migración: cobros anteriores a esta versión pasan a la tabla de pagos (método "otro").
+insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+select r.id, r.cobrado, 'otro', coalesce(r.confirmada_por, ''), 'Cobro cargado antes del registro de pagos'
+  from public.reservas r
+ where r.cobrado > 0 and not exists (select 1 from public.pagos p where p.reserva_id = r.id);
+
+
+-- ---------------------------------------------------------------------
+-- 10. VENTAS DEL BUFFET Y TIENDA (sólo socios)
+--     Productos con precio y stock, ventas con efectivo/transferencia,
+--     y cada movimiento de stock registrado.
+-- ---------------------------------------------------------------------
+create table if not exists public.productos (
+  id             uuid primary key default gen_random_uuid(),
+  nombre         text not null,
+  categoria      text not null default 'otros'
+                 check (categoria in ('bebidas', 'alimentos', 'pelotas', 'paletas', 'alquiler', 'otros')),
+  precio         int  not null default 0 check (precio >= 0),
+  controla_stock boolean not null default true,   -- false para alquileres y servicios
+  stock          int  not null default 0,
+  stock_minimo   int  not null default 0,         -- avisa cuando queda esto o menos
+  activo         boolean not null default true,
+  creado_at      timestamptz not null default now()
+);
+
+create table if not exists public.ventas (
+  id          uuid primary key default gen_random_uuid(),
+  creado_at   timestamptz not null default now(),
+  vendido_por text not null default '',
+  metodo      text not null check (metodo in ('efectivo', 'transferencia')),
+  total       int  not null check (total >= 0),
+  nota        text not null default '',
+  anulada_at  timestamptz,
+  anulada_por text
+);
+create index if not exists ventas_fecha_idx on public.ventas (creado_at desc);
+
+create table if not exists public.venta_items (
+  id          uuid primary key default gen_random_uuid(),
+  venta_id    uuid not null references public.ventas(id) on delete cascade,
+  producto_id uuid references public.productos(id) on delete set null,
+  nombre      text not null,                -- copia del nombre al momento de vender
+  cantidad    int  not null check (cantidad > 0),
+  precio_unit int  not null check (precio_unit >= 0),
+  subtotal    int  not null
+);
+create index if not exists venta_items_venta_idx on public.venta_items (venta_id);
+
+-- Historial de stock: ventas, ingresos de mercadería, ajustes (roturas, vencidos) y anulaciones.
+create table if not exists public.movimientos_stock (
+  id          uuid primary key default gen_random_uuid(),
+  producto_id uuid not null references public.productos(id) on delete cascade,
+  cantidad    int  not null,                -- + entra, - sale
+  motivo      text not null check (motivo in ('venta', 'ingreso', 'ajuste', 'anulacion', 'inicial')),
+  venta_id    uuid references public.ventas(id) on delete set null,
+  quien       text not null default '',
+  nota        text not null default '',
+  creado_at   timestamptz not null default now()
+);
+create index if not exists movimientos_producto_idx on public.movimientos_stock (producto_id, creado_at desc);
+
+-- Seguridad: sólo socios
+grant select, insert, update, delete on public.productos, public.ventas, public.venta_items, public.movimientos_stock to authenticated;
+revoke all on public.productos, public.ventas, public.venta_items, public.movimientos_stock from anon;
+do $$
+declare t text;
+begin
+  foreach t in array array['productos','ventas','venta_items','movimientos_stock'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists socios_todo on public.%I', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
+  end loop;
+  -- Registro de cambios
+  foreach t in array array['productos','ventas','movimientos_stock'] loop
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+create or replace function public.admin_productos() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((select json_agg(row_to_json(p) order by p.activo desc, p.categoria, p.nombre)
+                     from public.productos p), '[]');
+end $$;
+
+-- Alta o edición. p = {id?, nombre, categoria, precio, controla_stock, stock_minimo, activo, stock_inicial?}
+-- El stock no se edita acá: se mueve con admin_mover_stock (así queda registrado).
+create or replace function public.admin_guardar_producto(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_id uuid := nullif(p ->> 'id', '')::uuid;
+  v_inicial int := coalesce(nullif(p ->> 'stock_inicial', '')::int, 0);
+begin
+  if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if coalesce((p ->> 'precio')::int, -1) < 0 then raise exception 'Poné un precio (0 o más).'; end if;
+  if v_id is null then
+    insert into public.productos (nombre, categoria, precio, controla_stock, stock_minimo, activo)
+    values (trim(p ->> 'nombre'), coalesce(p ->> 'categoria', 'otros'), (p ->> 'precio')::int,
+            coalesce((p ->> 'controla_stock')::boolean, true), coalesce(nullif(p ->> 'stock_minimo', '')::int, 0),
+            coalesce((p ->> 'activo')::boolean, true))
+    returning id into v_id;
+    if v_inicial <> 0 then
+      perform admin_mover_stock(v_id, v_inicial, 'inicial', 'Stock inicial');
+    end if;
+  else
+    update public.productos set
+      nombre = trim(p ->> 'nombre'), categoria = coalesce(p ->> 'categoria', categoria), precio = (p ->> 'precio')::int,
+      controla_stock = coalesce((p ->> 'controla_stock')::boolean, controla_stock),
+      stock_minimo = coalesce(nullif(p ->> 'stock_minimo', '')::int, stock_minimo),
+      activo = coalesce((p ->> 'activo')::boolean, activo)
+    where id = v_id;
+  end if;
+  return v_id;
+end $$;
+
+-- Ingreso de mercadería (+), ajuste (+/-, ej. rotura o vencido).
+create or replace function public.admin_mover_stock(p_producto uuid, p_cantidad int, p_motivo text, p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(p_cantidad, 0) = 0 then raise exception 'Poné una cantidad distinta de 0.'; end if;
+  if p_motivo not in ('ingreso', 'ajuste', 'inicial') then raise exception 'Motivo inválido.'; end if;
+  if p_motivo = 'ingreso' and p_cantidad < 0 then raise exception 'Un ingreso tiene que ser positivo. Para descontar usá "Ajuste".'; end if;
+  update public.productos set stock = stock + p_cantidad where id = p_producto;
+  if not found then raise exception 'No encontramos ese producto.'; end if;
+  insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota)
+  values (p_producto, p_cantidad, p_motivo, v_email, coalesce(trim(p_nota), ''));
+end $$;
+
+-- Registra una venta. p_items = [{producto_id, cantidad, precio_unit?}]  (precio_unit vacío = precio del producto)
+create or replace function public.admin_vender(p_items jsonb, p_metodo text, p_nota text default '') returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  v_venta uuid;
+  v_item jsonb;
+  v_prod public.productos;
+  v_cant int;
+  v_precio int;
+  v_total int := 0;
+begin
+  if p_metodo not in ('efectivo', 'transferencia') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Agregá al menos un producto.'; end if;
+
+  insert into public.ventas (vendido_por, metodo, total, nota) values (v_email, p_metodo, 0, coalesce(trim(p_nota), ''))
+  returning id into v_venta;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    select * into v_prod from public.productos where id = (v_item ->> 'producto_id')::uuid for update;
+    if not found then raise exception 'Un producto ya no existe. Actualizá la página.'; end if;
+    v_cant := (v_item ->> 'cantidad')::int;
+    if coalesce(v_cant, 0) <= 0 then raise exception 'Cantidad inválida para %.', v_prod.nombre; end if;
+    v_precio := coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio);
+    if v_precio < 0 then raise exception 'Precio inválido para %.', v_prod.nombre; end if;
+    if v_precio <> v_prod.precio and not es_socio() then
+      raise exception 'Sólo un socio puede cambiar el precio de %.', v_prod.nombre;
+    end if;
+    if v_prod.controla_stock and v_prod.stock < v_cant then
+      raise exception 'No alcanza el stock de % (quedan %).', v_prod.nombre, v_prod.stock;
+    end if;
+
+    insert into public.venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, subtotal)
+    values (v_venta, v_prod.id, v_prod.nombre, v_cant, v_precio, v_cant * v_precio);
+    v_total := v_total + v_cant * v_precio;
+
+    if v_prod.controla_stock then
+      update public.productos set stock = stock - v_cant where id = v_prod.id;
+      insert into public.movimientos_stock (producto_id, cantidad, motivo, venta_id, quien)
+      values (v_prod.id, -v_cant, 'venta', v_venta, v_email);
+    end if;
+  end loop;
+
+  update public.ventas set total = v_total where id = v_venta;
+  return v_venta;
+end $$;
+
+-- Anula una venta y devuelve el stock. Queda registrada (no se borra).
+create or replace function public.admin_anular_venta(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio(); m record;
+begin
+  update public.ventas set anulada_at = now(), anulada_por = v_email where id = p_id and anulada_at is null;
+  if not found then raise exception 'Esa venta ya estaba anulada.'; end if;
+  for m in select producto_id, cantidad from public.movimientos_stock where venta_id = p_id and motivo = 'venta' loop
+    update public.productos set stock = stock - m.cantidad where id = m.producto_id;
+    insert into public.movimientos_stock (producto_id, cantidad, motivo, venta_id, quien, nota)
+    values (m.producto_id, -m.cantidad, 'anulacion', p_id, v_email, 'Venta anulada');
+  end loop;
+end $$;
+
+-- Ventas de un día (hora argentina), con sus productos.
+create or replace function public.admin_ventas_dia(p_fecha date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((
+    select json_agg(json_build_object(
+             'id', v.id, 'creado_at', v.creado_at, 'vendido_por', v.vendido_por, 'metodo', v.metodo,
+             'total', v.total, 'nota', v.nota, 'anulada_at', v.anulada_at, 'anulada_por', v.anulada_por,
+             'items', (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad,
+                                                         'precio_unit', i.precio_unit, 'subtotal', i.subtotal))
+                         from public.venta_items i where i.venta_id = v.id))
+           order by v.creado_at desc)
+      from public.ventas v
+     where (v.creado_at at time zone 'America/Argentina/Buenos_Aires')::date = p_fecha), '[]');
+end $$;
+
+-- Movimientos de stock de un producto (los últimos 50).
+create or replace function public.admin_movimientos(p_producto uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(row_to_json(m) order by m.creado_at desc) from (
+            select * from public.movimientos_stock where producto_id = p_producto
+             order by creado_at desc limit 50) m), '[]');
+end $$;
+
+-- Resumen de ventas del mes.
+create or replace function public.admin_resumen_ventas(p_anio int, p_mes int) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_desde timestamptz := instante_ar(make_date(p_anio, p_mes, 1), '00:00');
+  v_hasta timestamptz := instante_ar((make_date(p_anio, p_mes, 1) + interval '1 month')::date, '00:00');
+begin
+  perform exigir_socio();
+  return (
+    with v as (select * from public.ventas where creado_at >= v_desde and creado_at < v_hasta and anulada_at is null)
+    select json_build_object(
+      'total',      coalesce((select sum(total) from v), 0),
+      'cantidad',   (select count(*) from v),
+      'por_metodo', coalesce((select json_object_agg(metodo, t) from (select metodo, sum(total) t from v group by metodo) x), '{}'),
+      'por_socio',  coalesce((select json_agg(json_build_object('socio', vendido_por, 'total', t) order by t desc)
+                                from (select vendido_por, sum(total) t from v group by vendido_por) x), '[]'),
+      'por_categoria', coalesce((select json_agg(json_build_object('categoria', categoria, 'total', t) order by t desc) from (
+                                  select coalesce(p.categoria, 'otros') categoria, sum(i.subtotal) t
+                                    from v join public.venta_items i on i.venta_id = v.id
+                                    left join public.productos p on p.id = i.producto_id group by 1) x), '[]'),
+      'top',        coalesce((select json_agg(json_build_object('nombre', nombre, 'cantidad', c, 'total', t) order by c desc) from (
+                                  select i.nombre, sum(i.cantidad) c, sum(i.subtotal) t
+                                    from v join public.venta_items i on i.venta_id = v.id
+                                   group by i.nombre order by sum(i.cantidad) desc limit 5) x), '[]'),
+      'stock_bajo', coalesce((select json_agg(json_build_object('nombre', nombre, 'stock', stock) order by stock)
+                                from public.productos where activo and controla_stock and stock <= stock_minimo), '[]')));
+end $$;
+
+grant execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text),
+  public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
+  public.admin_resumen_ventas(int, int) to authenticated;
+revoke execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text),
+  public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
+  public.admin_resumen_ventas(int, int) from public, anon;
+
+
+-- ---------------------------------------------------------------------
+-- 11. DATOS PARA ESTADÍSTICAS: gastos, costos fijos, liquidaciones de caja,
+--     historial de horarios y las definiciones únicas de "turno" y "caja".
+-- ---------------------------------------------------------------------
+
+-- Gastos del club. medio: caja (efectivo de la caja de pagado_por) | cuenta (cuenta del club) | otro
+create table if not exists public.gastos (
+  id          uuid primary key default gen_random_uuid(),
+  fecha       date not null default hoy_ar(),
+  concepto    text not null,
+  categoria   text not null check (categoria in ('alquiler', 'luz', 'mantenimiento', 'insumos', 'otros')),
+  monto       int  not null check (monto > 0),
+  medio       text not null default 'cuenta' check (medio in ('caja', 'cuenta', 'otro')),
+  pagado_por  text not null default '',
+  nota        text not null default '',
+  creado_por  text not null default '',
+  creado_at   timestamptz not null default now(),
+  anulado_at  timestamptz,
+  anulado_por text
+);
+create index if not exists gastos_fecha_idx on public.gastos (fecha);
+
+-- Costos fijos mensuales por tramos: cada fila vale desde ese mes hasta que otra del mismo concepto la reemplace.
+create table if not exists public.costos_fijos (
+  id            uuid primary key default gen_random_uuid(),
+  concepto      text not null,                  -- ej. "Alquiler del terreno"
+  categoria     text not null default 'alquiler' check (categoria in ('alquiler', 'luz', 'mantenimiento', 'insumos', 'otros')),
+  monto         int  not null check (monto >= 0), -- 0 = deja de existir desde ese mes
+  vigente_desde date not null,                  -- primer día del mes
+  creado_por    text not null default '',
+  creado_at     timestamptz not null default now(),
+  check (extract(day from vigente_desde) = 1)
+);
+create unique index if not exists costos_fijos_tramo on public.costos_fijos (lower(concepto), vigente_desde);
+
+-- Liquidaciones: alguien del equipo entrega el efectivo de su caja.
+create table if not exists public.liquidaciones (
+  id           uuid primary key default gen_random_uuid(),
+  persona      text not null,                   -- quien entrega (email)
+  monto        int  not null check (monto > 0),
+  recibido_por text not null,                   -- socio que recibe / registra
+  nota         text not null default '',
+  creado_at    timestamptz not null default now(),
+  anulado_at   timestamptz,
+  anulado_por  text
+);
+
+-- Historial de la grilla de horarios, para calcular la ocupación de meses pasados con la grilla de ese momento.
+create table if not exists public.horarios_historial (
+  desde        date not null,
+  dia          smallint not null check (dia between 0 and 6),
+  abierto      boolean not null,
+  apertura     time not null,
+  cierre       time not null,
+  duracion_min int not null,
+  primary key (desde, dia)
+);
+
+create or replace function public.guardar_historial_horarios() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.horarios_historial where desde = hoy_ar();
+  insert into public.horarios_historial (desde, dia, abierto, apertura, cierre, duracion_min)
+  select hoy_ar(), h.dia, h.abierto, h.apertura, h.cierre, c.duracion_min
+    from public.horarios h, public.configuracion c where c.id = 1;
+  return null;
+end $$;
+drop trigger if exists historial_horarios on public.horarios;
+create trigger historial_horarios after update on public.horarios
+  for each statement execute function public.guardar_historial_horarios();
+drop trigger if exists historial_duracion on public.configuracion;
+create trigger historial_duracion after update of duracion_min on public.configuracion
+  for each statement execute function public.guardar_historial_horarios();
+
+-- Punto de partida del historial: la grilla actual vale "desde siempre".
+insert into public.horarios_historial (desde, dia, abierto, apertura, cierre, duracion_min)
+select date '2000-01-01', h.dia, h.abierto, h.apertura, h.cierre, c.duracion_min
+  from public.horarios h, public.configuracion c
+ where c.id = 1 and not exists (select 1 from public.horarios_historial);
+
+-- Grilla de un día según el historial (sin mirar reservas): para contar turnos disponibles.
+create or replace function public.grilla_historica(p_fecha date)
+returns table (inicio timestamptz, hora text)
+language sql stable security definer set search_path = public as $$
+  with h as (
+    select * from public.horarios_historial
+     where dia = extract(dow from p_fecha) and desde <= p_fecha
+     order by desde desc limit 1
+  ), r as (
+    select instante_ar(p_fecha, h.apertura) as abre,
+           case when h.cierre <= h.apertura then instante_ar(p_fecha + 1, h.cierre)
+                else instante_ar(p_fecha, h.cierre) end as cierra,
+           make_interval(mins => h.duracion_min) as paso
+      from h where h.abierto
+  )
+  select g, to_char(g at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI')
+    from r, generate_series(r.abre, r.cierra - r.paso, r.paso) g
+$$;
+
+-- *** DEFINICIÓN ÚNICA DE TURNO PARA ESTADÍSTICAS ***
+-- estado_est: confirmada (futura) | jugada (confirmada que ya terminó) | cancelada | no_presento | otro (pendiente/vencida)
+-- alquilado:  confirmada o jugada (nunca cancelada ni no_presento). TODAS las métricas usan esta columna.
+create or replace view public.v_turnos as
+select r.id, r.codigo, r.tipo, r.inicio, r.fin,
+       (r.inicio at time zone 'America/Argentina/Buenos_Aires')::date          as fecha,
+       extract(dow from r.inicio at time zone 'America/Argentina/Buenos_Aires')::int as dow,
+       to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI') as hora,
+       round(extract(epoch from r.fin - r.inicio) / 60)::int                   as duracion_min,
+       case when r.estado = 'cancelada' then 'cancelada'
+            when r.estado = 'ausente' then 'no_presento'
+            when r.estado = 'confirmada' and r.fin <= now() then 'jugada'
+            when r.estado = 'confirmada' then 'confirmada'
+            else 'otro' end                                                     as estado_est,
+       (r.estado = 'confirmada')                                                as alquilado,
+       coalesce(nullif(r.celular, ''), 'nombre:' || lower(trim(r.nombre)))      as cliente_id,
+       r.nombre, r.celular, r.precio, r.sena, r.cobrado,
+       case when r.precio = 0 or r.cobrado >= r.precio then 'pagado'
+            when r.cobrado <= 0 then 'pendiente' else 'parcial' end              as estado_pago,
+       r.motivo, r.creada_at, r.cancelada_at,
+       case when r.cancelada_por = 'cliente' then 'cliente'
+            when r.cancelada_por is not null then 'club' end                    as cancelada_por_tipo,
+       extract(epoch from r.inicio - r.cancelada_at) / 3600                     as anticipacion_horas
+  from public.reservas r
+ where r.tipo in ('cliente', 'fijo');
+
+-- *** DEFINICIÓN ÚNICA DE CAJA (efectivo en manos de cada persona) ***
+-- + cobros en efectivo de turnos y ventas · − devoluciones en efectivo · − gastos pagados con la caja · − liquidaciones
+create or replace view public.v_caja as
+select p.cobrado_por as persona, p.monto, p.creado_at as fecha,
+       case when p.monto > 0 then 'cobro_turno' else 'devolucion' end as concepto, p.id::text as ref
+  from public.pagos p where p.metodo = 'efectivo' and p.anulado_at is null and p.cobrado_por <> ''
+union all
+select v.vendido_por, v.total, v.creado_at, 'venta', v.id::text
+  from public.ventas v where v.metodo = 'efectivo' and v.anulada_at is null and v.total > 0
+union all
+select g.pagado_por, -g.monto, g.creado_at, 'gasto', g.id::text
+  from public.gastos g where g.medio = 'caja' and g.anulado_at is null and g.pagado_por <> ''
+union all
+select l.persona, -l.monto, l.creado_at, 'liquidacion', l.id::text
+  from public.liquidaciones l where l.anulado_at is null;
+
+-- Las vistas sólo se usan desde funciones (no se leen directo desde la web).
+revoke all on public.v_turnos, public.v_caja from anon, authenticated;
+
+-- Seguridad y registro de cambios de las tablas nuevas
+grant select, insert, update, delete on public.gastos, public.costos_fijos, public.liquidaciones, public.horarios_historial to authenticated;
+revoke all on public.gastos, public.costos_fijos, public.liquidaciones, public.horarios_historial from anon;
+do $$
+declare t text;
+begin
+  foreach t in array array['gastos','costos_fijos','liquidaciones','horarios_historial'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists socios_todo on public.%I', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
+  end loop;
+  foreach t in array array['gastos','costos_fijos','liquidaciones'] loop
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+-- Migración: motivo para cancelaciones y bloqueos que ya existían.
+update public.reservas set motivo = case when cancelada_por = 'cliente' then 'cliente' else 'club' end
+ where estado = 'cancelada' and tipo <> 'bloqueo' and motivo is null;
+update public.reservas set motivo = case when nombre ilike '%lluv%' then 'lluvia'
+                                         when nombre ilike '%torneo%' then 'torneo'
+                                         when nombre ilike '%abierta%' then 'cancha_abierta'
+                                         when nombre ilike '%socio%' then 'socios' else 'otro' end
+ where tipo = 'bloqueo' and motivo is null;
+
+
+-- ---------------------------------------------------------------------
+-- 12. ESTADÍSTICAS Y REPORTES (sólo socios)
+--     Todo se calcula acá con consultas agregadas. Rangos de fechas inclusive,
+--     en hora argentina. "Alquilado" sale siempre de v_turnos.alquilado.
+-- ---------------------------------------------------------------------
+
+-- Estado de cada turno de la grilla en un rango: libre | alquilado | evento (torneo/cancha abierta) | bloqueado (lluvia/socios/otro)
+create or replace function public.est_slots(p_desde date, p_hasta date)
+returns table (fecha date, dow int, hora text, inicio timestamptz, estado text)
+language sql stable security definer set search_path = public as $$
+  with g as (
+    select d::date as fecha, extract(dow from d)::int as dow, s.hora, s.inicio,
+           s.inicio + make_interval(mins => (select duracion_min from public.horarios_historial h
+                                               where h.dia = extract(dow from d) and h.desde <= d::date
+                                               order by h.desde desc limit 1)) as fin
+      from generate_series(p_desde, p_hasta, interval '1 day') d, lateral grilla_historica(d::date) s
+  )
+  select g.fecha, g.dow, g.hora, g.inicio,
+         case
+           when exists (select 1 from public.reservas b where b.tipo = 'bloqueo' and b.estado = 'confirmada'
+                          and b.motivo in ('torneo', 'cancha_abierta')
+                          and tstzrange(b.inicio, b.fin, '[)') && tstzrange(g.inicio, g.fin, '[)')) then 'evento'
+           when exists (select 1 from public.reservas b where b.tipo = 'bloqueo' and b.estado = 'confirmada'
+                          and tstzrange(b.inicio, b.fin, '[)') && tstzrange(g.inicio, g.fin, '[)')) then 'bloqueado'
+           when exists (select 1 from public.v_turnos t where t.alquilado
+                          and tstzrange(t.inicio, t.fin, '[)') && tstzrange(g.inicio, g.fin, '[)')) then 'alquilado'
+           else 'libre'
+         end
+    from g
+$$;
+revoke execute on function public.est_slots(date, date) from public, anon, authenticated;
+
+-- Uso de la cancha: ocupación total, por franja, por día, mapa de calor y horas muertas.
+-- disponibles = turnos de la grilla − bloqueados (lluvia/socios/otro) · ocupados = alquilados + eventos
+create or replace function public.est_uso(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    with s as (select * from est_slots(p_desde, p_hasta)),
+    agg as (
+      select count(*) filter (where estado <> 'bloqueado') as disponibles,
+             count(*) filter (where estado in ('alquilado', 'evento')) as ocupados,
+             count(*) filter (where estado = 'alquilado') as alquilados,
+             count(*) filter (where estado = 'evento') as eventos,
+             count(*) filter (where estado = 'bloqueado') as bloqueados
+        from s)
+    select json_build_object(
+      'disponibles', agg.disponibles, 'ocupados', agg.ocupados, 'alquilados', agg.alquilados,
+      'eventos', agg.eventos, 'bloqueados', agg.bloqueados,
+      'ocupacion', case when agg.disponibles > 0 then round(agg.ocupados * 100.0 / agg.disponibles, 1) else 0 end,
+      'no_presentados', (select count(*) from v_turnos where estado_est = 'no_presento' and fecha between p_desde and p_hasta),
+      'bloqueos_por_motivo', coalesce((select json_object_agg(coalesce(motivo, 'otro'), n) from (
+          select b.motivo, count(*) n from public.reservas b
+           where b.tipo = 'bloqueo' and b.estado = 'confirmada'
+             and (b.inicio at time zone 'America/Argentina/Buenos_Aires')::date between p_desde and p_hasta
+           group by b.motivo) x), '{}'),
+      'por_franja', coalesce((select json_agg(json_build_object('hora', hora, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', case when d > 0 then round(o * 100.0 / d, 1) else 0 end) order by hora) from (
+          select hora, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by hora) x), '[]'),
+      'por_dia', coalesce((select json_agg(json_build_object('dow', dow, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', case when d > 0 then round(o * 100.0 / d, 1) else 0 end) order by (dow + 6) % 7) from (
+          select dow, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by dow) x), '[]'),
+      'mapa_calor', coalesce((select json_agg(json_build_object('dow', dow, 'hora', hora, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', case when d > 0 then round(o * 100.0 / d, 1) else 0 end)) from (
+          select dow, hora, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by dow, hora) x), '[]'),
+      -- Horas muertas: día+horario con al menos 2 turnos disponibles en el período y menos de 20 % de ocupación.
+      'horas_muertas', coalesce((select json_agg(json_build_object('dow', dow, 'hora', hora, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', round(o * 100.0 / d, 1)) order by o * 1.0 / d, (dow + 6) % 7, hora) from (
+          select dow, hora, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by dow, hora) x
+          where d >= 2 and o * 100.0 / d < 20), '[]'))
+    from agg);
+end $$;
+
+-- Clientes del período (con actividad): turnos, cancelaciones, no presentados, gastado, último turno y deuda.
+create or replace function public.est_clientes(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    with per as (
+      select cliente_id,
+             (array_agg(nombre order by inicio desc))[1] as nombre,
+             (array_agg(celular order by inicio desc))[1] as celular,
+             count(*) filter (where alquilado) as turnos,
+             count(*) filter (where estado_est = 'cancelada') as cancelados,
+             count(*) filter (where estado_est = 'no_presento') as no_presentados,
+             coalesce(sum(cobrado) filter (where alquilado or estado_est in ('cancelada', 'no_presento')), 0) as gastado
+        from v_turnos where fecha between p_desde and p_hasta and estado_est <> 'otro'
+       group by cliente_id),
+    hist as (
+      select cliente_id,
+             min(inicio) filter (where alquilado or estado_est = 'no_presento') as primer_turno,
+             max(inicio) filter (where alquilado and inicio <= now()) as ultimo_turno,
+             bool_or(alquilado and inicio > now()) as tiene_futuro,
+             coalesce(sum(precio - cobrado) filter (where estado_est = 'jugada' and cobrado < precio), 0) as deuda
+        from v_turnos group by cliente_id)
+    select json_build_object(
+      'clientes', coalesce((select json_agg(json_build_object(
+          'cliente_id', per.cliente_id, 'nombre', per.nombre, 'celular', per.celular,
+          'turnos', per.turnos, 'cancelados', per.cancelados, 'no_presentados', per.no_presentados,
+          'pct_cancelacion', case when per.turnos + per.cancelados + per.no_presentados > 0
+                                  then round(per.cancelados * 100.0 / (per.turnos + per.cancelados + per.no_presentados), 1) else 0 end,
+          'gastado', per.gastado, 'ultimo_turno', hist.ultimo_turno, 'deuda', hist.deuda,
+          'nuevo', (hist.primer_turno at time zone 'America/Argentina/Buenos_Aires')::date between p_desde and p_hasta)
+          order by per.turnos desc, per.gastado desc)
+        from per join hist using (cliente_id)), '[]'),
+      'nuevos', (select count(*) from per join hist using (cliente_id)
+                  where per.turnos + per.no_presentados > 0
+                    and (hist.primer_turno at time zone 'America/Argentina/Buenos_Aires')::date between p_desde and p_hasta),
+      'recurrentes', (select count(*) from per join hist using (cliente_id)
+                  where per.turnos + per.no_presentados > 0
+                    and (hist.primer_turno at time zone 'America/Argentina/Buenos_Aires')::date < p_desde),
+      -- Dejaron de venir: último turno jugado hace 30 días o más y nada reservado a futuro.
+      'dejaron_de_venir', coalesce((select json_agg(json_build_object('cliente_id', h.cliente_id, 'nombre', n.nombre,
+                          'celular', n.celular, 'ultimo_turno', h.ultimo_turno, 'turnos', n.turnos) order by n.turnos desc, h.ultimo_turno desc)
+          from hist h
+          join lateral (select (array_agg(t.nombre order by t.inicio desc))[1] nombre,
+                               (array_agg(t.celular order by t.inicio desc))[1] celular,
+                               count(*) filter (where t.alquilado) turnos
+                          from v_turnos t where t.cliente_id = h.cliente_id) n on true
+         where h.ultimo_turno < now() - interval '30 days' and not coalesce(h.tiene_futuro, false)), '[]')));
+end $$;
+
+-- Ficha de un cliente: totales de siempre e historial.
+create or replace function public.est_cliente(p_cliente text) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    select json_build_object(
+      'cliente_id', p_cliente,
+      'nombre', (array_agg(nombre order by inicio desc))[1],
+      'celular', (array_agg(celular order by inicio desc))[1],
+      'turnos', count(*) filter (where alquilado),
+      'jugados', count(*) filter (where estado_est = 'jugada'),
+      'cancelados', count(*) filter (where estado_est = 'cancelada'),
+      'no_presentados', count(*) filter (where estado_est = 'no_presento'),
+      'gastado', coalesce(sum(cobrado) filter (where estado_est <> 'otro'), 0),
+      'deuda', coalesce(sum(precio - cobrado) filter (where estado_est = 'jugada' and cobrado < precio), 0),
+      'primer_turno', min(inicio) filter (where alquilado or estado_est = 'no_presento'),
+      'ultimo_turno', max(inicio) filter (where alquilado and inicio <= now()),
+      'historial', coalesce(json_agg(json_build_object('codigo', codigo, 'inicio', inicio, 'estado', estado_est,
+                    'precio', precio, 'cobrado', cobrado, 'motivo', motivo, 'tipo', tipo) order by inicio desc)
+                    filter (where estado_est <> 'otro'), '[]'))
+    from v_turnos where cliente_id = p_cliente);
+end $$;
+
+-- Cancelaciones del período: por motivo, por anticipación, por quién, y plata perdida.
+create or replace function public.est_cancelaciones(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    with t as (select * from v_turnos where fecha between p_desde and p_hasta and estado_est <> 'otro')
+    select json_build_object(
+      'reservas', count(*),
+      'cancelaciones', count(*) filter (where estado_est = 'cancelada'),
+      'pct_cancelacion', case when count(*) > 0 then round(count(*) filter (where estado_est = 'cancelada') * 100.0 / count(*), 1) else 0 end,
+      'por_lluvia', count(*) filter (where estado_est = 'cancelada' and motivo = 'lluvia'),
+      'sin_lluvia', count(*) filter (where estado_est = 'cancelada' and coalesce(motivo, '') <> 'lluvia'),
+      'pct_sin_lluvia', case when count(*) > 0 then round(count(*) filter (where estado_est = 'cancelada' and coalesce(motivo, '') <> 'lluvia') * 100.0 / count(*), 1) else 0 end,
+      'por_motivo', coalesce((select json_object_agg(coalesce(motivo, 'otro'), n) from (
+          select motivo, count(*) n from t where estado_est = 'cancelada' group by motivo) x), '{}'),
+      'por_quien', coalesce((select json_object_agg(coalesce(cancelada_por_tipo, 'club'), n) from (
+          select cancelada_por_tipo, count(*) n from t where estado_est = 'cancelada' group by cancelada_por_tipo) x), '{}'),
+      'menos_24h', count(*) filter (where estado_est = 'cancelada' and anticipacion_horas < 24),
+      'mas_24h', count(*) filter (where estado_est = 'cancelada' and anticipacion_horas >= 24),
+      'no_presentados', count(*) filter (where estado_est = 'no_presento'),
+      -- Perdido = precio del turno menos lo que quedó cobrado (seña retenida).
+      'perdido_cancelaciones', coalesce(sum(precio - greatest(cobrado, 0)) filter (where estado_est = 'cancelada' and coalesce(motivo, '') <> 'lluvia'), 0),
+      'perdido_lluvia', coalesce(sum(precio - greatest(cobrado, 0)) filter (where estado_est = 'cancelada' and motivo = 'lluvia'), 0),
+      'perdido_no_presentados', coalesce(sum(precio - greatest(cobrado, 0)) filter (where estado_est = 'no_presento'), 0),
+      'retenido_no_presentados', coalesce(sum(greatest(cobrado, 0)) filter (where estado_est = 'no_presento'), 0))
+    from t);
+end $$;
+
+-- Movimientos de plata (fecha de cobro): turnos (pagos, devoluciones en negativo) y ventas del buffet.
+create or replace view public.v_movimientos as
+select 'turno'::text as origen, p.reserva_id::text as ref, p.monto, p.metodo,
+       (p.creado_at at time zone 'America/Argentina/Buenos_Aires')::date as fecha, p.cobrado_por as quien
+  from public.pagos p where p.anulado_at is null
+union all
+select 'venta', v.id::text, v.total, v.metodo,
+       (v.creado_at at time zone 'America/Argentina/Buenos_Aires')::date, v.vendido_por
+  from public.ventas v where v.anulada_at is null and v.total > 0;
+revoke all on public.v_movimientos from anon, authenticated;
+
+-- Ingresos: por medio de pago (transferencia va a la cuenta, efectivo a la caja de quien cobró),
+-- serie diaria / semanal (lunes a domingo) / mensual, por quién cobró, promedios, deudores y comprometido.
+create or replace function public.est_ingresos(p_desde date, p_hasta date, p_agrupar text default 'dia') returns json
+language plpgsql stable security definer set search_path = public as $$
+declare v_dias int := p_hasta - p_desde + 1;
+begin
+  perform exigir_socio();
+  if p_agrupar not in ('dia', 'semana', 'mes') then raise exception 'Agrupación inválida.'; end if;
+  return (
+    with m as (select * from v_movimientos where fecha between p_desde and p_hasta),
+    tot as (
+      select coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'transferencia'), 0) as turnos_transferencia,
+             coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'efectivo'), 0) as turnos_efectivo,
+             coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'otro'), 0) as turnos_otro,
+             coalesce(sum(monto) filter (where origen = 'venta' and metodo = 'transferencia'), 0) as ventas_transferencia,
+             coalesce(sum(monto) filter (where origen = 'venta' and metodo = 'efectivo'), 0) as ventas_efectivo,
+             coalesce(sum(monto) filter (where origen = 'turno'), 0) as turnos,
+             coalesce(sum(monto) filter (where origen = 'venta'), 0) as ventas,
+             coalesce(sum(monto), 0) as total,
+             count(distinct ref) filter (where origen = 'turno' and monto > 0) as reservas_cobradas,
+             count(*) filter (where origen = 'venta') as cantidad_ventas
+        from m),
+    jug as (select count(*) as n, coalesce(sum(cobrado), 0) as cobrado
+              from v_turnos where estado_est = 'jugada' and fecha between p_desde and p_hasta)
+    select json_build_object(
+      'turnos_transferencia', tot.turnos_transferencia, 'turnos_efectivo', tot.turnos_efectivo, 'turnos_otro', tot.turnos_otro,
+      'ventas_transferencia', tot.ventas_transferencia, 'ventas_efectivo', tot.ventas_efectivo,
+      'turnos', tot.turnos, 'ventas', tot.ventas, 'total', tot.total,
+      'transferencia', tot.turnos_transferencia + tot.ventas_transferencia,
+      'efectivo', tot.turnos_efectivo + tot.ventas_efectivo,
+      'ticket_promedio', case when tot.reservas_cobradas > 0 then round(tot.turnos::numeric / tot.reservas_cobradas) else 0 end,
+      'promedio_por_dia', round(tot.total::numeric / v_dias),
+      'promedio_por_turno', case when jug.n > 0 then round(jug.cobrado::numeric / jug.n) else 0 end,
+      'turnos_jugados', jug.n,
+      'serie', coalesce((select json_agg(json_build_object('periodo', periodo, 'transferencia', tr, 'efectivo', ef,
+                          'turnos', tu, 'ventas', ve, 'total', tt) order by periodo) from (
+          select case p_agrupar when 'dia' then fecha
+                                when 'semana' then date_trunc('week', fecha)::date
+                                else date_trunc('month', fecha)::date end as periodo,
+                 sum(monto) filter (where metodo = 'transferencia') tr, sum(monto) filter (where metodo = 'efectivo') ef,
+                 sum(monto) filter (where origen = 'turno') tu, sum(monto) filter (where origen = 'venta') ve, sum(monto) tt
+            from m group by 1) x), '[]'),
+      'por_quien', coalesce((select json_agg(json_build_object('quien', quien, 'nombre', coalesce(a.nombre, ''),
+                          'transferencia', tr, 'efectivo', ef, 'total', tt) order by tt desc) from (
+          select quien, sum(monto) filter (where metodo = 'transferencia') tr,
+                 sum(monto) filter (where metodo = 'efectivo') ef, sum(monto) tt
+            from m group by quien) x left join public.admins a on a.email = x.quien), '[]'),
+      'deudores', coalesce((select json_agg(json_build_object('cliente_id', cliente_id, 'nombre', nombre, 'celular', celular,
+                          'inicio', inicio, 'precio', precio, 'cobrado', cobrado, 'falta', precio - cobrado) order by inicio)
+          from v_turnos where estado_est = 'jugada' and cobrado < precio), '[]'),
+      'deuda_total', (select coalesce(sum(precio - cobrado), 0) from v_turnos where estado_est = 'jugada' and cobrado < precio),
+      'comprometido', (select json_build_object('turnos', count(*), 'total', coalesce(sum(precio), 0),
+                          'cobrado', coalesce(sum(cobrado), 0), 'a_cobrar', coalesce(sum(precio - cobrado), 0))
+                         from v_turnos where estado_est = 'confirmada'))
+    from tot, jug);
+end $$;
+
+-- Caja: efectivo en manos de cada persona del equipo (de siempre, no depende del período).
+create or replace function public.est_caja() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(json_build_object(
+            'persona', x.persona, 'nombre', coalesce(a.nombre, ''), 'rol', coalesce(a.rol, ''),
+            'cobros_turnos', x.cobros, 'ventas', x.ventas, 'devoluciones', x.devoluciones,
+            'gastos', x.gastos, 'liquidado', x.liquidado, 'saldo', x.saldo,
+            'ultima_liquidacion', (select max(creado_at) from public.liquidaciones l where l.persona = x.persona and l.anulado_at is null))
+          order by x.saldo desc)
+    from (select persona,
+                 coalesce(sum(monto) filter (where concepto = 'cobro_turno'), 0) cobros,
+                 coalesce(sum(monto) filter (where concepto = 'venta'), 0) ventas,
+                 coalesce(-sum(monto) filter (where concepto = 'devolucion'), 0) devoluciones,
+                 coalesce(-sum(monto) filter (where concepto = 'gasto'), 0) gastos,
+                 coalesce(-sum(monto) filter (where concepto = 'liquidacion'), 0) liquidado,
+                 sum(monto) saldo
+            from v_caja group by persona) x
+    left join public.admins a on a.email = x.persona), '[]');
+end $$;
+
+-- Lo que tiene en su caja quien está logueado (también para empleados).
+create or replace function public.mi_caja() returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(monto), 0)::int from public.v_caja
+   where persona = lower(coalesce(auth.jwt() ->> 'email', '')) and public.es_admin()
+$$;
+
+-- Liquidar: alguien entrega efectivo de su caja a un socio.
+create or replace function public.admin_liquidar(p_persona text, p_monto int, p_nota text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  insert into public.liquidaciones (persona, monto, recibido_por, nota)
+  values (lower(trim(p_persona)), p_monto, v_email, coalesce(trim(p_nota), ''));
+end $$;
+
+create or replace function public.admin_anular_liquidacion(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.liquidaciones set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  if not found then raise exception 'Esa liquidación ya estaba anulada.'; end if;
+end $$;
+
+-- Costos fijos vigentes en un mes (último tramo de cada concepto con vigente_desde <= ese mes).
+create or replace function public.costos_fijos_mes(p_mes date) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(monto), 0)::int from (
+    select distinct on (lower(concepto)) monto from public.costos_fijos
+     where vigente_desde <= date_trunc('month', p_mes)::date
+     order by lower(concepto), vigente_desde desc) x
+$$;
+
+-- Resultado: ingresos − gastos por mes, gastos por categoría y punto de equilibrio.
+-- Punto de equilibrio del mes de p_hasta: costos fijos del mes / precio promedio de los turnos jugados (últimos 90 días,
+-- sin contar gratis; si no hay datos, el precio base). Turnos del mes = alquilados (jugados + confirmados a futuro).
+create or replace function public.est_resultado(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_mes date := date_trunc('month', p_hasta)::date;
+  v_costos int;
+  v_prom numeric;
+  v_turnos_mes int;
+  v_necesarios int;
+begin
+  perform exigir_socio();
+  v_costos := costos_fijos_mes(v_mes);
+  select avg(precio) into v_prom
+    from v_turnos where estado_est = 'jugada' and precio > 0 and inicio >= now() - interval '90 days';
+  v_prom := coalesce(v_prom, (select precio_base from public.configuracion where id = 1));
+  select count(*) into v_turnos_mes from v_turnos where alquilado and date_trunc('month', fecha) = v_mes;
+  v_necesarios := case when v_prom > 0 then ceil(v_costos / v_prom)::int else 0 end;
+  return json_build_object(
+    'meses', coalesce((select json_agg(json_build_object('mes', mes, 'ingresos', ing, 'turnos', tur, 'ventas', ven,
+                         'gastos', gas, 'resultado', ing - gas, 'costos_fijos', costos_fijos_mes(mes)) order by mes) from (
+        select mes,
+               coalesce((select sum(monto) from v_movimientos where date_trunc('month', fecha) = mes), 0) ing,
+               coalesce((select sum(monto) from v_movimientos where origen = 'turno' and date_trunc('month', fecha) = mes), 0) tur,
+               coalesce((select sum(monto) from v_movimientos where origen = 'venta' and date_trunc('month', fecha) = mes), 0) ven,
+               coalesce((select sum(monto) from public.gastos where anulado_at is null and date_trunc('month', fecha) = mes), 0) gas
+          from (select g::date as mes from generate_series(date_trunc('month', p_desde), date_trunc('month', p_hasta), interval '1 month') g) meses) x), '[]'),
+    'ingresos', (select coalesce(sum(monto), 0) from v_movimientos where fecha between p_desde and p_hasta),
+    'gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null and fecha between p_desde and p_hasta),
+    'gastos_por_categoria', coalesce((select json_object_agg(categoria, total) from (
+        select categoria, sum(monto) total from public.gastos
+         where anulado_at is null and fecha between p_desde and p_hasta group by categoria) x), '{}'),
+    'equilibrio', json_build_object('mes', v_mes, 'costos_fijos', v_costos, 'ingreso_promedio_turno', round(v_prom),
+        'turnos_necesarios', v_necesarios, 'turnos_mes', v_turnos_mes, 'faltan', greatest(v_necesarios - v_turnos_mes, 0)));
+end $$;
+
+-- Tarjetas de arriba: período elegido y el anterior de igual duración, con variación %.
+create or replace function public.est_resumen(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_largo int := p_hasta - p_desde + 1;
+  v_a date := p_desde - v_largo;
+  v_b date := p_desde - 1;
+  act json; ant json;
+begin
+  perform exigir_socio();
+  select json_build_object(
+    'ingresos', (select coalesce(sum(monto), 0) from v_movimientos where fecha between p_desde and p_hasta),
+    'gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null and fecha between p_desde and p_hasta),
+    'turnos', (select count(*) from v_turnos where alquilado and fecha between p_desde and p_hasta),
+    'cancelaciones', (select count(*) from v_turnos where estado_est = 'cancelada' and fecha between p_desde and p_hasta),
+    'no_presentados', (select count(*) from v_turnos where estado_est = 'no_presento' and fecha between p_desde and p_hasta),
+    'ocupacion', (est_uso(p_desde, p_hasta) ->> 'ocupacion')::numeric) into act;
+  select json_build_object(
+    'ingresos', (select coalesce(sum(monto), 0) from v_movimientos where fecha between v_a and v_b),
+    'gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null and fecha between v_a and v_b),
+    'turnos', (select count(*) from v_turnos where alquilado and fecha between v_a and v_b),
+    'cancelaciones', (select count(*) from v_turnos where estado_est = 'cancelada' and fecha between v_a and v_b),
+    'no_presentados', (select count(*) from v_turnos where estado_est = 'no_presento' and fecha between v_a and v_b),
+    'ocupacion', (est_uso(v_a, v_b) ->> 'ocupacion')::numeric) into ant;
+  return json_build_object('desde', p_desde, 'hasta', p_hasta, 'anterior_desde', v_a, 'anterior_hasta', v_b,
+    'actual', (act::jsonb || jsonb_build_object('resultado', (act ->> 'ingresos')::int - (act ->> 'gastos')::int))::json,
+    'anterior', (ant::jsonb || jsonb_build_object('resultado', (ant ->> 'ingresos')::int - (ant ->> 'gastos')::int))::json,
+    'mes', (select json_build_object('ingresos', coalesce(sum(monto), 0)) from v_movimientos
+             where date_trunc('month', fecha) = date_trunc('month', hoy_ar())),
+    'mes_gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null
+                    and date_trunc('month', fecha) = date_trunc('month', hoy_ar())));
+end $$;
+
+grant execute on function public.est_uso(date, date), public.est_clientes(date, date), public.est_cliente(text),
+  public.est_cancelaciones(date, date), public.est_ingresos(date, date, text), public.est_caja(), public.mi_caja(),
+  public.admin_liquidar(text, int, text), public.admin_anular_liquidacion(uuid), public.est_resultado(date, date),
+  public.est_resumen(date, date) to authenticated;
+revoke execute on function public.est_uso(date, date), public.est_clientes(date, date), public.est_cliente(text),
+  public.est_cancelaciones(date, date), public.est_ingresos(date, date, text), public.est_caja(), public.mi_caja(),
+  public.admin_liquidar(text, int, text), public.admin_anular_liquidacion(uuid), public.est_resultado(date, date),
+  public.est_resumen(date, date), public.costos_fijos_mes(date) from public, anon;
+
+
+-- ---------------------------------------------------------------------
+-- 13. CARGA DE GASTOS, COSTOS FIJOS Y LIQUIDACIONES (sólo socios)
+-- ---------------------------------------------------------------------
+create or replace function public.admin_gastos(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(json_build_object('id', g.id, 'fecha', g.fecha, 'concepto', g.concepto,
+            'categoria', g.categoria, 'monto', g.monto, 'medio', g.medio, 'pagado_por', g.pagado_por,
+            'pagado_por_nombre', coalesce(a.nombre, ''), 'nota', g.nota, 'anulado_at', g.anulado_at)
+          order by g.fecha desc, g.creado_at desc)
+    from public.gastos g left join public.admins a on a.email = g.pagado_por
+   where g.fecha between p_desde and p_hasta), '[]');
+end $$;
+
+-- p = {fecha, concepto, categoria, monto, medio (caja|cuenta|otro), pagado_por, nota}
+create or replace function public.admin_guardar_gasto(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(trim(p ->> 'concepto'), '') = '' then raise exception 'Poné un concepto.'; end if;
+  if coalesce(nullif(p ->> 'monto', '')::int, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p ->> 'medio' = 'caja' and coalesce(p ->> 'pagado_por', '') = '' then
+    raise exception 'Elegí de qué caja salió la plata.';
+  end if;
+  insert into public.gastos (fecha, concepto, categoria, monto, medio, pagado_por, nota, creado_por)
+  values (coalesce(nullif(p ->> 'fecha', '')::date, hoy_ar()), trim(p ->> 'concepto'), coalesce(p ->> 'categoria', 'otros'),
+          (p ->> 'monto')::int, coalesce(p ->> 'medio', 'cuenta'), lower(coalesce(p ->> 'pagado_por', v_email)),
+          coalesce(trim(p ->> 'nota'), ''), v_email);
+end $$;
+
+create or replace function public.admin_anular_gasto(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.gastos set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  if not found then raise exception 'Ese gasto ya estaba anulado.'; end if;
+end $$;
+
+create or replace function public.admin_costos_fijos() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return json_build_object(
+    'tramos', coalesce((select json_agg(row_to_json(c) order by lower(c.concepto), c.vigente_desde desc) from public.costos_fijos c), '[]'),
+    'total_mes', costos_fijos_mes(hoy_ar()),
+    'total_mes_siguiente', costos_fijos_mes((date_trunc('month', hoy_ar()) + interval '1 month')::date));
+end $$;
+
+-- Nuevo tramo (o corrige el de ese mismo mes). p_desde: cualquier día del mes desde el que vale.
+create or replace function public.admin_guardar_costo_fijo(p_concepto text, p_categoria text, p_monto int, p_desde date)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio(); v_mes date := date_trunc('month', p_desde)::date;
+begin
+  if coalesce(trim(p_concepto), '') = '' then raise exception 'Poné un concepto.'; end if;
+  if coalesce(p_monto, -1) < 0 then raise exception 'El monto no puede ser negativo.'; end if;
+  update public.costos_fijos set monto = p_monto, categoria = p_categoria
+   where lower(concepto) = lower(trim(p_concepto)) and vigente_desde = v_mes;
+  if not found then
+    insert into public.costos_fijos (concepto, categoria, monto, vigente_desde, creado_por)
+    values (trim(p_concepto), p_categoria, p_monto, v_mes, v_email);
+  end if;
+end $$;
+
+create or replace function public.admin_borrar_costo_fijo(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  delete from public.costos_fijos where id = p_id;
+end $$;
+
+create or replace function public.admin_liquidaciones() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(json_build_object('id', l.id, 'persona', l.persona, 'nombre', coalesce(a.nombre, ''),
+            'monto', l.monto, 'recibido_por', l.recibido_por, 'nota', l.nota, 'creado_at', l.creado_at, 'anulado_at', l.anulado_at)
+          order by l.creado_at desc)
+    from (select * from public.liquidaciones order by creado_at desc limit 50) l
+    left join public.admins a on a.email = l.persona), '[]');
+end $$;
+
+grant execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
+  public.admin_costos_fijos(), public.admin_guardar_costo_fijo(text, text, int, date), public.admin_borrar_costo_fijo(uuid),
+  public.admin_liquidaciones() to authenticated;
+revoke execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
+  public.admin_costos_fijos(), public.admin_guardar_costo_fijo(text, text, int, date), public.admin_borrar_costo_fijo(uuid),
+  public.admin_liquidaciones() from public, anon;
+grant execute on function public.mi_caja() to authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 14. CAMBIAR FECHA U HORA DE UNA RESERVA (sólo socios)
+--     Mueve la misma reserva (cliente, código, link y cobros) a otro turno libre.
+--     p_precio_nuevo = true usa el precio del nuevo horario; si no, mantiene el que tenía.
+-- ---------------------------------------------------------------------
+create or replace function public.admin_reprogramar(p_id uuid, p_nuevo_inicio timestamptz, p_precio_nuevo boolean default false)
+returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  r public.reservas;
+  v_turno record;
+begin
+  select * into r from public.reservas where id = p_id;
+  if not found or r.tipo = 'bloqueo' then raise exception 'No encontramos esa reserva.'; end if;
+  if r.estado not in ('pendiente', 'confirmada') then raise exception 'Sólo se pueden mover reservas activas.'; end if;
+  if r.inicio = p_nuevo_inicio then raise exception 'Elegí un horario distinto al actual.'; end if;
+  if p_nuevo_inicio <= now() then raise exception 'El nuevo horario ya pasó.'; end if;
+
+  select * into v_turno from turnos_del_dia((p_nuevo_inicio at time zone 'America/Argentina/Buenos_Aires')::date) t
+   where t.inicio = p_nuevo_inicio;
+  if not found then raise exception 'Ese horario no existe en la grilla.'; end if;
+  if v_turno.estado <> 'libre' then raise exception 'Ese turno no está libre.'; end if;
+
+  update public.reservas
+     set inicio = v_turno.inicio,
+         fin = v_turno.fin,
+         inicio_original = coalesce(inicio_original, r.inicio),
+         precio = case when p_precio_nuevo then v_turno.precio else precio end,
+         sena = case when p_precio_nuevo then least(sena, v_turno.precio) else sena end
+   where id = p_id;
+
+  return json_build_object('codigo', r.codigo, 'nombre', r.nombre, 'celular', r.celular,
+                           'inicio_anterior', r.inicio, 'inicio', v_turno.inicio,
+                           'precio', case when p_precio_nuevo then v_turno.precio else r.precio end);
+exception when exclusion_violation then
+  raise exception 'Ese turno ya está ocupado.';
+end $$;
+
+grant execute on function public.admin_reprogramar(uuid, timestamptz, boolean) to authenticated;
+revoke execute on function public.admin_reprogramar(uuid, timestamptz, boolean) from public, anon;
