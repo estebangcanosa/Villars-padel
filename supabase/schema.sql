@@ -1991,3 +1991,95 @@ revoke execute on function public.est_uso(date, date), public.est_clientes(date,
   public.est_cancelaciones(date, date), public.est_ingresos(date, date, text), public.est_caja(), public.mi_caja(),
   public.admin_liquidar(text, int, text), public.admin_anular_liquidacion(uuid), public.est_resultado(date, date),
   public.est_resumen(date, date), public.costos_fijos_mes(date) from public, anon;
+
+
+-- ---------------------------------------------------------------------
+-- 13. CARGA DE GASTOS, COSTOS FIJOS Y LIQUIDACIONES (sólo socios)
+-- ---------------------------------------------------------------------
+create or replace function public.admin_gastos(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(json_build_object('id', g.id, 'fecha', g.fecha, 'concepto', g.concepto,
+            'categoria', g.categoria, 'monto', g.monto, 'medio', g.medio, 'pagado_por', g.pagado_por,
+            'pagado_por_nombre', coalesce(a.nombre, ''), 'nota', g.nota, 'anulado_at', g.anulado_at)
+          order by g.fecha desc, g.creado_at desc)
+    from public.gastos g left join public.admins a on a.email = g.pagado_por
+   where g.fecha between p_desde and p_hasta), '[]');
+end $$;
+
+-- p = {fecha, concepto, categoria, monto, medio (caja|cuenta|otro), pagado_por, nota}
+create or replace function public.admin_guardar_gasto(p jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(trim(p ->> 'concepto'), '') = '' then raise exception 'Poné un concepto.'; end if;
+  if coalesce(nullif(p ->> 'monto', '')::int, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p ->> 'medio' = 'caja' and coalesce(p ->> 'pagado_por', '') = '' then
+    raise exception 'Elegí de qué caja salió la plata.';
+  end if;
+  insert into public.gastos (fecha, concepto, categoria, monto, medio, pagado_por, nota, creado_por)
+  values (coalesce(nullif(p ->> 'fecha', '')::date, hoy_ar()), trim(p ->> 'concepto'), coalesce(p ->> 'categoria', 'otros'),
+          (p ->> 'monto')::int, coalesce(p ->> 'medio', 'cuenta'), lower(coalesce(p ->> 'pagado_por', v_email)),
+          coalesce(trim(p ->> 'nota'), ''), v_email);
+end $$;
+
+create or replace function public.admin_anular_gasto(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.gastos set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  if not found then raise exception 'Ese gasto ya estaba anulado.'; end if;
+end $$;
+
+create or replace function public.admin_costos_fijos() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return json_build_object(
+    'tramos', coalesce((select json_agg(row_to_json(c) order by lower(c.concepto), c.vigente_desde desc) from public.costos_fijos c), '[]'),
+    'total_mes', costos_fijos_mes(hoy_ar()),
+    'total_mes_siguiente', costos_fijos_mes((date_trunc('month', hoy_ar()) + interval '1 month')::date));
+end $$;
+
+-- Nuevo tramo (o corrige el de ese mismo mes). p_desde: cualquier día del mes desde el que vale.
+create or replace function public.admin_guardar_costo_fijo(p_concepto text, p_categoria text, p_monto int, p_desde date)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio(); v_mes date := date_trunc('month', p_desde)::date;
+begin
+  if coalesce(trim(p_concepto), '') = '' then raise exception 'Poné un concepto.'; end if;
+  if coalesce(p_monto, -1) < 0 then raise exception 'El monto no puede ser negativo.'; end if;
+  update public.costos_fijos set monto = p_monto, categoria = p_categoria
+   where lower(concepto) = lower(trim(p_concepto)) and vigente_desde = v_mes;
+  if not found then
+    insert into public.costos_fijos (concepto, categoria, monto, vigente_desde, creado_por)
+    values (trim(p_concepto), p_categoria, p_monto, v_mes, v_email);
+  end if;
+end $$;
+
+create or replace function public.admin_borrar_costo_fijo(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  delete from public.costos_fijos where id = p_id;
+end $$;
+
+create or replace function public.admin_liquidaciones() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(json_build_object('id', l.id, 'persona', l.persona, 'nombre', coalesce(a.nombre, ''),
+            'monto', l.monto, 'recibido_por', l.recibido_por, 'nota', l.nota, 'creado_at', l.creado_at, 'anulado_at', l.anulado_at)
+          order by l.creado_at desc)
+    from (select * from public.liquidaciones order by creado_at desc limit 50) l
+    left join public.admins a on a.email = l.persona), '[]');
+end $$;
+
+grant execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
+  public.admin_costos_fijos(), public.admin_guardar_costo_fijo(text, text, int, date), public.admin_borrar_costo_fijo(uuid),
+  public.admin_liquidaciones() to authenticated;
+revoke execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
+  public.admin_costos_fijos(), public.admin_guardar_costo_fijo(text, text, int, date), public.admin_borrar_costo_fijo(uuid),
+  public.admin_liquidaciones() from public, anon;
+grant execute on function public.mi_caja() to authenticated;

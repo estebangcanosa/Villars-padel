@@ -24,7 +24,8 @@ export type InfoPublica = {
   aviso: string;
 };
 
-export const pesos = (n: number) => "$" + Math.round(n).toLocaleString("es-AR");
+// Formato argentino: $ 20.000 (negativos: −$ 20.000)
+export const pesos = (n: number) => (n < 0 ? "−" : "") + "$ " + Math.abs(Math.round(n)).toLocaleString("es-AR");
 
 // "2026-11-28" -> objeto Date al mediodía UTC (evita corrimientos de zona horaria)
 const aDate = (f: string) => new Date(f + "T12:00:00Z");

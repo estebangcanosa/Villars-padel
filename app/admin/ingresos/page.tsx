@@ -71,7 +71,7 @@ export default function Ingresos() {
             <div className="num"><small>Turnos gratis</small><b>{r.gratis}</b></div>
             <div className="num"><small>No vinieron</small><b>{r.ausentes}</b></div>
             <div className="num"><small>Señas retenidas (no vino / canceló)</small><b>{pesos(r.senas_retenidas)}</b></div>
-            <div className="num"><small>Devoluciones</small><b style={{ color: r.devoluciones ? "var(--peligro)" : undefined }}>−{pesos(r.devoluciones)}</b></div>
+            <div className="num"><small>Devoluciones</small><b style={{ color: r.devoluciones ? "var(--peligro)" : undefined }}>{pesos(-r.devoluciones)}</b></div>
           </div>
 
           <section className="seccion" style={{ marginTop: 24 }}>
