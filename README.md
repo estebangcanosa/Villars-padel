@@ -140,6 +140,45 @@ Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no s�
 
 ---
 
+## 3 quater. Estadísticas, caja y gastos (sólo socios)
+
+### Cancelaciones, lluvia y bloqueos
+- Al **cancelar** se elige el **motivo**: *lo pidió el cliente*, *decisión del club*, *lluvia* u *otro*. Si cancela el cliente desde la web queda "cliente".
+- **Lluvia devuelve siempre la seña** (lo puede hacer cualquiera del equipo). En la Agenda, el botón **🌧️ Lluvia** suspende el día desde un horario: cancela todos los turnos con motivo lluvia, devuelve las señas y bloquea los turnos libres.
+- Al **bloquear** se elige el motivo: *lluvia*, *torneo*, *cancha abierta*, *uso de socios* u *otro*. **Torneo y cancha abierta cuentan como uso de la cancha**; los demás bloqueos se restan de los turnos disponibles.
+- El **celular es obligatorio** en turnos fijos y en reservas cargadas a mano (así cada cliente queda identificado).
+
+### Caja y gastos (`/admin/caja`)
+- **Caja**: cuánto efectivo tiene cada persona del equipo = cobros en efectivo (turnos y buffet) − devoluciones en efectivo − gastos pagados con su caja − lo que ya **liquidó**. Lo que entra por transferencia va a la cuenta del club. **Liquidar** = registrar que alguien te entregó su efectivo (se puede anular). Cada persona ve arriba del panel cuánto efectivo tiene.
+- **Gastos**: fecha, concepto, categoría (alquiler, luz, mantenimiento, insumos, otros), monto y con qué se pagó (cuenta del club, efectivo de la caja de alguien, otro). Se anulan, no se borran.
+- **Costos fijos**: lo que cuesta mantener el club por mes, **por tramos**. Cuando el alquiler aumenta, se carga un tramo nuevo "desde" ese mes; los meses anteriores quedan con el valor viejo. Sólo se usan para el punto de equilibrio (si se paga el alquiler, cargalo también como gasto).
+
+### Estadísticas (`/admin/estadisticas`)
+Selector de período (hoy, esta semana de lunes a domingo, este mes, mes anterior o fechas a elección) que se aplica a todo. Cada tabla tiene **⬇ CSV** (se abre en Excel).
+
+| Sección | Qué muestra |
+|---|---|
+| **Resumen** | Ingresos, ocupación, turnos, cancelaciones, no presentados y resultado, con **variación %** contra el período anterior del mismo largo; resultado del mes en curso; **punto de equilibrio**. |
+| **Uso de la cancha** | Ocupación total, por horario y por día; **mapa de calor** día × horario; **horas muertas**; bloqueos por motivo. |
+| **Clientes** | Ranking por turnos o por monto (turnos, gastado, cancelaciones, no presentados, deuda, último turno); nuevos vs recurrentes; **dejaron de venir** (con botón de WhatsApp); **ficha de cliente** con todo su historial. |
+| **Cancelaciones** | Cantidad y %, con y sin lluvia; por motivo; con menos o más de 24 h; quién canceló; **plata que no entró** por cancelaciones, lluvia y no presentados. |
+| **Ingresos y caja** | Transferencia, efectivo y total (turnos y buffet por separado); serie diaria, semanal o mensual; por quién cobró; efectivo en manos de cada uno; ticket promedio y promedios por día y por turno; **comprometido** (reservas futuras) y **deudores**. |
+| **Resultado** | Ingresos − gastos por mes con variación; gastos por categoría; punto de equilibrio. |
+
+**Definiciones (están en un solo lugar, en la base de datos):**
+- **Turno alquilado** = reserva *confirmada* (futura) o *jugada* (confirmada que ya terminó). Nunca cancelada ni "no se presentó". Lo define la vista `v_turnos` (columna `alquilado`) y todas las métricas la usan.
+- **No se presentó** = turno marcado "No vino": cuenta aparte. Para el club, el ingreso es la seña retenida; lo perdido es el resto.
+- **Ocupación** = (turnos alquilados + torneos/cancha abierta) ÷ (turnos de la grilla − bloqueos por lluvia, socios u otros). La grilla de cada día es la que estaba vigente ese día (historial de horarios).
+- **Horas muertas** = día + horario con al menos 2 turnos disponibles en el período y menos de 20 % de ocupación.
+- **Ingresos** = por **fecha de cobro**: cobros de turnos (menos devoluciones) + ventas del buffet.
+- **Ticket promedio** = ingresos por turnos ÷ reservas con algún cobro. **Promedio por turno** = lo cobrado de los turnos jugados ÷ turnos jugados.
+- **Plata perdida** = precio del turno − lo que quedó cobrado.
+- **Punto de equilibrio** = costos fijos del mes ÷ precio promedio de los turnos jugados de los últimos 90 días (si no hay datos, el precio base). "Faltan" = turnos necesarios − turnos alquilados del mes.
+- **Cliente** = se identifica por su celular (los registros viejos sin celular, por nombre). **Nuevo** = su primer turno cae en el período. **Dejó de venir** = jugó por última vez hace 30 días o más y no tiene nada reservado.
+- **Deudores** = turnos jugados con saldo pendiente (de siempre, no depende del período).
+
+---
+
 ## 4. Archivos del proyecto
 
 ```
@@ -157,6 +196,11 @@ app/mis-reservas/page.tsx      ← historial del cliente
 components/Ingreso.tsx         ← formulario de ingreso (Google / email)
 components/MenuUsuario.tsx     ← botón "Ingresar" / "Hola, …" de arriba
 lib/sesion.ts                  ← sesión del usuario
+app/admin/estadisticas/        ← sección Estadísticas
+app/admin/caja/                ← caja, gastos y costos fijos
+components/admin/Graficos.tsx  ← gráficos livianos (barras, mapa de calor, columnas)
+lib/csv.ts                     ← exportar tablas a CSV
+tests/                         ← tests de los cálculos (npm test)
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono
@@ -185,6 +229,12 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
 | `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo): reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
+| `gastos` | Gastos: fecha, concepto, categoría, monto, medio (cuenta / caja de alguien / otro), quién pagó. |
+| `costos_fijos` | Costos fijos mensuales por tramos (concepto, monto, vigente desde un mes). |
+| `liquidaciones` | Efectivo que alguien del equipo entregó (quién, cuánto, quién lo recibió). |
+| `horarios_historial` | Foto de la grilla de horarios cada vez que cambia (para la ocupación de meses pasados). |
+| `v_turnos` (vista) | **Definición única de turno** para estadísticas: estado normalizado, alquilado, cliente, estado de pago, anticipación de la cancelación. |
+| `v_caja` / `v_movimientos` (vistas) | Movimientos de efectivo por persona / todos los cobros por fecha. Funciones `est_*` calculan las estadísticas. |
 | `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida). Base para el bot de WhatsApp y la cerradura. |
 
 **Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`. Los socios logueados (tabla `admins`) ven y editan todo, siempre a través de funciones `admin_*` que primero verifican que seas socio.
@@ -233,6 +283,18 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ---
 
+### Tests
+
+Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
+
+```bash
+npm install
+# con un Postgres local (usuario postgres / clave postgres), o indicando otro:
+TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
+```
+
+---
+
 ## 7. Registro de decisiones
 
 | Fecha | Decisión |
@@ -244,6 +306,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 02/12/2026 | **Estadísticas y reportes** para socios. Decisiones: "no se presentó" se cuenta aparte (ingreso = seña retenida); cancelación por **lluvia** devuelve la seña y hay "Suspender por lluvia"; **torneo** y **cancha abierta** son bloqueos que cuentan como uso; sin distinción diurno/nocturno; buffet aparte; efectivo en la **caja** de quien cobra y transferencias a la **cuenta**; **liquidaciones** de caja para socios y empleados; **celular obligatorio** en fijos y reservas a mano; costos fijos por tramos; montos con formato `$ 20.000`. |
 | 02/12/2026 | **No vino (ausente)**: se retiene la seña y no se reclama el resto. **Cancelar con devolución o retención** de lo cobrado; devoluciones registradas como pagos negativos (sólo socios). Ingresos muestra ausentes, señas retenidas y devoluciones. |
 | 02/12/2026 | Perfiles de acceso: **socio** (todo) y **empleado** (agenda y ventas, sin stock, precios, anulaciones, números ni equipo). Pestaña *Socios* pasa a llamarse *Equipo*. |
 | 29/11/2026 | Sector de **Ventas** para socios: productos con stock, ventas en efectivo/transferencia, anulación, ingresos de mercadería y ajustes; resumen en Ingresos. |
