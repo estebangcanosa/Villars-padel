@@ -16,7 +16,7 @@ const TABLAS: Record<string, string> = {
 };
 const CAMPOS: Record<string, string> = {
   estado: "Estado", precio: "Precio", sena: "Seña", nombre: "Nombre", celular: "Celular", nota: "Nota", tipo: "Tipo",
-  inicio: "Inicio", fin: "Fin", inicio_original: "Horario original", motivo: "Motivo", monto: "Monto", metodo: "Método", cobrado_por: "Cobró", anulado_por: "Anulado por",
+  inicio: "Inicio", fin: "Fin", inicio_original: "Horario original", monto: "Monto", metodo: "Método", cobrado_por: "Cobró", anulado_por: "Anulado por",
   confirmada_por: "Confirmó", cancelada_por: "Canceló", precio_base: "Precio base", duracion_min: "Duración (min)",
   dias_anticipacion: "Días para reservar", minutos_vencimiento: "Minutos para pagar", horas_cancelacion: "Horas para cancelar",
   alias: "Alias", titular: "Titular", whatsapp: "WhatsApp", aviso: "Aviso", texto_cancelacion: "Texto de cancelación",
