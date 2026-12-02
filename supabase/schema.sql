@@ -93,6 +93,12 @@ alter table public.reservas drop constraint if exists reservas_estado_check;
 alter table public.reservas add constraint reservas_estado_check
   check (estado in ('pendiente', 'confirmada', 'cancelada', 'vencida', 'ausente'));
 
+-- Motivo: de una cancelación (lluvia, cliente, club, otro) o de un bloqueo (lluvia, torneo, cancha_abierta, socios, otro).
+alter table public.reservas add column if not exists motivo text;
+alter table public.reservas drop constraint if exists reservas_motivo_check;
+alter table public.reservas add constraint reservas_motivo_check
+  check (motivo is null or motivo in ('lluvia', 'cliente', 'club', 'otro', 'torneo', 'cancha_abierta', 'socios'));
+
 -- Cuenta del cliente (si reservó logueado). Vacío = reservó sin cuenta.
 alter table public.reservas add column if not exists user_id uuid;
 create index if not exists reservas_user_idx on public.reservas (user_id);
@@ -450,7 +456,7 @@ begin
   if not (v ->> 'puede_cancelar')::boolean then
     raise exception 'Esta reserva ya no se puede cancelar desde la web. Escribinos por WhatsApp.';
   end if;
-  update public.reservas set estado = 'cancelada', cancelada_at = now(), cancelada_por = 'cliente'
+  update public.reservas set estado = 'cancelada', cancelada_at = now(), cancelada_por = 'cliente', motivo = 'cliente'
    where codigo = p_codigo;
   return ver_reserva(p_codigo);
 end $$;
@@ -624,11 +630,11 @@ end $$;
 
 drop function if exists public.admin_cancelar(uuid);
 
--- Devolución de plata cobrada (queda como un pago negativo, con quién y cómo). Sólo socios.
-create or replace function public.admin_registrar_devolucion(p_reserva uuid, p_monto int, p_metodo text, p_nota text default '')
+-- Devolución (interna): pago negativo con quién y cómo. La usan las funciones de abajo.
+create or replace function public.registrar_devolucion_interna(p_reserva uuid, p_monto int, p_metodo text, p_quien text, p_nota text)
 returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_socio(); v_cobrado int;
+declare v_cobrado int;
 begin
   select cobrado into v_cobrado from public.reservas where id = p_reserva;
   if not found then raise exception 'No encontramos esa reserva.'; end if;
@@ -636,23 +642,71 @@ begin
   if p_monto > v_cobrado then raise exception 'No podés devolver más de lo cobrado (%).', v_cobrado; end if;
   if p_metodo not in ('efectivo', 'transferencia', 'otro') then raise exception 'Elegí efectivo o transferencia.'; end if;
   insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
-  values (p_reserva, -p_monto, p_metodo, v_email, coalesce(nullif(trim(p_nota), ''), 'Devolución'));
+  values (p_reserva, -p_monto, p_metodo, p_quien, coalesce(nullif(trim(p_nota), ''), 'Devolución'));
   perform recalcular_cobrado(p_reserva);
 end $$;
+revoke execute on function public.registrar_devolucion_interna(uuid, int, text, text, text) from public, anon, authenticated;
 
--- Cancelar. p_devolver = true devuelve todo lo cobrado (sólo socios); false = se retiene.
-create or replace function public.admin_cancelar(p_id uuid, p_devolver boolean default false, p_metodo text default 'transferencia')
+-- Devolución manual. Sólo socios.
+create or replace function public.admin_registrar_devolucion(p_reserva uuid, p_monto int, p_metodo text, p_nota text default '')
 returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_admin(); v_cobrado int;
+declare v_email text := exigir_socio();
 begin
-  update public.reservas set estado = 'cancelada', cancelada_at = now(), cancelada_por = v_email
+  perform registrar_devolucion_interna(p_reserva, p_monto, p_metodo, v_email, p_nota);
+end $$;
+
+-- Cancelar. p_motivo: lluvia | cliente | club | otro.
+--   lluvia: devuelve siempre lo cobrado (la puede hacer cualquiera del equipo).
+--   otros: p_devolver = true devuelve lo cobrado (sólo socios); false = se retiene.
+drop function if exists public.admin_cancelar(uuid, boolean, text);
+create or replace function public.admin_cancelar(p_id uuid, p_devolver boolean default false,
+                                                 p_metodo text default 'transferencia', p_motivo text default 'club')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_cobrado int; v_tipo text;
+begin
+  if p_motivo not in ('lluvia', 'cliente', 'club', 'otro') then raise exception 'Elegí un motivo.'; end if;
+  select tipo into v_tipo from public.reservas where id = p_id;
+  update public.reservas
+     set estado = 'cancelada', cancelada_at = now(), cancelada_por = v_email,
+         motivo = case when v_tipo = 'bloqueo' then motivo else p_motivo end
    where id = p_id and estado in ('pendiente', 'confirmada')
   returning cobrado into v_cobrado;
   if not found then raise exception 'Esa reserva ya no está activa.'; end if;
-  if p_devolver and v_cobrado > 0 then
-    perform admin_registrar_devolucion(p_id, v_cobrado, p_metodo, 'Devolución por cancelación');
+  if v_cobrado > 0 and (p_motivo = 'lluvia' or p_devolver) then
+    if p_motivo <> 'lluvia' then perform exigir_socio(); end if;
+    perform registrar_devolucion_interna(p_id, v_cobrado, p_metodo,  v_email,
+      case when p_motivo = 'lluvia' then 'Devolución por lluvia' else 'Devolución por cancelación' end);
   end if;
+end $$;
+
+-- Suspender por lluvia: cancela (y devuelve la seña de) todos los turnos del día desde una hora,
+-- y bloquea los turnos libres que quedan, con motivo lluvia.
+create or replace function public.admin_suspender_lluvia(p_fecha date, p_desde time default '00:00',
+                                                         p_metodo text default 'transferencia') returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_admin();
+  r record;
+  n_cancel int := 0;
+  v_devuelto int := 0;
+  v_libres timestamptz[];
+  v_bloq json;
+begin
+  for r in select id, cobrado from public.reservas
+            where tipo in ('cliente', 'fijo') and estado in ('pendiente', 'confirmada')
+              and (inicio at time zone 'America/Argentina/Buenos_Aires')::date = p_fecha
+              and inicio >= instante_ar(p_fecha, p_desde) loop
+    perform admin_cancelar(r.id, true, p_metodo, 'lluvia');
+    n_cancel := n_cancel + 1;
+    v_devuelto := v_devuelto + greatest(r.cobrado, 0);
+  end loop;
+  select array_agg(t.inicio) into v_libres from turnos_del_dia(p_fecha) t
+   where t.estado = 'libre' and t.inicio >= instante_ar(p_fecha, p_desde);
+  v_bloq := case when v_libres is null then '{"bloqueados":0}'::json
+                 else admin_bloquear(v_libres, 'Lluvia', 'lluvia') end;
+  return json_build_object('cancelados', n_cancel, 'devuelto', v_devuelto, 'bloqueados', (v_bloq ->> 'bloqueados')::int);
 end $$;
 
 -- No vino: se queda con lo cobrado (la seña) y no se le reclama el resto.
@@ -692,6 +746,9 @@ begin
    where t.inicio = p_inicio;
   if not found then raise exception 'Ese horario no existe.'; end if;
   if coalesce(trim(p_nombre), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if length(normalizar_celular(p_celular)) <> 10 then
+    raise exception 'El celular es obligatorio (característica y número, ej. 11 7658-5684).';
+  end if;
   if p_precio is not null and p_precio < 0 then raise exception 'El precio no puede ser negativo.'; end if;
   if p_precio is not null and p_precio <> v_turno.precio and not es_socio() then
     raise exception 'Sólo un socio puede cargar reservas gratis o con otro precio.';
@@ -709,7 +766,9 @@ exception when exclusion_violation then
 end $$;
 
 -- Bloquear uno o varios turnos (lluvia, torneo, uso de socios).
-create or replace function public.admin_bloquear(p_inicios timestamptz[], p_motivo text) returns json
+drop function if exists public.admin_bloquear(timestamptz[], text);
+-- p_categoria: lluvia | torneo | cancha_abierta | socios | otro (torneo y cancha abierta cuentan como uso de la cancha)
+create or replace function public.admin_bloquear(p_inicios timestamptz[], p_motivo text, p_categoria text default 'otro') returns json
 language plpgsql security definer set search_path = public as $$
 declare
   v_email text := exigir_admin();
@@ -718,14 +777,17 @@ declare
   n_ok int := 0;
   n_ocupados int := 0;
 begin
+  if p_categoria not in ('lluvia', 'torneo', 'cancha_abierta', 'socios', 'otro') then
+    raise exception 'Elegí un motivo de bloqueo.';
+  end if;
   foreach v_ini in array p_inicios loop
     select * into v_turno from turnos_del_dia((v_ini at time zone 'America/Argentina/Buenos_Aires')::date) t
      where t.inicio = v_ini;
     continue when not found;
     begin
-      insert into public.reservas (tipo, estado, inicio, fin, nombre, confirmada_at, confirmada_por)
+      insert into public.reservas (tipo, estado, inicio, fin, nombre, motivo, confirmada_at, confirmada_por)
       values ('bloqueo', 'confirmada', v_turno.inicio, v_turno.fin,
-              coalesce(nullif(trim(p_motivo), ''), 'Bloqueado'), now(), v_email);
+              coalesce(nullif(trim(p_motivo), ''), 'Bloqueado'), p_categoria, now(), v_email);
       n_ok := n_ok + 1;
     exception when exclusion_violation then
       n_ocupados := n_ocupados + 1;
@@ -781,6 +843,9 @@ declare v_id uuid := nullif(p ->> 'id', '')::uuid;
 begin
   perform exigir_socio();
   if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if length(normalizar_celular(p ->> 'celular')) <> 10 then
+    raise exception 'El celular es obligatorio (característica y número, ej. 11 7658-5684).';
+  end if;
   if v_id is null then
     insert into public.turnos_fijos (dia, hora, nombre, celular, desde, hasta, precio)
     values ((p ->> 'dia')::smallint, (p ->> 'hora')::time, trim(p ->> 'nombre'), normalizar_celular(p ->> 'celular'),
@@ -969,9 +1034,10 @@ end $$;
 grant execute on function
   public.es_admin(), public.admin_dia(date), public.admin_semana(date), public.admin_confirmar(uuid, int, text, text),
   public.admin_registrar_pago(uuid, int, text, text), public.admin_anular_pago(uuid), public.admin_cambiar_precio(uuid, int),
-  public.admin_cancelar(uuid, boolean, text), public.admin_registrar_devolucion(uuid, int, text, text),
+  public.admin_cancelar(uuid, boolean, text, text), public.admin_registrar_devolucion(uuid, int, text, text),
+  public.admin_suspender_lluvia(date, time, text),
   public.admin_marcar_ausente(uuid), public.admin_deshacer_ausente(uuid), public.admin_reservar(timestamptz, text, text, int, int, text, text),
-  public.admin_bloquear(timestamptz[], text), public.generar_fijos(int, uuid), public.admin_fijos(),
+  public.admin_bloquear(timestamptz[], text, text), public.generar_fijos(int, uuid), public.admin_fijos(),
   public.admin_guardar_fijo(jsonb), public.admin_baja_fijo(uuid), public.admin_config(),
   public.admin_guardar_config(jsonb), public.admin_guardar_horarios(jsonb), public.admin_guardar_tarifa(jsonb),
   public.admin_borrar_tarifa(bigint), public.admin_socios(), public.admin_agregar_socio(text, text, text),
@@ -1071,6 +1137,9 @@ begin
     when 'admins' then v_fila ->> 'email'
     when 'productos' then v_fila ->> 'nombre'
     when 'ventas' then 'Venta $' || (v_fila ->> 'total') || ' · ' || (v_fila ->> 'metodo')
+    when 'gastos' then (v_fila ->> 'concepto') || ' · $' || (v_fila ->> 'monto')
+    when 'costos_fijos' then (v_fila ->> 'concepto') || ' desde ' || (v_fila ->> 'vigente_desde')
+    when 'liquidaciones' then 'Liquidación de ' || (v_fila ->> 'persona') || ' · $' || (v_fila ->> 'monto')
     when 'movimientos_stock' then (select nombre from public.productos where id = (v_fila ->> 'producto_id')::uuid)
                                   || ' · ' || (v_fila ->> 'motivo')
     else 'Configuración'
@@ -1365,3 +1434,175 @@ revoke execute on function public.admin_productos(), public.admin_guardar_produc
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text),
   public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
   public.admin_resumen_ventas(int, int) from public, anon;
+
+
+-- ---------------------------------------------------------------------
+-- 11. DATOS PARA ESTADÍSTICAS: gastos, costos fijos, liquidaciones de caja,
+--     historial de horarios y las definiciones únicas de "turno" y "caja".
+-- ---------------------------------------------------------------------
+
+-- Gastos del club. medio: caja (efectivo de la caja de pagado_por) | cuenta (cuenta del club) | otro
+create table if not exists public.gastos (
+  id          uuid primary key default gen_random_uuid(),
+  fecha       date not null default hoy_ar(),
+  concepto    text not null,
+  categoria   text not null check (categoria in ('alquiler', 'luz', 'mantenimiento', 'insumos', 'otros')),
+  monto       int  not null check (monto > 0),
+  medio       text not null default 'cuenta' check (medio in ('caja', 'cuenta', 'otro')),
+  pagado_por  text not null default '',
+  nota        text not null default '',
+  creado_por  text not null default '',
+  creado_at   timestamptz not null default now(),
+  anulado_at  timestamptz,
+  anulado_por text
+);
+create index if not exists gastos_fecha_idx on public.gastos (fecha);
+
+-- Costos fijos mensuales por tramos: cada fila vale desde ese mes hasta que otra del mismo concepto la reemplace.
+create table if not exists public.costos_fijos (
+  id            uuid primary key default gen_random_uuid(),
+  concepto      text not null,                  -- ej. "Alquiler del terreno"
+  categoria     text not null default 'alquiler' check (categoria in ('alquiler', 'luz', 'mantenimiento', 'insumos', 'otros')),
+  monto         int  not null check (monto >= 0), -- 0 = deja de existir desde ese mes
+  vigente_desde date not null,                  -- primer día del mes
+  creado_por    text not null default '',
+  creado_at     timestamptz not null default now(),
+  check (extract(day from vigente_desde) = 1)
+);
+create unique index if not exists costos_fijos_tramo on public.costos_fijos (lower(concepto), vigente_desde);
+
+-- Liquidaciones: alguien del equipo entrega el efectivo de su caja.
+create table if not exists public.liquidaciones (
+  id           uuid primary key default gen_random_uuid(),
+  persona      text not null,                   -- quien entrega (email)
+  monto        int  not null check (monto > 0),
+  recibido_por text not null,                   -- socio que recibe / registra
+  nota         text not null default '',
+  creado_at    timestamptz not null default now(),
+  anulado_at   timestamptz,
+  anulado_por  text
+);
+
+-- Historial de la grilla de horarios, para calcular la ocupación de meses pasados con la grilla de ese momento.
+create table if not exists public.horarios_historial (
+  desde        date not null,
+  dia          smallint not null check (dia between 0 and 6),
+  abierto      boolean not null,
+  apertura     time not null,
+  cierre       time not null,
+  duracion_min int not null,
+  primary key (desde, dia)
+);
+
+create or replace function public.guardar_historial_horarios() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.horarios_historial where desde = hoy_ar();
+  insert into public.horarios_historial (desde, dia, abierto, apertura, cierre, duracion_min)
+  select hoy_ar(), h.dia, h.abierto, h.apertura, h.cierre, c.duracion_min
+    from public.horarios h, public.configuracion c where c.id = 1;
+  return null;
+end $$;
+drop trigger if exists historial_horarios on public.horarios;
+create trigger historial_horarios after update on public.horarios
+  for each statement execute function public.guardar_historial_horarios();
+drop trigger if exists historial_duracion on public.configuracion;
+create trigger historial_duracion after update of duracion_min on public.configuracion
+  for each statement execute function public.guardar_historial_horarios();
+
+-- Punto de partida del historial: la grilla actual vale "desde siempre".
+insert into public.horarios_historial (desde, dia, abierto, apertura, cierre, duracion_min)
+select date '2000-01-01', h.dia, h.abierto, h.apertura, h.cierre, c.duracion_min
+  from public.horarios h, public.configuracion c
+ where c.id = 1 and not exists (select 1 from public.horarios_historial);
+
+-- Grilla de un día según el historial (sin mirar reservas): para contar turnos disponibles.
+create or replace function public.grilla_historica(p_fecha date)
+returns table (inicio timestamptz, hora text)
+language sql stable security definer set search_path = public as $$
+  with h as (
+    select * from public.horarios_historial
+     where dia = extract(dow from p_fecha) and desde <= p_fecha
+     order by desde desc limit 1
+  ), r as (
+    select instante_ar(p_fecha, h.apertura) as abre,
+           case when h.cierre <= h.apertura then instante_ar(p_fecha + 1, h.cierre)
+                else instante_ar(p_fecha, h.cierre) end as cierra,
+           make_interval(mins => h.duracion_min) as paso
+      from h where h.abierto
+  )
+  select g, to_char(g at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI')
+    from r, generate_series(r.abre, r.cierra - r.paso, r.paso) g
+$$;
+
+-- *** DEFINICIÓN ÚNICA DE TURNO PARA ESTADÍSTICAS ***
+-- estado_est: confirmada (futura) | jugada (confirmada que ya terminó) | cancelada | no_presento | otro (pendiente/vencida)
+-- alquilado:  confirmada o jugada (nunca cancelada ni no_presento). TODAS las métricas usan esta columna.
+create or replace view public.v_turnos as
+select r.id, r.codigo, r.tipo, r.inicio, r.fin,
+       (r.inicio at time zone 'America/Argentina/Buenos_Aires')::date          as fecha,
+       extract(dow from r.inicio at time zone 'America/Argentina/Buenos_Aires')::int as dow,
+       to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI') as hora,
+       round(extract(epoch from r.fin - r.inicio) / 60)::int                   as duracion_min,
+       case when r.estado = 'cancelada' then 'cancelada'
+            when r.estado = 'ausente' then 'no_presento'
+            when r.estado = 'confirmada' and r.fin <= now() then 'jugada'
+            when r.estado = 'confirmada' then 'confirmada'
+            else 'otro' end                                                     as estado_est,
+       (r.estado = 'confirmada')                                                as alquilado,
+       coalesce(nullif(r.celular, ''), 'nombre:' || lower(trim(r.nombre)))      as cliente_id,
+       r.nombre, r.celular, r.precio, r.sena, r.cobrado,
+       case when r.precio = 0 or r.cobrado >= r.precio then 'pagado'
+            when r.cobrado <= 0 then 'pendiente' else 'parcial' end              as estado_pago,
+       r.motivo, r.creada_at, r.cancelada_at,
+       case when r.cancelada_por = 'cliente' then 'cliente'
+            when r.cancelada_por is not null then 'club' end                    as cancelada_por_tipo,
+       extract(epoch from r.inicio - r.cancelada_at) / 3600                     as anticipacion_horas
+  from public.reservas r
+ where r.tipo in ('cliente', 'fijo');
+
+-- *** DEFINICIÓN ÚNICA DE CAJA (efectivo en manos de cada persona) ***
+-- + cobros en efectivo de turnos y ventas · − devoluciones en efectivo · − gastos pagados con la caja · − liquidaciones
+create or replace view public.v_caja as
+select p.cobrado_por as persona, p.monto, p.creado_at as fecha,
+       case when p.monto > 0 then 'cobro_turno' else 'devolucion' end as concepto, p.id::text as ref
+  from public.pagos p where p.metodo = 'efectivo' and p.anulado_at is null and p.cobrado_por <> ''
+union all
+select v.vendido_por, v.total, v.creado_at, 'venta', v.id::text
+  from public.ventas v where v.metodo = 'efectivo' and v.anulada_at is null and v.total > 0
+union all
+select g.pagado_por, -g.monto, g.creado_at, 'gasto', g.id::text
+  from public.gastos g where g.medio = 'caja' and g.anulado_at is null and g.pagado_por <> ''
+union all
+select l.persona, -l.monto, l.creado_at, 'liquidacion', l.id::text
+  from public.liquidaciones l where l.anulado_at is null;
+
+-- Las vistas sólo se usan desde funciones (no se leen directo desde la web).
+revoke all on public.v_turnos, public.v_caja from anon, authenticated;
+
+-- Seguridad y registro de cambios de las tablas nuevas
+grant select, insert, update, delete on public.gastos, public.costos_fijos, public.liquidaciones, public.horarios_historial to authenticated;
+revoke all on public.gastos, public.costos_fijos, public.liquidaciones, public.horarios_historial from anon;
+do $$
+declare t text;
+begin
+  foreach t in array array['gastos','costos_fijos','liquidaciones','horarios_historial'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists socios_todo on public.%I', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
+  end loop;
+  foreach t in array array['gastos','costos_fijos','liquidaciones'] loop
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+-- Migración: motivo para cancelaciones y bloqueos que ya existían.
+update public.reservas set motivo = case when cancelada_por = 'cliente' then 'cliente' else 'club' end
+ where estado = 'cancelada' and tipo <> 'bloqueo' and motivo is null;
+update public.reservas set motivo = case when nombre ilike '%lluv%' then 'lluvia'
+                                         when nombre ilike '%torneo%' then 'torneo'
+                                         when nombre ilike '%abierta%' then 'cancha_abierta'
+                                         when nombre ilike '%socio%' then 'socios' else 'otro' end
+ where tipo = 'bloqueo' and motivo is null;

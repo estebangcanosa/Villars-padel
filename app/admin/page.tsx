@@ -74,15 +74,9 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
     cargar();
   }
 
-  async function bloquear(inicios: string[]) {
-    const motivo = prompt("Motivo del bloqueo (se ve sólo en el panel):", "Lluvia");
-    if (motivo === null) return;
-    await hacer(async () => {
-      const r = await rpc<{ bloqueados: number; ocupados: number }>("admin_bloquear", { p_inicios: inicios, p_motivo: motivo });
-      if (r.ocupados) alert(`Se bloquearon ${r.bloqueados}. ${r.ocupados} ya estaban ocupados: revisalos.`);
-    });
-    setElegidos([]);
-  }
+  const [aBloquear, setABloquear] = useState<string[] | null>(null);
+  const [lluvia, setLluvia] = useState(false);
+  const bloquear = (inicios: string[]) => setABloquear(inicios);
 
   if (error) return <div className="vacio">{error}</div>;
   if (!dia) return <div className="esqueleto" style={{ height: 400 }} />;
@@ -98,11 +92,16 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
           {libres.length} libres{libres.length ? " · tildá para bloquear" : ""}
           {pendientes ? <> · <span style={{ color: "var(--alerta)" }}>{pendientes} esperando pago</span></> : null}
         </span>
-        {libres.length ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => bloquear(libres.map((t) => t.inicio))}>
-            Bloquear todo el día
-          </button>
-        ) : null}
+        <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {dia.turnos.some((t) => t.reserva || t.estado === "libre") ? (
+            <button className="btn btn-chico btn-secundario" onClick={() => setLluvia(true)}>🌧️ Lluvia</button>
+          ) : null}
+          {libres.length ? (
+            <button className="btn btn-chico btn-secundario" onClick={() => bloquear(libres.map((t) => t.inicio))}>
+              Bloquear todo el día
+            </button>
+          ) : null}
+        </span>
       </div>
 
       <div style={{ display: "grid", gap: 10 }}>
@@ -176,6 +175,12 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
           }}
         />
       ) : null}
+
+      {aBloquear ? (
+        <HojaBloquear inicios={aBloquear} onCerrar={() => setABloquear(null)}
+          onListo={() => { setABloquear(null); setElegidos([]); cargar(); }} />
+      ) : null}
+      {lluvia ? <HojaLluvia fecha={fecha} turnos={dia.turnos} onCerrar={() => setLluvia(false)} onListo={() => { setLluvia(false); cargar(); }} /> : null}
 
       {devolverA ? (
         <HojaCobro
@@ -324,9 +329,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           }}>No vino</button>
         ) : null}
         <button className="btn btn-chico btn-peligro" onClick={() => {
-          if (r.cobrado > 0) return setCancelando(true);
-          const txt = r.tipo === "fijo" ? "¿Liberar este turno fijo sólo por esta fecha?" : `¿Cancelar la reserva de ${r.nombre}?`;
-          if (confirm(txt)) hacer(() => rpc("admin_cancelar", { p_id: r.id }));
+          setCancelando(true);
         }}>{r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar"}</button>
       </div>
 
@@ -408,17 +411,27 @@ function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", 
   );
 }
 
-// Cancelar una reserva que ya tiene plata cobrada: ¿se devuelve o se retiene?
+const MOTIVOS_CANCELACION = [
+  { v: "cliente", t: "Lo pidió el cliente" },
+  { v: "club", t: "Decisión del club" },
+  { v: "lluvia", t: "🌧️ Lluvia" },
+  { v: "otro", t: "Otro" },
+];
+
+// Cancelar: motivo (para estadísticas) y, si ya pagó, qué hacer con la plata. Lluvia devuelve siempre.
 function HojaCancelar({ r, esSocio, onCerrar, onListo }: { r: ReservaAdmin; esSocio: boolean; onCerrar: () => void; onListo: () => void }) {
+  const [motivo, setMotivo] = useState("cliente");
   const [devolver, setDevolver] = useState(false);
   const [metodo, setMetodo] = useState("transferencia");
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const lluvia = motivo === "lluvia";
+  const devuelve = r.cobrado > 0 && (lluvia || devolver);
 
   async function cancelar() {
     setEnviando(true); setError("");
     try {
-      await rpc("admin_cancelar", { p_id: r.id, p_devolver: devolver, p_metodo: metodo });
+      await rpc("admin_cancelar", { p_id: r.id, p_devolver: devuelve, p_metodo: metodo, p_motivo: motivo });
       onListo();
     } catch (e) { setError((e as Error).message); setEnviando(false); }
   }
@@ -429,23 +442,36 @@ function HojaCancelar({ r, esSocio, onCerrar, onListo }: { r: ReservaAdmin; esSo
         <div className="hoja-cabeza">
           <div>
             <h2 style={{ fontSize: 22 }}>{r.tipo === "fijo" ? "Liberar esta fecha" : `Cancelar a ${r.nombre}`}</h2>
-            <div className="ayuda" style={{ marginTop: 4 }}>Ya pagó {pesos(r.cobrado)}. ¿Qué hacemos con esa plata?</div>
+            {r.cobrado > 0 ? <div className="ayuda" style={{ marginTop: 4 }}>Ya pagó {pesos(r.cobrado)}.</div> : null}
           </div>
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
         </div>
-        <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
-          <label className={`opcion ${!devolver ? "elegida" : ""}`}>
-            <input type="radio" name="dev" checked={!devolver} onChange={() => setDevolver(false)} />
-            <span><b>Retener {pesos(r.cobrado)}</b><span className="mini" style={{ display: "block" }}>Queda como ingreso (ej. canceló tarde).</span></span>
-          </label>
-          <label className={`opcion ${devolver ? "elegida" : ""} ${esSocio ? "" : "deshabilitada"}`}>
-            <input type="radio" name="dev" checked={devolver} disabled={!esSocio} onChange={() => setDevolver(true)} />
-            <span><b>Devolver {pesos(r.cobrado)}</b><span className="mini" style={{ display: "block" }}>
-              {esSocio ? "Se registra la devolución y se descuenta de los ingresos." : "Sólo un socio puede registrar devoluciones."}
-            </span></span>
-          </label>
+        <div className="campo">
+          <label>Motivo</label>
+          <div className="chips">
+            {MOTIVOS_CANCELACION.map((m) => (
+              <button key={m.v} type="button" className={`chip ${motivo === m.v ? "activo" : ""}`} onClick={() => setMotivo(m.v)}>{m.t}</button>
+            ))}
+          </div>
         </div>
-        {devolver ? (
+        {r.cobrado > 0 && lluvia ? (
+          <p className="aviso" style={{ marginTop: 0 }}>Por lluvia se devuelve siempre lo cobrado ({pesos(r.cobrado)}).</p>
+        ) : null}
+        {r.cobrado > 0 && !lluvia ? (
+          <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+            <label className={`opcion ${!devolver ? "elegida" : ""}`}>
+              <input type="radio" name="dev" checked={!devolver} onChange={() => setDevolver(false)} />
+              <span><b>Retener {pesos(r.cobrado)}</b><span className="mini" style={{ display: "block" }}>Queda como ingreso (ej. canceló tarde).</span></span>
+            </label>
+            <label className={`opcion ${devolver ? "elegida" : ""} ${esSocio ? "" : "deshabilitada"}`}>
+              <input type="radio" name="dev" checked={devolver} disabled={!esSocio} onChange={() => setDevolver(true)} />
+              <span><b>Devolver {pesos(r.cobrado)}</b><span className="mini" style={{ display: "block" }}>
+                {esSocio ? "Se registra la devolución y se descuenta de los ingresos." : "Sólo un socio puede registrar devoluciones."}
+              </span></span>
+            </label>
+          </div>
+        ) : null}
+        {devuelve ? (
           <div className="campo">
             <label>Cómo se devuelve</label>
             <div className="segmentado" role="group" style={{ width: "fit-content" }}>
@@ -456,8 +482,107 @@ function HojaCancelar({ r, esSocio, onCerrar, onListo }: { r: ReservaAdmin; esSo
         ) : null}
         {error ? <p className="error">{error}</p> : null}
         <button className="btn btn-bloque btn-peligro" disabled={enviando} onClick={cancelar}>
-          {enviando ? "Cancelando…" : devolver ? `Cancelar y devolver ${pesos(r.cobrado)}` : `Cancelar y retener ${pesos(r.cobrado)}`}
+          {enviando ? "Cancelando…" : r.cobrado === 0 ? "Cancelar turno" : devuelve ? `Cancelar y devolver ${pesos(r.cobrado)}` : `Cancelar y retener ${pesos(r.cobrado)}`}
         </button>
+      </div>
+    </div>
+  );
+}
+
+const CATEGORIAS_BLOQUEO = [
+  { v: "lluvia", t: "🌧️ Lluvia" },
+  { v: "torneo", t: "🏆 Torneo" },
+  { v: "cancha_abierta", t: "🎾 Cancha abierta" },
+  { v: "socios", t: "Uso de socios" },
+  { v: "otro", t: "Otro" },
+];
+
+function HojaBloquear({ inicios, onCerrar, onListo }: { inicios: string[]; onCerrar: () => void; onListo: () => void }) {
+  const [categoria, setCategoria] = useState("lluvia");
+  const [nota, setNota] = useState("");
+  const [error, setError] = useState("");
+  async function guardar() {
+    try {
+      const nombre = nota.trim() || CATEGORIAS_BLOQUEO.find((c) => c.v === categoria)!.t.replace(/^\S+ /, "");
+      const r = await rpc<{ bloqueados: number; ocupados: number }>("admin_bloquear", { p_inicios: inicios, p_motivo: nombre, p_categoria: categoria });
+      if (r.ocupados) alert(`Se bloquearon ${r.bloqueados}. ${r.ocupados} ya estaban ocupados: revisalos.`);
+      onListo();
+    } catch (e) { setError((e as Error).message); }
+  }
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="hoja-cabeza">
+          <h2 style={{ fontSize: 22 }}>Bloquear {inicios.length} {inicios.length === 1 ? "turno" : "turnos"}</h2>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <div className="campo">
+          <label>Motivo</label>
+          <div className="chips">
+            {CATEGORIAS_BLOQUEO.map((c) => (
+              <button key={c.v} type="button" className={`chip ${categoria === c.v ? "activo" : ""}`} onClick={() => setCategoria(c.v)}>{c.t}</button>
+            ))}
+          </div>
+          <span className="ayuda">Torneo y cancha abierta cuentan como uso de la cancha en las estadísticas.</span>
+        </div>
+        <div className="campo"><label htmlFor="hb-n">Detalle (opcional)</label><input id="hb-n" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej. Torneo de verano" /></div>
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-bloque" onClick={guardar}>Bloquear</button>
+      </div>
+    </div>
+  );
+}
+
+function HojaLluvia({ fecha, turnos, onCerrar, onListo }: { fecha: string; turnos: TurnoAdmin[]; onCerrar: () => void; onListo: () => void }) {
+  const horas = turnos.filter((t) => t.estado !== "pasado" || t.reserva).map((t) => t.hora);
+  const [desde, setDesde] = useState(horas[0] ?? "00:00");
+  const [metodo, setMetodo] = useState("transferencia");
+  const [error, setError] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const afectados = turnos.filter((t) => t.hora >= desde && t.reserva && t.reserva.tipo !== "bloqueo");
+  const aDevolver = afectados.reduce((a, t) => a + Math.max(0, t.reserva!.cobrado), 0);
+
+  async function suspender() {
+    setEnviando(true); setError("");
+    try {
+      const r = await rpc<{ cancelados: number; devuelto: number; bloqueados: number }>("admin_suspender_lluvia", { p_fecha: fecha, p_desde: desde, p_metodo: metodo });
+      alert(`Listo: ${r.cancelados} turnos cancelados, ${pesos(r.devuelto)} devueltos y ${r.bloqueados} turnos libres bloqueados.`);
+      onListo();
+    } catch (e) { setError((e as Error).message); setEnviando(false); }
+  }
+
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="hoja-cabeza">
+          <div>
+            <h2 style={{ fontSize: 22 }}>🌧️ Suspender por lluvia</h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>{fechaLarga(fecha)}</div>
+          </div>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <div className="campo">
+          <label htmlFor="hl-d">Desde el turno de</label>
+          <select id="hl-d" value={desde} onChange={(e) => setDesde(e.target.value)}>
+            {horas.map((h) => <option key={h} value={h}>{h}</option>)}
+          </select>
+        </div>
+        <p className="ayuda">
+          Se cancelan <b>{afectados.length}</b> {afectados.length === 1 ? "turno" : "turnos"} con motivo lluvia
+          {aDevolver ? <> y se devuelven <b>{pesos(aDevolver)}</b> de señas</> : null}. Los turnos libres quedan bloqueados.
+          Avisales por WhatsApp a los clientes.
+        </p>
+        {aDevolver ? (
+          <div className="campo">
+            <label>Cómo se devuelven las señas</label>
+            <div className="segmentado" role="group" style={{ width: "fit-content" }}>
+              <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+              <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
+            </div>
+          </div>
+        ) : null}
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-bloque btn-peligro" disabled={enviando} onClick={suspender}>{enviando ? "Suspendiendo…" : "Suspender"}</button>
       </div>
     </div>
   );
@@ -495,7 +620,7 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
         </div>
         <p className="ayuda" style={{ marginTop: 0 }}>Para alguien que pidió por teléfono o WhatsApp, o un uso de socios. Queda confirmada.</p>
         <div className="campo"><label htmlFor="cr-n">Nombre</label><input id="cr-n" required value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
-        <div className="campo"><label htmlFor="cr-c">Celular (opcional)</label><input id="cr-c" type="tel" value={celular} onChange={(e) => setCelular(e.target.value)} /></div>
+        <div className="campo"><label htmlFor="cr-c">Celular (WhatsApp)</label><input id="cr-c" type="tel" required value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 7658-5684" /></div>
         {esSocio ? (
         <div className="campo">
           <label htmlFor="cr-pr">Precio del turno</label>

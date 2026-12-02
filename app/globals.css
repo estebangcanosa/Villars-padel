@@ -258,3 +258,6 @@ main { flex: 1; }
 .opcion.elegida { border-color: var(--lima); }
 .opcion.deshabilitada { opacity: .5; cursor: not-allowed; }
 .opcion input { margin-top: 3px; accent-color: #B4F80A; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid rgba(255,255,255,.25); background: var(--profundo); color: var(--blanco); border-radius: 999px; padding: 8px 12px; font-size: 14px; }
+.chip.activo { background: var(--lima); color: var(--profundo); border-color: var(--lima); font-weight: 700; }

@@ -83,7 +83,7 @@ export default function Fijos() {
             </div>
           </div>
           <div className="campo"><label htmlFor="f-n">Nombre</label><input id="f-n" required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Ej. Juan y amigos" /></div>
-          <div className="campo"><label htmlFor="f-c">Celular (opcional)</label><input id="f-c" type="tel" value={form.celular} onChange={(e) => setForm({ ...form, celular: e.target.value })} /></div>
+          <div className="campo"><label htmlFor="f-c">Celular (WhatsApp)</label><input id="f-c" type="tel" required value={form.celular} onChange={(e) => setForm({ ...form, celular: e.target.value })} placeholder="Ej. 11 7658-5684" /></div>
           <div className="rejilla-2">
             <div className="campo"><label htmlFor="f-d">Desde</label><input id="f-d" type="date" value={form.desde} onChange={(e) => setForm({ ...form, desde: e.target.value })} /></div>
             <div className="campo"><label htmlFor="f-h">Hasta (opcional)</label><input id="f-h" type="date" value={form.hasta} onChange={(e) => setForm({ ...form, hasta: e.target.value })} /></div>
