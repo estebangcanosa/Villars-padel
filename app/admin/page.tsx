@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSocio } from "@/components/admin/Panel";
 import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
-import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias } from "@/lib/formato";
+import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
 type Historial = { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
 type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: Historial[] };
@@ -251,6 +251,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   const { esSocio } = useSocio();
   const [hoja, setHoja] = useState<"confirmar" | "cobrar" | null>(null);
   const [cancelando, setCancelando] = useState(false);
+  const [moviendo, setMoviendo] = useState(false);
   const empezo = new Date(r.inicio).getTime() <= Date.now();
   const [verPagos, setVerPagos] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
@@ -317,6 +318,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         {r.estado === "pendiente" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
         {r.estado === "confirmada" && falta > 0 ? <button className="btn btn-chico" onClick={() => setHoja("cobrar")}>Registrar cobro</button> : null}
         {esSocio ? <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button> : null}
+        {esSocio && !empezo ? <button className="btn btn-chico btn-secundario" onClick={() => setMoviendo(true)}>Cambiar fecha/hora</button> : null}
         {wa && r.estado === "confirmada" && r.tipo === "cliente" ? (
           <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
         ) : null}
@@ -332,6 +334,8 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           setCancelando(true);
         }}>{r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar"}</button>
       </div>
+
+      {moviendo ? <HojaReprogramar r={r} onCerrar={() => setMoviendo(false)} onListo={() => { setMoviendo(false); hacer(async () => {}); }} /> : null}
 
       {cancelando ? (
         <HojaCancelar r={r} esSocio={esSocio} onCerrar={() => setCancelando(false)}
@@ -496,6 +500,91 @@ const CATEGORIAS_BLOQUEO = [
   { v: "socios", t: "Uso de socios" },
   { v: "otro", t: "Otro" },
 ];
+
+// Cambiar la fecha u hora de una reserva: se elige otro turno libre (sólo socios).
+function HojaReprogramar({ r, onCerrar, onListo }: { r: ReservaAdmin; onCerrar: () => void; onListo: () => void }) {
+  const [fecha, setFecha] = useState(fechaDeInstante(r.inicio));
+  const [turnos, setTurnos] = useState<Turno[] | null>(null);
+  const [elegido, setElegido] = useState<Turno | null>(null);
+  const [precioNuevo, setPrecioNuevo] = useState(false);
+  const [error, setError] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [listo, setListo] = useState<{ inicio: string } | null>(null);
+
+  useEffect(() => {
+    setTurnos(null); setElegido(null);
+    rpc<Turno[]>("turnos_del_dia", { p_fecha: fecha }).then(setTurnos).catch((e) => setError(e.message));
+  }, [fecha]);
+
+  async function mover() {
+    if (!elegido) return;
+    setEnviando(true); setError("");
+    try {
+      await rpc("admin_reprogramar", { p_id: r.id, p_nuevo_inicio: elegido.inicio, p_precio_nuevo: precioNuevo });
+      setListo({ inicio: elegido.inicio });
+    } catch (e) { setError((e as Error).message); setEnviando(false); }
+  }
+
+  if (listo) {
+    const link = `${location.origin}/reserva/${r.codigo}`;
+    const wa = waCliente(r.celular, `¡Hola ${r.nombre.split(" ")[0]}! Te cambiamos el turno de Villars Padel: ahora es el ${fechaCortaDeInstante(listo.inicio)} a las ${horaDeInstante(listo.inicio)}. Acá lo ves: ${link}`);
+    return (
+      <div className="fondo-modal" onClick={onListo}>
+        <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <h2 style={{ fontSize: 22 }}>¡Listo! Turno movido</h2>
+          <p>{r.nombre}: ahora el <b>{fechaCortaDeInstante(listo.inicio)} a las {horaDeInstante(listo.inicio)}</b>.</p>
+          <div style={{ display: "grid", gap: 8 }}>
+            {wa ? <a className="btn btn-bloque btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisarle por WhatsApp</a> : null}
+            <button className="btn btn-bloque btn-secundario" onClick={onListo}>Cerrar</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const libres = (turnos ?? []).filter((t) => t.estado === "libre");
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="hoja-cabeza">
+          <div>
+            <h2 style={{ fontSize: 22 }}>Cambiar fecha/hora</h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>{r.nombre} · ahora es el {fechaCortaDeInstante(r.inicio)} a las {horaDeInstante(r.inicio)}</div>
+          </div>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <div className="campo">
+          <label htmlFor="rp-f">Nuevo día</label>
+          <input id="rp-f" type="date" value={fecha} onChange={(e) => e.target.value && setFecha(e.target.value)} />
+        </div>
+        <div className="campo">
+          <label>Nuevo horario</label>
+          {turnos === null ? <div className="esqueleto" style={{ height: 44 }} /> : null}
+          {turnos && !libres.length ? <p className="ayuda">No hay turnos libres ese día.</p> : null}
+          <div className="chips">
+            {libres.map((t) => (
+              <button key={t.inicio} type="button" className={`chip ${elegido?.inicio === t.inicio ? "activo" : ""}`} onClick={() => setElegido(t)}>
+                {t.hora}
+              </button>
+            ))}
+          </div>
+        </div>
+        {elegido && elegido.precio !== r.precio ? (
+          <label className="opcion" style={{ marginBottom: 14 }}>
+            <input type="checkbox" checked={precioNuevo} onChange={(e) => setPrecioNuevo(e.target.checked)} />
+            <span>Usar el precio del nuevo horario: <b style={{ whiteSpace: "nowrap" }}>{pesos(elegido.precio)}</b>
+              <span className="mini" style={{ display: "block" }}>Si no, mantiene <span style={{ whiteSpace: "nowrap" }}>{pesos(r.precio)}</span>.</span></span>
+          </label>
+        ) : null}
+        {r.cobrado > 0 ? <p className="ayuda">Lo cobrado ({pesos(r.cobrado)}) queda en la reserva. El cliente conserva su mismo link.</p> : null}
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-bloque" disabled={!elegido || enviando} onClick={mover}>
+          {enviando ? "Moviendo…" : elegido ? `Mover al ${fechaCortaDeInstante(elegido.inicio)} ${elegido.hora}` : "Elegí un horario"}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function HojaBloquear({ inicios, onCerrar, onListo }: { inicios: string[]; onCerrar: () => void; onListo: () => void }) {
   const [categoria, setCategoria] = useState("lluvia");

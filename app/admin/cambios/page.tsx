@@ -16,7 +16,7 @@ const TABLAS: Record<string, string> = {
 };
 const CAMPOS: Record<string, string> = {
   estado: "Estado", precio: "Precio", sena: "Seña", nombre: "Nombre", celular: "Celular", nota: "Nota", tipo: "Tipo",
-  inicio: "Inicio", fin: "Fin", monto: "Monto", metodo: "Método", cobrado_por: "Cobró", anulado_por: "Anulado por",
+  inicio: "Inicio", fin: "Fin", inicio_original: "Horario original", motivo: "Motivo", monto: "Monto", metodo: "Método", cobrado_por: "Cobró", anulado_por: "Anulado por",
   confirmada_por: "Confirmó", cancelada_por: "Canceló", precio_base: "Precio base", duracion_min: "Duración (min)",
   dias_anticipacion: "Días para reservar", minutos_vencimiento: "Minutos para pagar", horas_cancelacion: "Horas para cancelar",
   alias: "Alias", titular: "Titular", whatsapp: "WhatsApp", aviso: "Aviso", texto_cancelacion: "Texto de cancelación",
@@ -31,7 +31,7 @@ const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };
 function valor(campo: string, v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
   if (MONEDA.has(campo) && typeof v === "number") return pesos(v);
-  if ((campo === "inicio" || campo === "fin") && typeof v === "string") return `${fechaCortaDeInstante(v)} ${horaDeInstante(v)}`;
+  if ((campo === "inicio" || campo === "fin" || campo === "inicio_original") && typeof v === "string") return `${fechaCortaDeInstante(v)} ${horaDeInstante(v)}`;
   if (typeof v === "boolean") return v ? "sí" : "no";
   if (Array.isArray(v)) return v.join(", ");
   if (typeof v === "string" && /^\d{2}:\d{2}:\d{2}$/.test(v)) return v.slice(0, 5);

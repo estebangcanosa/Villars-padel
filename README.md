@@ -98,6 +98,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 - **Registrar cobro**: cada vez que entra plata (ej. el resto en la cancha). Monto libre + efectivo/transferencia + nota. Queda guardado **quién lo cobró y cuándo**.
 - **Ver cobros**: lista de cobros de esa reserva. Si uno se cargó mal, **Anular** (no se borra: queda en *Cambios*).
 - **Cambiar precio**: otro monto para esa reserva (descuento, precio especial) o **0 = gratis**.
+- **Cambiar fecha/hora** (sólo socios, turnos que todavía no empezaron): elegís otro día y un turno libre. Se mueve la misma reserva: cliente, link, código y lo cobrado. Mantiene el precio salvo que tildes "usar el precio del nuevo horario". En un turno fijo mueve sólo esa fecha (no se vuelve a crear en el horario original). Queda en *Cambios* y hay botón para avisarle al cliente por WhatsApp.
 - **Cancelar**: libera el turno. En un fijo dice **Liberar esta fecha** (sólo esa semana). Si ya había pagado algo, pregunta qué hacer con esa plata:
   - **Retener**: queda como ingreso (ej. canceló tarde).
   - **Devolver** (sólo socios): se registra una **devolución** (monto, efectivo/transferencia, quién) y se descuenta de los ingresos.
@@ -129,6 +130,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Agenda: ver, confirmar pagos, registrar cobros, cancelar, bloquear, avisar por WhatsApp | ✅ | ✅ |
 | Cargar reservas a mano a precio normal | ✅ | ✅ |
 | Reservas gratis o con otro precio, cambiar precio de una reserva | ✅ | ❌ |
+| Cambiar fecha u hora de una reserva | ✅ | ❌ |
 | Anular cobros, registrar devoluciones | ✅ | ❌ |
 | Marcar "No vino" y cancelar reteniendo la seña | ✅ | ✅ |
 | Ventas: vender y ver el historial del día | ✅ | ✅ |
@@ -306,6 +308,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 03/12/2026 | **Cambiar fecha/hora de una reserva** (sólo socios): mueve la misma reserva a otro turno libre, con sus cobros; guarda el horario original (`inicio_original`) para que los turnos fijos no se regeneren; evento `reserva_reprogramada` para integraciones. |
 | 02/12/2026 | **Estadísticas y reportes** para socios. Decisiones: "no se presentó" se cuenta aparte (ingreso = seña retenida); cancelación por **lluvia** devuelve la seña y hay "Suspender por lluvia"; **torneo** y **cancha abierta** son bloqueos que cuentan como uso; sin distinción diurno/nocturno; buffet aparte; efectivo en la **caja** de quien cobra y transferencias a la **cuenta**; **liquidaciones** de caja para socios y empleados; **celular obligatorio** en fijos y reservas a mano; costos fijos por tramos; montos con formato `$ 20.000`. |
 | 02/12/2026 | **No vino (ausente)**: se retiene la seña y no se reclama el resto. **Cancelar con devolución o retención** de lo cobrado; devoluciones registradas como pagos negativos (sólo socios). Ingresos muestra ausentes, señas retenidas y devoluciones. |
 | 02/12/2026 | Perfiles de acceso: **socio** (todo) y **empleado** (agenda y ventas, sin stock, precios, anulaciones, números ni equipo). Pestaña *Socios* pasa a llamarse *Equipo*. |

@@ -101,6 +101,8 @@ alter table public.reservas add constraint reservas_motivo_check
 
 -- Cuenta del cliente (si reservó logueado). Vacío = reservó sin cuenta.
 alter table public.reservas add column if not exists user_id uuid;
+-- Si la reserva se cambió de fecha/hora: el horario en que estaba originalmente (para turnos fijos).
+alter table public.reservas add column if not exists inicio_original timestamptz;
 create index if not exists reservas_user_idx on public.reservas (user_id);
 
 -- *** LA REGLA CLAVE ***: dos reservas activas nunca se pueden superponer.
@@ -303,7 +305,9 @@ begin
   if tg_op = 'INSERT' then
     t := case when new.tipo = 'cliente' then 'reserva_creada' else null end;
   elsif new.estado is distinct from old.estado then
-    t := 'reserva_' || new.estado;   -- reserva_confirmada / reserva_cancelada / reserva_vencida
+    t := 'reserva_' || new.estado;   -- reserva_confirmada / reserva_cancelada / reserva_vencida / reserva_ausente
+  elsif new.inicio is distinct from old.inicio then
+    t := 'reserva_reprogramada';
   end if;
   if t is not null then
     insert into public.eventos (tipo, reserva_id, datos)
@@ -315,7 +319,7 @@ begin
 end $$;
 
 drop trigger if exists reservas_eventos on public.reservas;
-create trigger reservas_eventos after insert or update of estado on public.reservas
+create trigger reservas_eventos after insert or update of estado, inicio on public.reservas
   for each row execute function public.registrar_evento();
 
 
@@ -814,7 +818,8 @@ begin
       continue when extract(dow from d) <> f.dia or (f.hasta is not null and d > f.hasta);
       v_ini := instante_ar(d, f.hora);
       continue when v_ini <= now();
-      continue when exists (select 1 from public.reservas where turno_fijo_id = f.id and inicio = v_ini);
+      continue when exists (select 1 from public.reservas where turno_fijo_id = f.id
+                              and (inicio = v_ini or inicio_original = v_ini));
       begin
         insert into public.reservas (tipo, estado, inicio, fin, nombre, celular, precio, turno_fijo_id, confirmada_at, confirmada_por)
         values ('fijo', 'confirmada', v_ini, v_ini + make_interval(mins => v_dur), f.nombre, f.celular,
@@ -2083,3 +2088,46 @@ revoke execute on function public.admin_gastos(date, date), public.admin_guardar
   public.admin_costos_fijos(), public.admin_guardar_costo_fijo(text, text, int, date), public.admin_borrar_costo_fijo(uuid),
   public.admin_liquidaciones() from public, anon;
 grant execute on function public.mi_caja() to authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 14. CAMBIAR FECHA U HORA DE UNA RESERVA (sólo socios)
+--     Mueve la misma reserva (cliente, código, link y cobros) a otro turno libre.
+--     p_precio_nuevo = true usa el precio del nuevo horario; si no, mantiene el que tenía.
+-- ---------------------------------------------------------------------
+create or replace function public.admin_reprogramar(p_id uuid, p_nuevo_inicio timestamptz, p_precio_nuevo boolean default false)
+returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  r public.reservas;
+  v_turno record;
+begin
+  select * into r from public.reservas where id = p_id;
+  if not found or r.tipo = 'bloqueo' then raise exception 'No encontramos esa reserva.'; end if;
+  if r.estado not in ('pendiente', 'confirmada') then raise exception 'Sólo se pueden mover reservas activas.'; end if;
+  if r.inicio = p_nuevo_inicio then raise exception 'Elegí un horario distinto al actual.'; end if;
+  if p_nuevo_inicio <= now() then raise exception 'El nuevo horario ya pasó.'; end if;
+
+  select * into v_turno from turnos_del_dia((p_nuevo_inicio at time zone 'America/Argentina/Buenos_Aires')::date) t
+   where t.inicio = p_nuevo_inicio;
+  if not found then raise exception 'Ese horario no existe en la grilla.'; end if;
+  if v_turno.estado <> 'libre' then raise exception 'Ese turno no está libre.'; end if;
+
+  update public.reservas
+     set inicio = v_turno.inicio,
+         fin = v_turno.fin,
+         inicio_original = coalesce(inicio_original, r.inicio),
+         precio = case when p_precio_nuevo then v_turno.precio else precio end,
+         sena = case when p_precio_nuevo then least(sena, v_turno.precio) else sena end
+   where id = p_id;
+
+  return json_build_object('codigo', r.codigo, 'nombre', r.nombre, 'celular', r.celular,
+                           'inicio_anterior', r.inicio, 'inicio', v_turno.inicio,
+                           'precio', case when p_precio_nuevo then v_turno.precio else r.precio end);
+exception when exclusion_violation then
+  raise exception 'Ese turno ya está ocupado.';
+end $$;
+
+grant execute on function public.admin_reprogramar(uuid, timestamptz, boolean) to authenticated;
+revoke execute on function public.admin_reprogramar(uuid, timestamptz, boolean) from public, anon;

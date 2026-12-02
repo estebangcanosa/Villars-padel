@@ -215,3 +215,48 @@ test("los empleados no pueden ver estadísticas", async () => {
   await assert.rejects(db.query("select est_resumen('2026-03-01', '2026-03-31')"), /sólo un socio/);
   await db.query("rollback");
 });
+
+test("cambiar fecha/hora: mueve la reserva con sus cobros y no pisa otras", async () => {
+  const { rows: [r] } = await db.query(`
+    insert into reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena)
+    values ('cliente', 'confirmada', instante_ar(hoy_ar() + 2, '09:00'), instante_ar(hoy_ar() + 2, '10:30'), 'Moverme', '6666666666', 30000, 10000)
+    returning id, codigo`);
+  await db.query("insert into pagos (reserva_id, monto, metodo, cobrado_por) values ($1, 10000, 'transferencia', $2)", [r.id, SOCIO_A]);
+  await db.query("select recalcular_cobrado($1)", [r.id]);
+  await db.query(`insert into reservas (tipo, estado, inicio, fin, nombre, celular, precio)
+                  values ('cliente', 'confirmada', instante_ar(hoy_ar() + 2, '12:00'), instante_ar(hoy_ar() + 2, '13:30'), 'Ocupa', '7777777777', 30000)`);
+
+  // A un turno ocupado: no.
+  await assert.rejects(comoSocio("select admin_reprogramar($1, instante_ar(hoy_ar() + 2, '12:00'))", [r.id]), /no está libre/);
+  // Un empleado: no.
+  await db.query("begin");
+  await db.query("set local role authenticated");
+  await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ email: EMPLEADO_B })]);
+  await assert.rejects(db.query("select admin_reprogramar($1, instante_ar(hoy_ar() + 3, '21:00'))", [r.id]), /sólo un socio/);
+  await db.query("rollback");
+
+  // A un turno libre: sí, con el mismo código y lo cobrado.
+  await comoSocio("select admin_reprogramar($1, instante_ar(hoy_ar() + 3, '21:00'))", [r.id]);
+  const { rows: [m] } = await db.query(`select codigo, cobrado, precio, to_char(inicio at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI') hora,
+                                               inicio_original = instante_ar(hoy_ar() + 2, '09:00') guardo_original
+                                          from reservas where id = $1`, [r.id]);
+  assert.equal(m.codigo, r.codigo);
+  assert.equal(m.cobrado, 10000);
+  assert.equal(m.precio, 30000); // mantiene el precio salvo que se pida el del nuevo horario
+  assert.equal(m.hora, "21:00");
+  assert.equal(m.guardo_original, true);
+  const evento = await db.query("select count(*)::int n from eventos where tipo = 'reserva_reprogramada' and reserva_id = $1", [r.id]);
+  assert.equal(evento.rows[0].n, 1);
+});
+
+test("cambiar fecha/hora de un turno fijo: no se vuelve a crear en el horario original", async () => {
+  const dia = (await db.query("select extract(dow from hoy_ar() + 7)::int d")).rows[0].d;
+  await db.query(`insert into turnos_fijos (dia, hora, nombre, celular, desde) values ($1, '15:00', 'Fijo Mover', '8888888888', hoy_ar())`, [dia]);
+  await db.query("select generar_fijos(10)");
+  const { rows: [f] } = await db.query("select id from reservas where nombre = 'Fijo Mover' and inicio = instante_ar(hoy_ar() + 7, '15:00')");
+  await comoSocio("select admin_reprogramar($1, instante_ar(hoy_ar() + 7, '16:30'))", [f.id]);
+  await db.query("select generar_fijos(10)");
+  const { rows: [c] } = await db.query(`select count(*)::int n from reservas where nombre = 'Fijo Mover'
+                                          and (inicio at time zone 'America/Argentina/Buenos_Aires')::date = hoy_ar() + 7`);
+  assert.equal(c.n, 1); // sólo la movida (16:30), no se regeneró la de las 15:00
+});
