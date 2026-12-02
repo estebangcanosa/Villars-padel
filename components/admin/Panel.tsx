@@ -20,6 +20,7 @@ const SECCIONES = [
   { href: "/admin/ventas", texto: "Ventas", soloSocio: false },
   { href: "/admin/fijos", texto: "Turnos fijos", soloSocio: true },
   { href: "/admin/configuracion", texto: "Precios y horarios", soloSocio: true },
+  { href: "/admin/estadisticas", texto: "Estadísticas", soloSocio: true },
   { href: "/admin/ingresos", texto: "Ingresos", soloSocio: true },
   { href: "/admin/caja", texto: "Caja y gastos", soloSocio: true },
   { href: "/admin/socios", texto: "Equipo", soloSocio: true },
