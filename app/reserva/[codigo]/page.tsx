@@ -10,7 +10,7 @@ import { guardarReservaLocal } from "@/lib/misReservas";
 
 type Reserva = {
   codigo: string;
-  estado: "pendiente" | "confirmada" | "cancelada" | "vencida";
+  estado: "pendiente" | "confirmada" | "cancelada" | "vencida" | "ausente";
   inicio: string;
   fin: string;
   nombre: string;
@@ -136,6 +136,7 @@ function DetalleReserva({ r, reloj, link, cancelando, onCancelar }: {
     confirmada: "¡Listo, turno confirmado!",
     cancelada: "Reserva cancelada",
     vencida: "Se venció el tiempo para pagar",
+    ausente: "Turno no utilizado",
   };
 
   return (

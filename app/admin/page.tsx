@@ -5,7 +5,8 @@ import { useSocio } from "@/components/admin/Panel";
 import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias } from "@/lib/formato";
 
-type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null }[] };
+type Historial = { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
+type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: Historial[] };
 type DiaSemana = { fecha: string; turnos: { hora: string; estado: string; tipo: string | null; nombre: string | null; pagado: boolean | null }[] };
 
 export default function Agenda() {
@@ -52,6 +53,8 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cargarEn, setCargarEn] = useState<TurnoAdmin | null>(null);
   const [confirmarTarde, setConfirmarTarde] = useState<{ id: string; nombre: string } | null>(null);
+  const [devolverA, setDevolverA] = useState<Historial | null>(null);
+  const { esSocio } = useSocio();
   const [error, setError] = useState("");
 
   const cargar = useCallback(async () => {
@@ -117,13 +120,28 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
 
       {dia.historial.length ? (
         <details style={{ marginTop: 20 }}>
-          <summary className="mini" style={{ cursor: "pointer" }}>Canceladas y vencidas de este día ({dia.historial.length})</summary>
+          <summary className="mini" style={{ cursor: "pointer" }}>Canceladas, vencidas y ausentes de este día ({dia.historial.length})</summary>
           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
             {dia.historial.map((h) => (
               <div key={h.id} className="caja" style={{ padding: 12 }}>
-                <span className="insignia">{h.estado === "vencida" ? "Venció sin pagar" : "Cancelada"}</span>
+                <span className={`insignia ${h.estado === "ausente" ? "debe" : ""}`}>
+                  {h.estado === "vencida" ? "Venció sin pagar" : h.estado === "ausente" ? "No vino" : "Cancelada"}
+                </span>
                 <b>{horaDeInstante(h.inicio)}</b> · {h.nombre} {h.celular ? <span className="mini">· {celularLindo(h.celular)}</span> : null}
                 {h.cancelada_por ? <div className="mini">Canceló: {h.cancelada_por}</div> : null}
+                {h.estado === "ausente" ? <div className="mini">Se quedó con lo cobrado: {pesos(h.cobrado)}. No se le reclama el resto.</div> : null}
+                {h.estado === "cancelada" && h.cobrado > 0 ? <div className="mini">Cobrado sin devolver: <b>{pesos(h.cobrado)}</b> (cuenta como ingreso)</div> : null}
+                {h.estado === "cancelada" && h.cobrado === 0 && h.precio > 0 ? <div className="mini">Sin plata retenida.</div> : null}
+                {h.estado === "ausente" || (h.estado === "cancelada" && h.cobrado > 0 && esSocio) ? (
+                  <div className="acciones" style={{ marginTop: 8 }}>
+                    {h.estado === "ausente" ? (
+                      <button className="btn btn-chico btn-secundario" onClick={() => confirm(`¿Deshacer "no vino" de ${h.nombre}? Vuelve a confirmada.`) && hacer(() => rpc("admin_deshacer_ausente", { p_id: h.id }))}>Deshacer</button>
+                    ) : null}
+                    {h.cobrado > 0 && esSocio ? (
+                      <button className="btn btn-chico btn-secundario" onClick={() => setDevolverA(h)}>Registrar devolución</button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {h.estado === "vencida" ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
                     <button className="btn btn-chico" onClick={() => setConfirmarTarde({ id: h.id, nombre: h.nombre })}>Confirmar igual</button>
@@ -155,6 +173,20 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
           onGuardar={async (monto, metodo, nota) => {
             await rpc("admin_confirmar", { p_id: confirmarTarde.id, p_cobrado: monto, p_metodo: metodo, p_nota: nota });
             setConfirmarTarde(null); cargar();
+          }}
+        />
+      ) : null}
+
+      {devolverA ? (
+        <HojaCobro
+          titulo={`Devolución a ${devolverA.nombre}`}
+          bajada={`Cobrado: ${pesos(devolverA.cobrado)}. Se descuenta de los ingresos.`}
+          sugerido={devolverA.cobrado}
+          etiquetaMonto="Monto devuelto"
+          onCerrar={() => setDevolverA(null)}
+          onGuardar={async (monto, metodo, nota) => {
+            await rpc("admin_registrar_devolucion", { p_reserva: devolverA.id, p_monto: monto, p_metodo: metodo, p_nota: nota });
+            setDevolverA(null); cargar();
           }}
         />
       ) : null}
@@ -213,6 +245,8 @@ const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "
 function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
   const { esSocio } = useSocio();
   const [hoja, setHoja] = useState<"confirmar" | "cobrar" | null>(null);
+  const [cancelando, setCancelando] = useState(false);
+  const empezo = new Date(r.inicio).getTime() <= Date.now();
   const [verPagos, setVerPagos] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
   const falta = Math.max(0, r.precio - r.cobrado);
@@ -258,7 +292,8 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           {r.pagos.map((p) => (
             <div key={p.id} className="pago">
               <span>
-                <b>{pesos(p.monto)}</b> · {METODOS[p.metodo] ?? p.metodo}
+                {p.monto < 0 ? <span className="insignia debe">Devolución</span> : null}
+                <b>{pesos(Math.abs(p.monto))}</b> · {METODOS[p.metodo] ?? p.metodo}
                 <span className="mini" style={{ display: "block" }}>
                   {p.cobrado_por.split("@")[0] || "—"} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
                 </span>
@@ -280,11 +315,25 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         {wa && r.estado === "confirmada" && r.tipo === "cliente" ? (
           <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
         ) : null}
+        {r.estado === "confirmada" && empezo ? (
+          <button className="btn btn-chico btn-secundario" onClick={() => {
+            const txt = r.cobrado > 0
+              ? `¿${r.nombre} no vino? Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.`
+              : `¿${r.nombre} no vino? No se le reclama nada.`;
+            if (confirm(txt)) hacer(() => rpc("admin_marcar_ausente", { p_id: r.id }));
+          }}>No vino</button>
+        ) : null}
         <button className="btn btn-chico btn-peligro" onClick={() => {
+          if (r.cobrado > 0) return setCancelando(true);
           const txt = r.tipo === "fijo" ? "¿Liberar este turno fijo sólo por esta fecha?" : `¿Cancelar la reserva de ${r.nombre}?`;
           if (confirm(txt)) hacer(() => rpc("admin_cancelar", { p_id: r.id }));
         }}>{r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar"}</button>
       </div>
+
+      {cancelando ? (
+        <HojaCancelar r={r} esSocio={esSocio} onCerrar={() => setCancelando(false)}
+          onListo={() => { setCancelando(false); hacer(async () => {}); }} />
+      ) : null}
 
       {hoja ? (
         <HojaCobro
@@ -307,8 +356,8 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
 }
 
 // Hoja para registrar un cobro: monto libre + efectivo/transferencia + nota.
-function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", permitirCero = false, onCerrar, onGuardar }: {
-  titulo: string; bajada?: string; sugerido: number; metodoInicial?: string; permitirCero?: boolean;
+function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", permitirCero = false, etiquetaMonto = "Monto cobrado", onCerrar, onGuardar }: {
+  titulo: string; bajada?: string; sugerido: number; metodoInicial?: string; permitirCero?: boolean; etiquetaMonto?: string;
   onCerrar: () => void; onGuardar: (monto: number, metodo: string, nota: string) => Promise<void>;
 }) {
   const [monto, setMonto] = useState(String(sugerido));
@@ -336,12 +385,12 @@ function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", 
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
         </div>
         <div className="campo">
-          <label htmlFor="hc-monto">Monto cobrado</label>
+          <label htmlFor="hc-monto">{etiquetaMonto}</label>
           <input id="hc-monto" inputMode="numeric" value={monto} onChange={(e) => setMonto(e.target.value)} autoFocus />
           {permitirCero ? <span className="ayuda">Poné 0 si confirmás sin cobrar nada todavía.</span> : null}
         </div>
         <div className="campo">
-          <label>Cómo pagó</label>
+          <label>{etiquetaMonto === "Monto cobrado" ? "Cómo pagó" : "Cómo se devolvió"}</label>
           <div className="segmentado" role="group" aria-label="Método de pago" style={{ width: "fit-content" }}>
             <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
             <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
@@ -353,8 +402,63 @@ function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", 
         </div>
         {error ? <p className="error">{error}</p> : null}
         <button className="btn btn-bloque" disabled={enviando}>{enviando ? "Guardando…" : "Guardar"}</button>
-        <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>Queda registrado quién lo cobró y cuándo.</p>
+        <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>Queda registrado quién lo hizo y cuándo.</p>
       </form>
+    </div>
+  );
+}
+
+// Cancelar una reserva que ya tiene plata cobrada: ¿se devuelve o se retiene?
+function HojaCancelar({ r, esSocio, onCerrar, onListo }: { r: ReservaAdmin; esSocio: boolean; onCerrar: () => void; onListo: () => void }) {
+  const [devolver, setDevolver] = useState(false);
+  const [metodo, setMetodo] = useState("transferencia");
+  const [error, setError] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  async function cancelar() {
+    setEnviando(true); setError("");
+    try {
+      await rpc("admin_cancelar", { p_id: r.id, p_devolver: devolver, p_metodo: metodo });
+      onListo();
+    } catch (e) { setError((e as Error).message); setEnviando(false); }
+  }
+
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="hoja-cabeza">
+          <div>
+            <h2 style={{ fontSize: 22 }}>{r.tipo === "fijo" ? "Liberar esta fecha" : `Cancelar a ${r.nombre}`}</h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>Ya pagó {pesos(r.cobrado)}. ¿Qué hacemos con esa plata?</div>
+          </div>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+          <label className={`opcion ${!devolver ? "elegida" : ""}`}>
+            <input type="radio" name="dev" checked={!devolver} onChange={() => setDevolver(false)} />
+            <span><b>Retener {pesos(r.cobrado)}</b><span className="mini" style={{ display: "block" }}>Queda como ingreso (ej. canceló tarde).</span></span>
+          </label>
+          <label className={`opcion ${devolver ? "elegida" : ""} ${esSocio ? "" : "deshabilitada"}`}>
+            <input type="radio" name="dev" checked={devolver} disabled={!esSocio} onChange={() => setDevolver(true)} />
+            <span><b>Devolver {pesos(r.cobrado)}</b><span className="mini" style={{ display: "block" }}>
+              {esSocio ? "Se registra la devolución y se descuenta de los ingresos." : "Sólo un socio puede registrar devoluciones."}
+            </span></span>
+          </label>
+        </div>
+        {devolver ? (
+          <div className="campo">
+            <label>Cómo se devuelve</label>
+            <div className="segmentado" role="group" style={{ width: "fit-content" }}>
+              <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+              <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
+            </div>
+          </div>
+        ) : null}
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-bloque btn-peligro" disabled={enviando} onClick={cancelar}>
+          {enviando ? "Cancelando…" : devolver ? `Cancelar y devolver ${pesos(r.cobrado)}` : `Cancelar y retener ${pesos(r.cobrado)}`}
+        </button>
+      </div>
     </div>
   );
 }

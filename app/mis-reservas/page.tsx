@@ -14,6 +14,7 @@ const ESTADOS: Record<string, { texto: string; clase: string }> = {
   confirmada: { texto: "Confirmada", clase: "ok" },
   cancelada: { texto: "Cancelada", clase: "" },
   vencida: { texto: "Venció sin pagar", clase: "" },
+  ausente: { texto: "No asistió", clase: "" },
 };
 
 export default function MisReservas() {
@@ -84,7 +85,7 @@ export default function MisReservas() {
 function Fila({ r }: { r: Item }) {
   const e = ESTADOS[r.estado] ?? { texto: r.estado, clase: "" };
   return (
-    <Link href={`/reserva/${r.codigo}`} className="turno" style={{ textDecoration: "none", opacity: ["cancelada", "vencida"].includes(r.estado) ? 0.6 : 1 }}>
+    <Link href={`/reserva/${r.codigo}`} className="turno" style={{ textDecoration: "none", opacity: ["cancelada", "vencida", "ausente"].includes(r.estado) ? 0.6 : 1 }}>
       <div>
         <div className="turno-hora" style={{ fontSize: 19 }}>
           {fechaCortaDeInstante(r.inicio)} <small>{horaDeInstante(r.inicio)} a {horaDeInstante(r.fin)}</small>

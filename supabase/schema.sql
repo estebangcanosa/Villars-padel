@@ -70,7 +70,7 @@ create table if not exists public.reservas (
   id             uuid primary key default gen_random_uuid(),
   codigo         uuid not null unique default gen_random_uuid(),   -- va en el link del cliente
   tipo           text not null default 'cliente' check (tipo in ('cliente', 'fijo', 'bloqueo')),
-  estado         text not null default 'pendiente' check (estado in ('pendiente', 'confirmada', 'cancelada', 'vencida')),
+  estado         text not null default 'pendiente',   -- pendiente | confirmada | cancelada | vencida | ausente (no vino)
   inicio         timestamptz not null,
   fin            timestamptz not null,
   nombre         text not null,
@@ -88,6 +88,10 @@ create table if not exists public.reservas (
   cancelada_por  text,
   check (fin > inicio)
 );
+
+alter table public.reservas drop constraint if exists reservas_estado_check;
+alter table public.reservas add constraint reservas_estado_check
+  check (estado in ('pendiente', 'confirmada', 'cancelada', 'vencida', 'ausente'));
 
 -- Cuenta del cliente (si reservó logueado). Vacío = reservó sin cuenta.
 alter table public.reservas add column if not exists user_id uuid;
@@ -140,7 +144,7 @@ create table if not exists public.eventos (
 create table if not exists public.pagos (
   id          uuid primary key default gen_random_uuid(),
   reserva_id  uuid not null references public.reservas(id) on delete cascade,
-  monto       int  not null check (monto > 0),
+  monto       int  not null,               -- positivo = cobro · negativo = devolución
   metodo      text not null default 'transferencia' check (metodo in ('efectivo', 'transferencia', 'otro')),
   cobrado_por text not null default '',
   nota        text not null default '',
@@ -149,6 +153,8 @@ create table if not exists public.pagos (
   anulado_por text
 );
 create index if not exists pagos_reserva_idx on public.pagos (reserva_id);
+alter table public.pagos drop constraint if exists pagos_monto_check;
+alter table public.pagos add constraint pagos_monto_check check (monto <> 0);
 
 -- Registro de cambios: lo completa la base sola (no se puede editar ni borrar desde el panel).
 create table if not exists public.cambios (
@@ -521,11 +527,12 @@ begin
       select json_agg(json_build_object(
                'id', r.id, 'tipo', r.tipo, 'estado',
                case when r.estado = 'pendiente' then 'vencida' else r.estado end,
-               'inicio', r.inicio, 'nombre', r.nombre, 'celular', r.celular, 'cancelada_por', r.cancelada_por)
+               'inicio', r.inicio, 'nombre', r.nombre, 'celular', r.celular, 'cancelada_por', r.cancelada_por,
+               'precio', r.precio, 'cobrado', r.cobrado)
              order by r.inicio)
         from public.reservas r
        where (r.inicio at time zone 'America/Argentina/Buenos_Aires')::date = p_fecha
-         and (r.estado in ('cancelada', 'vencida') or (r.estado = 'pendiente' and r.vence_at <= now()))
+         and (r.estado in ('cancelada', 'vencida', 'ausente') or (r.estado = 'pendiente' and r.vence_at <= now()))
          and r.tipo <> 'bloqueo'), '[]'));
 end $$;
 
@@ -615,12 +622,58 @@ exception when exclusion_violation then
   raise exception 'No se puede: ese horario ya lo ocupó otra reserva.';
 end $$;
 
-create or replace function public.admin_cancelar(p_id uuid) returns void
+drop function if exists public.admin_cancelar(uuid);
+
+-- Devolución de plata cobrada (queda como un pago negativo, con quién y cómo). Sólo socios.
+create or replace function public.admin_registrar_devolucion(p_reserva uuid, p_monto int, p_metodo text, p_nota text default '')
+returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_admin();
+declare v_email text := exigir_socio(); v_cobrado int;
+begin
+  select cobrado into v_cobrado from public.reservas where id = p_reserva;
+  if not found then raise exception 'No encontramos esa reserva.'; end if;
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p_monto > v_cobrado then raise exception 'No podés devolver más de lo cobrado (%).', v_cobrado; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'otro') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+  values (p_reserva, -p_monto, p_metodo, v_email, coalesce(nullif(trim(p_nota), ''), 'Devolución'));
+  perform recalcular_cobrado(p_reserva);
+end $$;
+
+-- Cancelar. p_devolver = true devuelve todo lo cobrado (sólo socios); false = se retiene.
+create or replace function public.admin_cancelar(p_id uuid, p_devolver boolean default false, p_metodo text default 'transferencia')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_cobrado int;
 begin
   update public.reservas set estado = 'cancelada', cancelada_at = now(), cancelada_por = v_email
-   where id = p_id and estado in ('pendiente', 'confirmada');
+   where id = p_id and estado in ('pendiente', 'confirmada')
+  returning cobrado into v_cobrado;
+  if not found then raise exception 'Esa reserva ya no está activa.'; end if;
+  if p_devolver and v_cobrado > 0 then
+    perform admin_registrar_devolucion(p_id, v_cobrado, p_metodo, 'Devolución por cancelación');
+  end if;
+end $$;
+
+-- No vino: se queda con lo cobrado (la seña) y no se le reclama el resto.
+create or replace function public.admin_marcar_ausente(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  update public.reservas set estado = 'ausente'
+   where id = p_id and estado = 'confirmada' and tipo <> 'bloqueo' and inicio <= now();
+  if not found then raise exception 'Sólo se puede marcar ausente un turno confirmado que ya empezó.'; end if;
+end $$;
+
+-- Deshacer "no vino" (si se marcó por error).
+create or replace function public.admin_deshacer_ausente(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  update public.reservas set estado = 'confirmada' where id = p_id and estado = 'ausente';
+  if not found then raise exception 'Esa reserva no estaba como ausente.'; end if;
+exception when exclusion_violation then
+  raise exception 'No se puede: ese horario ya lo ocupó otra reserva.';
 end $$;
 
 -- Reserva cargada a mano por un socio (alguien que llamó o escribió). Queda confirmada.
@@ -904,6 +957,10 @@ begin
                              select p.cobrado_por, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
                               where p.anulado_at is null group by p.cobrado_por) x), '[]'),
       'gratis',           (select count(*) from r where estado = 'confirmada' and precio = 0),
+      'ausentes',         (select count(*) from r where estado = 'ausente'),
+      'senas_retenidas',  coalesce((select sum(cobrado) from r where estado in ('ausente', 'cancelada') and cobrado > 0), 0),
+      'devoluciones',     coalesce((select -sum(p.monto) from public.pagos p join r on r.id = p.reserva_id
+                                     where p.monto < 0 and p.anulado_at is null), 0),
       'deudas',           coalesce((select json_agg(json_build_object('id', id, 'inicio', inicio, 'nombre', nombre, 'celular', celular, 'falta', precio - cobrado) order by inicio)
                                       from r where estado = 'confirmada' and inicio < now() and precio > cobrado), '[]'))
   );
@@ -912,7 +969,8 @@ end $$;
 grant execute on function
   public.es_admin(), public.admin_dia(date), public.admin_semana(date), public.admin_confirmar(uuid, int, text, text),
   public.admin_registrar_pago(uuid, int, text, text), public.admin_anular_pago(uuid), public.admin_cambiar_precio(uuid, int),
-  public.admin_cancelar(uuid), public.admin_reservar(timestamptz, text, text, int, int, text, text),
+  public.admin_cancelar(uuid, boolean, text), public.admin_registrar_devolucion(uuid, int, text, text),
+  public.admin_marcar_ausente(uuid), public.admin_deshacer_ausente(uuid), public.admin_reservar(timestamptz, text, text, int, int, text, text),
   public.admin_bloquear(timestamptz[], text), public.generar_fijos(int, uuid), public.admin_fijos(),
   public.admin_guardar_fijo(jsonb), public.admin_baja_fijo(uuid), public.admin_config(),
   public.admin_guardar_config(jsonb), public.admin_guardar_horarios(jsonb), public.admin_guardar_tarifa(jsonb),

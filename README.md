@@ -98,7 +98,11 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 - **Registrar cobro**: cada vez que entra plata (ej. el resto en la cancha). Monto libre + efectivo/transferencia + nota. Queda guardado **quién lo cobró y cuándo**.
 - **Ver cobros**: lista de cobros de esa reserva. Si uno se cargó mal, **Anular** (no se borra: queda en *Cambios*).
 - **Cambiar precio**: otro monto para esa reserva (descuento, precio especial) o **0 = gratis**.
-- **Cancelar**: libera el turno. En un fijo dice **Liberar esta fecha** (sólo esa semana).
+- **Cancelar**: libera el turno. En un fijo dice **Liberar esta fecha** (sólo esa semana). Si ya había pagado algo, pregunta qué hacer con esa plata:
+  - **Retener**: queda como ingreso (ej. canceló tarde).
+  - **Devolver** (sólo socios): se registra una **devolución** (monto, efectivo/transferencia, quién) y se descuenta de los ingresos.
+- **No vino**: aparece cuando el turno ya empezó. Lo marca **ausente**: se queda con lo cobrado (la seña) y **no se le reclama el resto** (no figura como deuda). Se puede **Deshacer** si fue un error.
+- En *Canceladas, vencidas y ausentes* de cada día: **Registrar devolución** (socios) para devolver plata de una cancelación que se había retenido.
 - **+ Reserva**: cargar a mano a alguien que pidió por teléfono, o un uso de socios. Se puede poner **otro precio** o tocar **Gratis**, cuánto pagó ya, cómo, y una nota (ej. "partido entre socios"). Queda confirmada.
 - **Bloquear**: tildá uno o varios turnos libres → *Bloquear* → escribí el motivo (lluvia, torneo, socios). O **Bloquear todo el día**. Para volver atrás: *Desbloquear*.
 - Abajo de todo, **Canceladas y vencidas**: si alguien pagó tarde y el turno sigue libre, *Confirmar igual*.
@@ -107,7 +111,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 **Precios y horarios**: precio, seña, tarifas especiales, horario de cada día, reglas (duración, días para reservar, minutos para pagar, horas para cancelar), alias, titular, WhatsApp, cartel de aviso y texto de cancelación. Cada bloque tiene su botón *Guardar*.
 
-**Ingresos**: cobrado en el mes (web y fijos), **cuánto por transferencia y cuánto en efectivo**, **cuánto cobró cada socio**, lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, turnos gratis, cancelados, vencidos y bloqueados.
+**Ingresos**: cobrado en el mes (ya descontadas las devoluciones), cuántos **no vinieron**, **señas retenidas** (ausentes y cancelaciones sin devolver), **devoluciones**, (web y fijos), **cuánto por transferencia y cuánto en efectivo**, **cuánto cobró cada socio**, lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, turnos gratis, cancelados, vencidos y bloqueados.
 
 **Ventas** (buffet y tienda, sólo socios):
 - **Vender**: tocás los productos (cada toque suma 1; con − y + ajustás), abajo aparece la barra con el total → **Ver y cobrar** → elegís **Efectivo** o **Transferencia** → **Cobrar**. Si hace falta, *cambiar precio* de un producto sólo para esa venta (ej. promo). Si no alcanza el stock, no deja vender.
@@ -125,7 +129,8 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Agenda: ver, confirmar pagos, registrar cobros, cancelar, bloquear, avisar por WhatsApp | ✅ | ✅ |
 | Cargar reservas a mano a precio normal | ✅ | ✅ |
 | Reservas gratis o con otro precio, cambiar precio de una reserva | ✅ | ❌ |
-| Anular cobros | ✅ | ❌ |
+| Anular cobros, registrar devoluciones | ✅ | ❌ |
+| Marcar "No vino" y cancelar reteniendo la seña | ✅ | ✅ |
 | Ventas: vender y ver el historial del día | ✅ | ✅ |
 | Cambiar el precio de un producto en una venta, anular ventas | ✅ | ❌ |
 | Productos y stock (alta, edición, ingresos, ajustes) | ✅ | ❌ |
@@ -173,12 +178,12 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `horarios` | Una fila por día (0 = domingo … 6 = sábado): abierto, apertura, cierre. |
 | `tarifas` | Precios especiales: nombre, días, desde, hasta, precio, activa. |
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
-| `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`. |
+| `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`, `ausente` (no vino). |
 | `admins` | Equipo que puede entrar al panel: email, nombre y **rol** (`socio` o `empleado`). |
 | `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, stock, stock mínimo, si controla stock, activo. |
 | `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
-| `pagos` | Cada cobro: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
+| `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo): reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
 | `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida). Base para el bot de WhatsApp y la cerradura. |
 
@@ -239,6 +244,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 02/12/2026 | **No vino (ausente)**: se retiene la seña y no se reclama el resto. **Cancelar con devolución o retención** de lo cobrado; devoluciones registradas como pagos negativos (sólo socios). Ingresos muestra ausentes, señas retenidas y devoluciones. |
 | 02/12/2026 | Perfiles de acceso: **socio** (todo) y **empleado** (agenda y ventas, sin stock, precios, anulaciones, números ni equipo). Pestaña *Socios* pasa a llamarse *Equipo*. |
 | 29/11/2026 | Sector de **Ventas** para socios: productos con stock, ventas en efectivo/transferencia, anulación, ingresos de mercadería y ajustes; resumen en Ingresos. |
 | 29/11/2026 | Cobros con monto libre, método (efectivo/transferencia) y socio que cobró; anulación de cobros; cambio de precio por reserva; reservas gratis desde el panel; registro de cambios automático (pestaña *Cambios*). Los cobros anteriores se migraron con método "otro". |

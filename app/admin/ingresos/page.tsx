@@ -8,6 +8,7 @@ type Resumen = {
   cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number;
   turnos_jugados: number; turnos_reservados: number; turnos_fijos: number; cancelados: number; vencidos: number;
   turnos_totales: number; bloqueados: number; gratis: number;
+  ausentes: number; senas_retenidas: number; devoluciones: number;
   por_metodo: Record<string, number>; por_socio: { socio: string; total: number }[];
   deudas: { id: string; inicio: string; nombre: string; celular: string; falta: number }[];
 };
@@ -68,6 +69,9 @@ export default function Ingresos() {
             <div className="num"><small>Cancelados / vencidos</small><b>{r.cancelados} / {r.vencidos}</b></div>
             <div className="num"><small>Bloqueados</small><b>{r.bloqueados}</b></div>
             <div className="num"><small>Turnos gratis</small><b>{r.gratis}</b></div>
+            <div className="num"><small>No vinieron</small><b>{r.ausentes}</b></div>
+            <div className="num"><small>Señas retenidas (no vino / canceló)</small><b>{pesos(r.senas_retenidas)}</b></div>
+            <div className="num"><small>Devoluciones</small><b style={{ color: r.devoluciones ? "var(--peligro)" : undefined }}>−{pesos(r.devoluciones)}</b></div>
           </div>
 
           <section className="seccion" style={{ marginTop: 24 }}>
