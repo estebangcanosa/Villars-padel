@@ -1,0 +1,217 @@
+// Tests de los cálculos de estadísticas, contra un Postgres de prueba.
+// Uso: npm test   (necesita un Postgres local; ver README → "Tests")
+// Variable opcional TEST_DATABASE_URL (por defecto postgres://postgres:postgres@localhost:5432/postgres).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import pg from "pg";
+
+const BASE = process.env.TEST_DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/postgres";
+const DB = "villars_tests_" + process.pid;
+let db;
+
+const SOCIO_A = "ana@club.com";
+const EMPLEADO_B = "beto@club.com";
+
+before(async () => {
+  const admin = new pg.Client({ connectionString: BASE });
+  await admin.connect();
+  await admin.query(`create database ${DB}`);
+  await admin.end();
+  db = new pg.Client({ connectionString: BASE.replace(/\/[^/]*$/, "/" + DB) });
+  await db.connect();
+  await db.query(readFileSync(new URL("./supabase_stub.sql", import.meta.url), "utf8"));
+  await db.query(readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8"));
+  await cargarDatos();
+});
+
+after(async () => {
+  await db?.end();
+  const admin = new pg.Client({ connectionString: BASE });
+  await admin.connect();
+  await admin.query(`drop database if exists ${DB}`);
+  await admin.end();
+});
+
+// Llama a una función como socio (como lo hace el panel).
+async function comoSocio(sql, params = []) {
+  await db.query("begin");
+  try {
+    await db.query("set local role authenticated");
+    await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ email: SOCIO_A, role: "authenticated" })]);
+    const r = await db.query(sql, params);
+    await db.query("commit");
+    return r.rows[0] ? Object.values(r.rows[0])[0] : null;
+  } catch (e) {
+    await db.query("rollback");
+    throw e;
+  }
+}
+
+// Semana de prueba: lunes 2/3/2026 a domingo 8/3/2026 (grilla 9:00–00:00 = 10 turnos por día = 70 turnos).
+async function cargarDatos() {
+  await db.query(`
+    insert into admins (email, nombre, rol) values ('${SOCIO_A}', 'Ana', 'socio'), ('${EMPLEADO_B}', 'Beto', 'empleado');
+    update configuracion set precio_base = 30000 where id = 1;
+
+    create temp table t (n int, nombre text, celular text, fecha date, hora time, estado text, motivo text);
+    insert into t values
+      (1, 'Juan', '1111111111', '2026-03-02', '19:30', 'confirmada', null),
+      (2, 'Juan', '1111111111', '2026-03-03', '19:30', 'confirmada', null),
+      (3, 'Luz',  '2222222222', '2026-03-04', '21:00', 'confirmada', null),
+      (4, 'Luz',  '2222222222', '2026-03-05', '21:00', 'confirmada', null),
+      (5, 'Mario','3333333333', '2026-03-06', '18:00', 'confirmada', null),
+      (6, 'Mario','3333333333', '2026-03-07', '18:00', 'confirmada', null),
+      (7, 'Nora', '4444444444', '2026-03-08', '10:30', 'confirmada', null),
+      (8, 'Juan', '1111111111', '2026-03-02', '21:00', 'cancelada', 'cliente'),
+      (9, 'Pepe', '5555555555', '2026-03-03', '21:00', 'ausente', null);
+    insert into reservas (tipo, estado, inicio, fin, nombre, celular, precio, sena, motivo, cancelada_at, cancelada_por)
+    select 'cliente', estado, instante_ar(fecha, hora), instante_ar(fecha, hora) + interval '90 min', nombre, celular,
+           30000, 10000, motivo,
+           case when estado = 'cancelada' then instante_ar(fecha, hora) - interval '3 hours' end,
+           case when estado = 'cancelada' then 'cliente' end
+      from t;
+
+    -- Bloqueos: 2 por lluvia (no cuentan como disponibles) y 1 torneo (cuenta como uso).
+    insert into reservas (tipo, estado, inicio, fin, nombre, motivo) values
+      ('bloqueo', 'confirmada', instante_ar('2026-03-04', '09:00'), instante_ar('2026-03-04', '10:30'), 'Lluvia', 'lluvia'),
+      ('bloqueo', 'confirmada', instante_ar('2026-03-04', '10:30'), instante_ar('2026-03-04', '12:00'), 'Lluvia', 'lluvia'),
+      ('bloqueo', 'confirmada', instante_ar('2026-03-08', '15:00'), instante_ar('2026-03-08', '16:30'), 'Torneo', 'torneo');
+  `);
+
+  // Pagos con fecha de cobro dentro de la semana.
+  const id = async (nombre, fecha) =>
+    (await db.query("select id from reservas where nombre = $1 and (inicio at time zone 'America/Argentina/Buenos_Aires')::date = $2", [nombre, fecha])).rows[0].id;
+  const pago = (reserva, monto, metodo, quien, cuando) =>
+    db.query("insert into pagos (reserva_id, monto, metodo, cobrado_por, creado_at) values ($1, $2, $3, $4, $5)", [reserva, monto, metodo, quien, cuando]);
+
+  const r1 = await id("Juan", "2026-03-02");
+  const r2 = await id("Juan", "2026-03-03");
+  const r3 = await id("Luz", "2026-03-04");
+  const r8 = (await db.query("select id from reservas where nombre = 'Juan' and estado = 'cancelada'")).rows[0].id;
+  await pago(r1, 10000, "transferencia", SOCIO_A, "2026-03-02 12:00-03");
+  await pago(r1, 20000, "efectivo", SOCIO_A, "2026-03-02 21:00-03");
+  await pago(r2, 30000, "transferencia", SOCIO_A, "2026-03-03 10:00-03");
+  await pago(r3, 10000, "efectivo", SOCIO_A, "2026-03-04 22:00-03");
+  await pago(r3, 8000, "efectivo", EMPLEADO_B, "2026-03-04 22:30-03");
+  await pago(r8, 10000, "transferencia", SOCIO_A, "2026-03-01 10:00-03"); // seña de la cancelada, antes del rango
+  await pago(r8, -10000, "transferencia", SOCIO_A, "2026-03-02 18:00-03"); // devolución dentro del rango
+  await db.query("select recalcular_cobrado(id) from reservas");
+
+  // Venta del buffet en efectivo, gasto pagado con la caja de Ana y una liquidación de Ana.
+  await db.query(`
+    insert into ventas (vendido_por, metodo, total, creado_at) values ('${SOCIO_A}', 'efectivo', 5000, '2026-03-05 20:00-03');
+    insert into gastos (fecha, concepto, categoria, monto, medio, pagado_por) values
+      ('2026-03-05', 'Pelotas', 'insumos', 2000, 'caja', '${SOCIO_A}'),
+      ('2026-03-06', 'Luz febrero', 'luz', 50000, 'cuenta', '${SOCIO_A}');
+    insert into liquidaciones (persona, monto, recibido_por, creado_at) values ('${SOCIO_A}', 20000, '${SOCIO_A}', '2026-03-07 10:00-03');
+
+    -- Costos fijos por tramos: el alquiler sube en marzo.
+    insert into costos_fijos (concepto, categoria, monto, vigente_desde) values
+      ('Alquiler', 'alquiler', 300000, '2026-01-01'),
+      ('Alquiler', 'alquiler', 360000, '2026-03-01'),
+      ('Seguro', 'otros', 60000, '2026-01-01');
+  `);
+}
+
+test("v_turnos: una sola definición de turno alquilado", async () => {
+  const r = (await db.query(`select estado_est, alquilado, count(*)::int n from v_turnos
+                              where fecha between '2026-03-02' and '2026-03-08' group by 1, 2 order by 1`)).rows;
+  assert.deepEqual(r, [
+    { estado_est: "cancelada", alquilado: false, n: 1 },
+    { estado_est: "jugada", alquilado: true, n: 7 },
+    { estado_est: "no_presento", alquilado: false, n: 1 },
+  ]);
+});
+
+test("ocupación: (alquilados + eventos) / (grilla − bloqueos por lluvia)", async () => {
+  const u = await comoSocio("select est_uso('2026-03-02', '2026-03-08')");
+  assert.equal(u.disponibles, 68); // 70 turnos − 2 bloqueados por lluvia
+  assert.equal(u.alquilados, 7);
+  assert.equal(u.eventos, 1); // torneo
+  assert.equal(u.ocupados, 8);
+  assert.equal(u.ocupacion, 11.8); // 8 / 68
+  assert.equal(u.no_presentados, 1);
+  const lunes = u.por_dia.find((d) => d.dow === 1);
+  assert.deepEqual([lunes.disponibles, lunes.ocupados], [10, 1]);
+  const franja1930 = u.por_franja.find((f) => f.hora === "19:30");
+  assert.deepEqual([franja1930.disponibles, franja1930.ocupados], [7, 2]);
+  const miercoles9 = u.mapa_calor.find((c) => c.dow === 3 && c.hora === "09:00");
+  assert.equal(miercoles9.disponibles, 0); // bloqueado por lluvia
+});
+
+test("ingresos por medio de pago (con devolución y buffet)", async () => {
+  const i = await comoSocio("select est_ingresos('2026-03-02', '2026-03-08', 'semana')");
+  assert.equal(i.turnos_transferencia, 30000); // 10.000 + 30.000 − 10.000 devueltos
+  assert.equal(i.turnos_efectivo, 38000); // 20.000 + 10.000 + 8.000
+  assert.equal(i.ventas_efectivo, 5000);
+  assert.equal(i.turnos, 68000);
+  assert.equal(i.ventas, 5000);
+  assert.equal(i.total, 73000);
+  assert.equal(i.efectivo, 43000);
+  assert.equal(i.transferencia, 30000);
+  assert.equal(i.serie.length, 1);
+  assert.equal(i.serie[0].periodo, "2026-03-02"); // semanas de lunes a domingo
+  const beto = i.por_quien.find((q) => q.quien === EMPLEADO_B);
+  assert.equal(beto.efectivo, 8000);
+});
+
+test("caja por persona: efectivo cobrado − gastos con caja − liquidado", async () => {
+  const caja = await comoSocio("select est_caja()");
+  const ana = caja.find((c) => c.persona === SOCIO_A);
+  const beto = caja.find((c) => c.persona === EMPLEADO_B);
+  assert.equal(ana.cobros_turnos, 30000);
+  assert.equal(ana.ventas, 5000);
+  assert.equal(ana.gastos, 2000);
+  assert.equal(ana.liquidado, 20000);
+  assert.equal(ana.saldo, 13000); // 30.000 + 5.000 − 2.000 − 20.000
+  assert.equal(beto.saldo, 8000);
+});
+
+test("costos fijos por tramos y punto de equilibrio", async () => {
+  assert.equal((await db.query("select costos_fijos_mes('2026-02-15') v")).rows[0].v, 360000); // 300.000 + 60.000
+  assert.equal((await db.query("select costos_fijos_mes('2026-03-20') v")).rows[0].v, 420000); // 360.000 + 60.000
+  const r = await comoSocio("select est_resultado('2026-03-01', '2026-03-31')");
+  // Los turnos de prueba tienen más de 90 días: se usa el precio base (30.000).
+  assert.equal(r.equilibrio.costos_fijos, 420000);
+  assert.equal(r.equilibrio.ingreso_promedio_turno, 30000);
+  assert.equal(r.equilibrio.turnos_necesarios, 14);
+  assert.equal(r.equilibrio.turnos_mes, 7);
+  assert.equal(r.equilibrio.faltan, 7);
+  assert.equal(r.gastos, 52000);
+  assert.equal(r.gastos_por_categoria.luz, 50000);
+});
+
+test("cancelaciones y plata perdida", async () => {
+  const c = await comoSocio("select est_cancelaciones('2026-03-02', '2026-03-08')");
+  assert.equal(c.reservas, 9);
+  assert.equal(c.cancelaciones, 1);
+  assert.equal(c.menos_24h, 1);
+  assert.equal(c.por_quien.cliente, 1);
+  assert.equal(c.perdido_cancelaciones, 30000); // devolvió la seña: se pierde el turno entero
+  assert.equal(c.no_presentados, 1);
+  assert.equal(c.perdido_no_presentados, 30000); // Pepe no pagó nada
+});
+
+test("clientes: ranking, nuevos y deuda", async () => {
+  const c = await comoSocio("select est_clientes('2026-03-02', '2026-03-08')");
+  const juan = c.clientes.find((x) => x.cliente_id === "1111111111");
+  assert.equal(juan.turnos, 2);
+  assert.equal(juan.cancelados, 1);
+  assert.equal(juan.pct_cancelacion, 33.3);
+  assert.equal(juan.gastado, 60000);
+  assert.equal(juan.deuda, 0);
+  const luz = c.clientes.find((x) => x.cliente_id === "2222222222");
+  assert.equal(luz.deuda, 42000); // turno 1: pagó 18.000 de 30.000 · turno 2: nada
+  assert.equal(c.nuevos, 5);
+  // Jugaron hace más de 30 días y no tienen nada reservado: Juan, Luz, Mario y Nora (Pepe nunca jugó).
+  assert.equal(c.dejaron_de_venir.length, 4);
+});
+
+test("los empleados no pueden ver estadísticas", async () => {
+  await db.query("begin");
+  await db.query("set local role authenticated");
+  await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ email: EMPLEADO_B })]);
+  await assert.rejects(db.query("select est_resumen('2026-03-01', '2026-03-31')"), /sólo un socio/);
+  await db.query("rollback");
+});

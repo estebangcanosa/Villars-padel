@@ -1606,3 +1606,388 @@ update public.reservas set motivo = case when nombre ilike '%lluv%' then 'lluvia
                                          when nombre ilike '%abierta%' then 'cancha_abierta'
                                          when nombre ilike '%socio%' then 'socios' else 'otro' end
  where tipo = 'bloqueo' and motivo is null;
+
+
+-- ---------------------------------------------------------------------
+-- 12. ESTADÍSTICAS Y REPORTES (sólo socios)
+--     Todo se calcula acá con consultas agregadas. Rangos de fechas inclusive,
+--     en hora argentina. "Alquilado" sale siempre de v_turnos.alquilado.
+-- ---------------------------------------------------------------------
+
+-- Estado de cada turno de la grilla en un rango: libre | alquilado | evento (torneo/cancha abierta) | bloqueado (lluvia/socios/otro)
+create or replace function public.est_slots(p_desde date, p_hasta date)
+returns table (fecha date, dow int, hora text, inicio timestamptz, estado text)
+language sql stable security definer set search_path = public as $$
+  with g as (
+    select d::date as fecha, extract(dow from d)::int as dow, s.hora, s.inicio,
+           s.inicio + make_interval(mins => (select duracion_min from public.horarios_historial h
+                                               where h.dia = extract(dow from d) and h.desde <= d::date
+                                               order by h.desde desc limit 1)) as fin
+      from generate_series(p_desde, p_hasta, interval '1 day') d, lateral grilla_historica(d::date) s
+  )
+  select g.fecha, g.dow, g.hora, g.inicio,
+         case
+           when exists (select 1 from public.reservas b where b.tipo = 'bloqueo' and b.estado = 'confirmada'
+                          and b.motivo in ('torneo', 'cancha_abierta')
+                          and tstzrange(b.inicio, b.fin, '[)') && tstzrange(g.inicio, g.fin, '[)')) then 'evento'
+           when exists (select 1 from public.reservas b where b.tipo = 'bloqueo' and b.estado = 'confirmada'
+                          and tstzrange(b.inicio, b.fin, '[)') && tstzrange(g.inicio, g.fin, '[)')) then 'bloqueado'
+           when exists (select 1 from public.v_turnos t where t.alquilado
+                          and tstzrange(t.inicio, t.fin, '[)') && tstzrange(g.inicio, g.fin, '[)')) then 'alquilado'
+           else 'libre'
+         end
+    from g
+$$;
+revoke execute on function public.est_slots(date, date) from public, anon, authenticated;
+
+-- Uso de la cancha: ocupación total, por franja, por día, mapa de calor y horas muertas.
+-- disponibles = turnos de la grilla − bloqueados (lluvia/socios/otro) · ocupados = alquilados + eventos
+create or replace function public.est_uso(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    with s as (select * from est_slots(p_desde, p_hasta)),
+    agg as (
+      select count(*) filter (where estado <> 'bloqueado') as disponibles,
+             count(*) filter (where estado in ('alquilado', 'evento')) as ocupados,
+             count(*) filter (where estado = 'alquilado') as alquilados,
+             count(*) filter (where estado = 'evento') as eventos,
+             count(*) filter (where estado = 'bloqueado') as bloqueados
+        from s)
+    select json_build_object(
+      'disponibles', agg.disponibles, 'ocupados', agg.ocupados, 'alquilados', agg.alquilados,
+      'eventos', agg.eventos, 'bloqueados', agg.bloqueados,
+      'ocupacion', case when agg.disponibles > 0 then round(agg.ocupados * 100.0 / agg.disponibles, 1) else 0 end,
+      'no_presentados', (select count(*) from v_turnos where estado_est = 'no_presento' and fecha between p_desde and p_hasta),
+      'bloqueos_por_motivo', coalesce((select json_object_agg(coalesce(motivo, 'otro'), n) from (
+          select b.motivo, count(*) n from public.reservas b
+           where b.tipo = 'bloqueo' and b.estado = 'confirmada'
+             and (b.inicio at time zone 'America/Argentina/Buenos_Aires')::date between p_desde and p_hasta
+           group by b.motivo) x), '{}'),
+      'por_franja', coalesce((select json_agg(json_build_object('hora', hora, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', case when d > 0 then round(o * 100.0 / d, 1) else 0 end) order by hora) from (
+          select hora, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by hora) x), '[]'),
+      'por_dia', coalesce((select json_agg(json_build_object('dow', dow, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', case when d > 0 then round(o * 100.0 / d, 1) else 0 end) order by (dow + 6) % 7) from (
+          select dow, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by dow) x), '[]'),
+      'mapa_calor', coalesce((select json_agg(json_build_object('dow', dow, 'hora', hora, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', case when d > 0 then round(o * 100.0 / d, 1) else 0 end)) from (
+          select dow, hora, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by dow, hora) x), '[]'),
+      -- Horas muertas: día+horario con al menos 2 turnos disponibles en el período y menos de 20 % de ocupación.
+      'horas_muertas', coalesce((select json_agg(json_build_object('dow', dow, 'hora', hora, 'disponibles', d, 'ocupados', o,
+                         'ocupacion', round(o * 100.0 / d, 1)) order by o * 1.0 / d, (dow + 6) % 7, hora) from (
+          select dow, hora, count(*) filter (where estado <> 'bloqueado') d,
+                 count(*) filter (where estado in ('alquilado', 'evento')) o from s group by dow, hora) x
+          where d >= 2 and o * 100.0 / d < 20), '[]'))
+    from agg);
+end $$;
+
+-- Clientes del período (con actividad): turnos, cancelaciones, no presentados, gastado, último turno y deuda.
+create or replace function public.est_clientes(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    with per as (
+      select cliente_id,
+             (array_agg(nombre order by inicio desc))[1] as nombre,
+             (array_agg(celular order by inicio desc))[1] as celular,
+             count(*) filter (where alquilado) as turnos,
+             count(*) filter (where estado_est = 'cancelada') as cancelados,
+             count(*) filter (where estado_est = 'no_presento') as no_presentados,
+             coalesce(sum(cobrado) filter (where alquilado or estado_est in ('cancelada', 'no_presento')), 0) as gastado
+        from v_turnos where fecha between p_desde and p_hasta and estado_est <> 'otro'
+       group by cliente_id),
+    hist as (
+      select cliente_id,
+             min(inicio) filter (where alquilado or estado_est = 'no_presento') as primer_turno,
+             max(inicio) filter (where alquilado and inicio <= now()) as ultimo_turno,
+             bool_or(alquilado and inicio > now()) as tiene_futuro,
+             coalesce(sum(precio - cobrado) filter (where estado_est = 'jugada' and cobrado < precio), 0) as deuda
+        from v_turnos group by cliente_id)
+    select json_build_object(
+      'clientes', coalesce((select json_agg(json_build_object(
+          'cliente_id', per.cliente_id, 'nombre', per.nombre, 'celular', per.celular,
+          'turnos', per.turnos, 'cancelados', per.cancelados, 'no_presentados', per.no_presentados,
+          'pct_cancelacion', case when per.turnos + per.cancelados + per.no_presentados > 0
+                                  then round(per.cancelados * 100.0 / (per.turnos + per.cancelados + per.no_presentados), 1) else 0 end,
+          'gastado', per.gastado, 'ultimo_turno', hist.ultimo_turno, 'deuda', hist.deuda,
+          'nuevo', (hist.primer_turno at time zone 'America/Argentina/Buenos_Aires')::date between p_desde and p_hasta)
+          order by per.turnos desc, per.gastado desc)
+        from per join hist using (cliente_id)), '[]'),
+      'nuevos', (select count(*) from per join hist using (cliente_id)
+                  where per.turnos + per.no_presentados > 0
+                    and (hist.primer_turno at time zone 'America/Argentina/Buenos_Aires')::date between p_desde and p_hasta),
+      'recurrentes', (select count(*) from per join hist using (cliente_id)
+                  where per.turnos + per.no_presentados > 0
+                    and (hist.primer_turno at time zone 'America/Argentina/Buenos_Aires')::date < p_desde),
+      -- Dejaron de venir: último turno jugado hace 30 días o más y nada reservado a futuro.
+      'dejaron_de_venir', coalesce((select json_agg(json_build_object('cliente_id', h.cliente_id, 'nombre', n.nombre,
+                          'celular', n.celular, 'ultimo_turno', h.ultimo_turno, 'turnos', n.turnos) order by n.turnos desc, h.ultimo_turno desc)
+          from hist h
+          join lateral (select (array_agg(t.nombre order by t.inicio desc))[1] nombre,
+                               (array_agg(t.celular order by t.inicio desc))[1] celular,
+                               count(*) filter (where t.alquilado) turnos
+                          from v_turnos t where t.cliente_id = h.cliente_id) n on true
+         where h.ultimo_turno < now() - interval '30 days' and not coalesce(h.tiene_futuro, false)), '[]')));
+end $$;
+
+-- Ficha de un cliente: totales de siempre e historial.
+create or replace function public.est_cliente(p_cliente text) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    select json_build_object(
+      'cliente_id', p_cliente,
+      'nombre', (array_agg(nombre order by inicio desc))[1],
+      'celular', (array_agg(celular order by inicio desc))[1],
+      'turnos', count(*) filter (where alquilado),
+      'jugados', count(*) filter (where estado_est = 'jugada'),
+      'cancelados', count(*) filter (where estado_est = 'cancelada'),
+      'no_presentados', count(*) filter (where estado_est = 'no_presento'),
+      'gastado', coalesce(sum(cobrado) filter (where estado_est <> 'otro'), 0),
+      'deuda', coalesce(sum(precio - cobrado) filter (where estado_est = 'jugada' and cobrado < precio), 0),
+      'primer_turno', min(inicio) filter (where alquilado or estado_est = 'no_presento'),
+      'ultimo_turno', max(inicio) filter (where alquilado and inicio <= now()),
+      'historial', coalesce(json_agg(json_build_object('codigo', codigo, 'inicio', inicio, 'estado', estado_est,
+                    'precio', precio, 'cobrado', cobrado, 'motivo', motivo, 'tipo', tipo) order by inicio desc)
+                    filter (where estado_est <> 'otro'), '[]'))
+    from v_turnos where cliente_id = p_cliente);
+end $$;
+
+-- Cancelaciones del período: por motivo, por anticipación, por quién, y plata perdida.
+create or replace function public.est_cancelaciones(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return (
+    with t as (select * from v_turnos where fecha between p_desde and p_hasta and estado_est <> 'otro')
+    select json_build_object(
+      'reservas', count(*),
+      'cancelaciones', count(*) filter (where estado_est = 'cancelada'),
+      'pct_cancelacion', case when count(*) > 0 then round(count(*) filter (where estado_est = 'cancelada') * 100.0 / count(*), 1) else 0 end,
+      'por_lluvia', count(*) filter (where estado_est = 'cancelada' and motivo = 'lluvia'),
+      'sin_lluvia', count(*) filter (where estado_est = 'cancelada' and coalesce(motivo, '') <> 'lluvia'),
+      'pct_sin_lluvia', case when count(*) > 0 then round(count(*) filter (where estado_est = 'cancelada' and coalesce(motivo, '') <> 'lluvia') * 100.0 / count(*), 1) else 0 end,
+      'por_motivo', coalesce((select json_object_agg(coalesce(motivo, 'otro'), n) from (
+          select motivo, count(*) n from t where estado_est = 'cancelada' group by motivo) x), '{}'),
+      'por_quien', coalesce((select json_object_agg(coalesce(cancelada_por_tipo, 'club'), n) from (
+          select cancelada_por_tipo, count(*) n from t where estado_est = 'cancelada' group by cancelada_por_tipo) x), '{}'),
+      'menos_24h', count(*) filter (where estado_est = 'cancelada' and anticipacion_horas < 24),
+      'mas_24h', count(*) filter (where estado_est = 'cancelada' and anticipacion_horas >= 24),
+      'no_presentados', count(*) filter (where estado_est = 'no_presento'),
+      -- Perdido = precio del turno menos lo que quedó cobrado (seña retenida).
+      'perdido_cancelaciones', coalesce(sum(precio - greatest(cobrado, 0)) filter (where estado_est = 'cancelada' and coalesce(motivo, '') <> 'lluvia'), 0),
+      'perdido_lluvia', coalesce(sum(precio - greatest(cobrado, 0)) filter (where estado_est = 'cancelada' and motivo = 'lluvia'), 0),
+      'perdido_no_presentados', coalesce(sum(precio - greatest(cobrado, 0)) filter (where estado_est = 'no_presento'), 0),
+      'retenido_no_presentados', coalesce(sum(greatest(cobrado, 0)) filter (where estado_est = 'no_presento'), 0))
+    from t);
+end $$;
+
+-- Movimientos de plata (fecha de cobro): turnos (pagos, devoluciones en negativo) y ventas del buffet.
+create or replace view public.v_movimientos as
+select 'turno'::text as origen, p.reserva_id::text as ref, p.monto, p.metodo,
+       (p.creado_at at time zone 'America/Argentina/Buenos_Aires')::date as fecha, p.cobrado_por as quien
+  from public.pagos p where p.anulado_at is null
+union all
+select 'venta', v.id::text, v.total, v.metodo,
+       (v.creado_at at time zone 'America/Argentina/Buenos_Aires')::date, v.vendido_por
+  from public.ventas v where v.anulada_at is null and v.total > 0;
+revoke all on public.v_movimientos from anon, authenticated;
+
+-- Ingresos: por medio de pago (transferencia va a la cuenta, efectivo a la caja de quien cobró),
+-- serie diaria / semanal (lunes a domingo) / mensual, por quién cobró, promedios, deudores y comprometido.
+create or replace function public.est_ingresos(p_desde date, p_hasta date, p_agrupar text default 'dia') returns json
+language plpgsql stable security definer set search_path = public as $$
+declare v_dias int := p_hasta - p_desde + 1;
+begin
+  perform exigir_socio();
+  if p_agrupar not in ('dia', 'semana', 'mes') then raise exception 'Agrupación inválida.'; end if;
+  return (
+    with m as (select * from v_movimientos where fecha between p_desde and p_hasta),
+    tot as (
+      select coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'transferencia'), 0) as turnos_transferencia,
+             coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'efectivo'), 0) as turnos_efectivo,
+             coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'otro'), 0) as turnos_otro,
+             coalesce(sum(monto) filter (where origen = 'venta' and metodo = 'transferencia'), 0) as ventas_transferencia,
+             coalesce(sum(monto) filter (where origen = 'venta' and metodo = 'efectivo'), 0) as ventas_efectivo,
+             coalesce(sum(monto) filter (where origen = 'turno'), 0) as turnos,
+             coalesce(sum(monto) filter (where origen = 'venta'), 0) as ventas,
+             coalesce(sum(monto), 0) as total,
+             count(distinct ref) filter (where origen = 'turno' and monto > 0) as reservas_cobradas,
+             count(*) filter (where origen = 'venta') as cantidad_ventas
+        from m),
+    jug as (select count(*) as n, coalesce(sum(cobrado), 0) as cobrado
+              from v_turnos where estado_est = 'jugada' and fecha between p_desde and p_hasta)
+    select json_build_object(
+      'turnos_transferencia', tot.turnos_transferencia, 'turnos_efectivo', tot.turnos_efectivo, 'turnos_otro', tot.turnos_otro,
+      'ventas_transferencia', tot.ventas_transferencia, 'ventas_efectivo', tot.ventas_efectivo,
+      'turnos', tot.turnos, 'ventas', tot.ventas, 'total', tot.total,
+      'transferencia', tot.turnos_transferencia + tot.ventas_transferencia,
+      'efectivo', tot.turnos_efectivo + tot.ventas_efectivo,
+      'ticket_promedio', case when tot.reservas_cobradas > 0 then round(tot.turnos::numeric / tot.reservas_cobradas) else 0 end,
+      'promedio_por_dia', round(tot.total::numeric / v_dias),
+      'promedio_por_turno', case when jug.n > 0 then round(jug.cobrado::numeric / jug.n) else 0 end,
+      'turnos_jugados', jug.n,
+      'serie', coalesce((select json_agg(json_build_object('periodo', periodo, 'transferencia', tr, 'efectivo', ef,
+                          'turnos', tu, 'ventas', ve, 'total', tt) order by periodo) from (
+          select case p_agrupar when 'dia' then fecha
+                                when 'semana' then date_trunc('week', fecha)::date
+                                else date_trunc('month', fecha)::date end as periodo,
+                 sum(monto) filter (where metodo = 'transferencia') tr, sum(monto) filter (where metodo = 'efectivo') ef,
+                 sum(monto) filter (where origen = 'turno') tu, sum(monto) filter (where origen = 'venta') ve, sum(monto) tt
+            from m group by 1) x), '[]'),
+      'por_quien', coalesce((select json_agg(json_build_object('quien', quien, 'nombre', coalesce(a.nombre, ''),
+                          'transferencia', tr, 'efectivo', ef, 'total', tt) order by tt desc) from (
+          select quien, sum(monto) filter (where metodo = 'transferencia') tr,
+                 sum(monto) filter (where metodo = 'efectivo') ef, sum(monto) tt
+            from m group by quien) x left join public.admins a on a.email = x.quien), '[]'),
+      'deudores', coalesce((select json_agg(json_build_object('cliente_id', cliente_id, 'nombre', nombre, 'celular', celular,
+                          'inicio', inicio, 'precio', precio, 'cobrado', cobrado, 'falta', precio - cobrado) order by inicio)
+          from v_turnos where estado_est = 'jugada' and cobrado < precio), '[]'),
+      'deuda_total', (select coalesce(sum(precio - cobrado), 0) from v_turnos where estado_est = 'jugada' and cobrado < precio),
+      'comprometido', (select json_build_object('turnos', count(*), 'total', coalesce(sum(precio), 0),
+                          'cobrado', coalesce(sum(cobrado), 0), 'a_cobrar', coalesce(sum(precio - cobrado), 0))
+                         from v_turnos where estado_est = 'confirmada'))
+    from tot, jug);
+end $$;
+
+-- Caja: efectivo en manos de cada persona del equipo (de siempre, no depende del período).
+create or replace function public.est_caja() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(json_build_object(
+            'persona', x.persona, 'nombre', coalesce(a.nombre, ''), 'rol', coalesce(a.rol, ''),
+            'cobros_turnos', x.cobros, 'ventas', x.ventas, 'devoluciones', x.devoluciones,
+            'gastos', x.gastos, 'liquidado', x.liquidado, 'saldo', x.saldo,
+            'ultima_liquidacion', (select max(creado_at) from public.liquidaciones l where l.persona = x.persona and l.anulado_at is null))
+          order by x.saldo desc)
+    from (select persona,
+                 coalesce(sum(monto) filter (where concepto = 'cobro_turno'), 0) cobros,
+                 coalesce(sum(monto) filter (where concepto = 'venta'), 0) ventas,
+                 coalesce(-sum(monto) filter (where concepto = 'devolucion'), 0) devoluciones,
+                 coalesce(-sum(monto) filter (where concepto = 'gasto'), 0) gastos,
+                 coalesce(-sum(monto) filter (where concepto = 'liquidacion'), 0) liquidado,
+                 sum(monto) saldo
+            from v_caja group by persona) x
+    left join public.admins a on a.email = x.persona), '[]');
+end $$;
+
+-- Lo que tiene en su caja quien está logueado (también para empleados).
+create or replace function public.mi_caja() returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(monto), 0)::int from public.v_caja
+   where persona = lower(coalesce(auth.jwt() ->> 'email', '')) and public.es_admin()
+$$;
+
+-- Liquidar: alguien entrega efectivo de su caja a un socio.
+create or replace function public.admin_liquidar(p_persona text, p_monto int, p_nota text default '') returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  insert into public.liquidaciones (persona, monto, recibido_por, nota)
+  values (lower(trim(p_persona)), p_monto, v_email, coalesce(trim(p_nota), ''));
+end $$;
+
+create or replace function public.admin_anular_liquidacion(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.liquidaciones set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  if not found then raise exception 'Esa liquidación ya estaba anulada.'; end if;
+end $$;
+
+-- Costos fijos vigentes en un mes (último tramo de cada concepto con vigente_desde <= ese mes).
+create or replace function public.costos_fijos_mes(p_mes date) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(monto), 0)::int from (
+    select distinct on (lower(concepto)) monto from public.costos_fijos
+     where vigente_desde <= date_trunc('month', p_mes)::date
+     order by lower(concepto), vigente_desde desc) x
+$$;
+
+-- Resultado: ingresos − gastos por mes, gastos por categoría y punto de equilibrio.
+-- Punto de equilibrio del mes de p_hasta: costos fijos del mes / precio promedio de los turnos jugados (últimos 90 días,
+-- sin contar gratis; si no hay datos, el precio base). Turnos del mes = alquilados (jugados + confirmados a futuro).
+create or replace function public.est_resultado(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_mes date := date_trunc('month', p_hasta)::date;
+  v_costos int;
+  v_prom numeric;
+  v_turnos_mes int;
+  v_necesarios int;
+begin
+  perform exigir_socio();
+  v_costos := costos_fijos_mes(v_mes);
+  select avg(precio) into v_prom
+    from v_turnos where estado_est = 'jugada' and precio > 0 and inicio >= now() - interval '90 days';
+  v_prom := coalesce(v_prom, (select precio_base from public.configuracion where id = 1));
+  select count(*) into v_turnos_mes from v_turnos where alquilado and date_trunc('month', fecha) = v_mes;
+  v_necesarios := case when v_prom > 0 then ceil(v_costos / v_prom)::int else 0 end;
+  return json_build_object(
+    'meses', coalesce((select json_agg(json_build_object('mes', mes, 'ingresos', ing, 'turnos', tur, 'ventas', ven,
+                         'gastos', gas, 'resultado', ing - gas, 'costos_fijos', costos_fijos_mes(mes)) order by mes) from (
+        select mes,
+               coalesce((select sum(monto) from v_movimientos where date_trunc('month', fecha) = mes), 0) ing,
+               coalesce((select sum(monto) from v_movimientos where origen = 'turno' and date_trunc('month', fecha) = mes), 0) tur,
+               coalesce((select sum(monto) from v_movimientos where origen = 'venta' and date_trunc('month', fecha) = mes), 0) ven,
+               coalesce((select sum(monto) from public.gastos where anulado_at is null and date_trunc('month', fecha) = mes), 0) gas
+          from (select g::date as mes from generate_series(date_trunc('month', p_desde), date_trunc('month', p_hasta), interval '1 month') g) meses) x), '[]'),
+    'ingresos', (select coalesce(sum(monto), 0) from v_movimientos where fecha between p_desde and p_hasta),
+    'gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null and fecha between p_desde and p_hasta),
+    'gastos_por_categoria', coalesce((select json_object_agg(categoria, total) from (
+        select categoria, sum(monto) total from public.gastos
+         where anulado_at is null and fecha between p_desde and p_hasta group by categoria) x), '{}'),
+    'equilibrio', json_build_object('mes', v_mes, 'costos_fijos', v_costos, 'ingreso_promedio_turno', round(v_prom),
+        'turnos_necesarios', v_necesarios, 'turnos_mes', v_turnos_mes, 'faltan', greatest(v_necesarios - v_turnos_mes, 0)));
+end $$;
+
+-- Tarjetas de arriba: período elegido y el anterior de igual duración, con variación %.
+create or replace function public.est_resumen(p_desde date, p_hasta date) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_largo int := p_hasta - p_desde + 1;
+  v_a date := p_desde - v_largo;
+  v_b date := p_desde - 1;
+  act json; ant json;
+begin
+  perform exigir_socio();
+  select json_build_object(
+    'ingresos', (select coalesce(sum(monto), 0) from v_movimientos where fecha between p_desde and p_hasta),
+    'gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null and fecha between p_desde and p_hasta),
+    'turnos', (select count(*) from v_turnos where alquilado and fecha between p_desde and p_hasta),
+    'cancelaciones', (select count(*) from v_turnos where estado_est = 'cancelada' and fecha between p_desde and p_hasta),
+    'no_presentados', (select count(*) from v_turnos where estado_est = 'no_presento' and fecha between p_desde and p_hasta),
+    'ocupacion', (est_uso(p_desde, p_hasta) ->> 'ocupacion')::numeric) into act;
+  select json_build_object(
+    'ingresos', (select coalesce(sum(monto), 0) from v_movimientos where fecha between v_a and v_b),
+    'gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null and fecha between v_a and v_b),
+    'turnos', (select count(*) from v_turnos where alquilado and fecha between v_a and v_b),
+    'cancelaciones', (select count(*) from v_turnos where estado_est = 'cancelada' and fecha between v_a and v_b),
+    'no_presentados', (select count(*) from v_turnos where estado_est = 'no_presento' and fecha between v_a and v_b),
+    'ocupacion', (est_uso(v_a, v_b) ->> 'ocupacion')::numeric) into ant;
+  return json_build_object('desde', p_desde, 'hasta', p_hasta, 'anterior_desde', v_a, 'anterior_hasta', v_b,
+    'actual', (act::jsonb || jsonb_build_object('resultado', (act ->> 'ingresos')::int - (act ->> 'gastos')::int))::json,
+    'anterior', (ant::jsonb || jsonb_build_object('resultado', (ant ->> 'ingresos')::int - (ant ->> 'gastos')::int))::json,
+    'mes', (select json_build_object('ingresos', coalesce(sum(monto), 0)) from v_movimientos
+             where date_trunc('month', fecha) = date_trunc('month', hoy_ar())),
+    'mes_gastos', (select coalesce(sum(monto), 0) from public.gastos where anulado_at is null
+                    and date_trunc('month', fecha) = date_trunc('month', hoy_ar())));
+end $$;
+
+grant execute on function public.est_uso(date, date), public.est_clientes(date, date), public.est_cliente(text),
+  public.est_cancelaciones(date, date), public.est_ingresos(date, date, text), public.est_caja(), public.mi_caja(),
+  public.admin_liquidar(text, int, text), public.admin_anular_liquidacion(uuid), public.est_resultado(date, date),
+  public.est_resumen(date, date) to authenticated;
+revoke execute on function public.est_uso(date, date), public.est_clientes(date, date), public.est_cliente(text),
+  public.est_cancelaciones(date, date), public.est_ingresos(date, date, text), public.est_caja(), public.mi_caja(),
+  public.admin_liquidar(text, int, text), public.admin_anular_liquidacion(uuid), public.est_resultado(date, date),
+  public.est_resumen(date, date), public.costos_fijos_mes(date) from public, anon;
