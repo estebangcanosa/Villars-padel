@@ -1205,6 +1205,8 @@ create table if not exists public.productos (
   activo         boolean not null default true,
   creado_at      timestamptz not null default now()
 );
+-- Precio de costo (lo que le cuesta al club cada unidad). Vacío = sin dato. Sólo lo ven los socios.
+alter table public.productos add column if not exists costo int check (costo >= 0);
 
 create table if not exists public.ventas (
   id          uuid primary key default gen_random_uuid(),
@@ -1228,6 +1230,8 @@ create table if not exists public.venta_items (
   subtotal    int  not null
 );
 create index if not exists venta_items_venta_idx on public.venta_items (venta_id);
+-- Costo unitario al momento de vender (para calcular la ganancia aunque después cambie el costo).
+alter table public.venta_items add column if not exists costo_unit int;
 
 -- Historial de stock: ventas, ingresos de mercadería, ajustes (roturas, vencidos) y anulaciones.
 create table if not exists public.movimientos_stock (
@@ -1265,7 +1269,9 @@ create or replace function public.admin_productos() returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
   perform exigir_admin();
-  return coalesce((select json_agg(row_to_json(p) order by p.activo desc, p.categoria, p.nombre)
+  -- Los empleados ven el producto sin el precio de costo.
+  return coalesce((select json_agg(case when es_socio() then to_jsonb(p) else to_jsonb(p) - 'costo' end
+                                   order by p.activo desc, p.categoria, p.nombre)
                      from public.productos p), '[]');
 end $$;
 
@@ -1280,9 +1286,11 @@ declare
 begin
   if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
   if coalesce((p ->> 'precio')::int, -1) < 0 then raise exception 'Poné un precio (0 o más).'; end if;
+  if coalesce(nullif(p ->> 'costo', '')::int, 0) < 0 then raise exception 'El costo no puede ser negativo.'; end if;
   if v_id is null then
-    insert into public.productos (nombre, categoria, precio, controla_stock, stock_minimo, activo)
+    insert into public.productos (nombre, categoria, precio, costo, controla_stock, stock_minimo, activo)
     values (trim(p ->> 'nombre'), coalesce(p ->> 'categoria', 'otros'), (p ->> 'precio')::int,
+            nullif(p ->> 'costo', '')::int,
             coalesce((p ->> 'controla_stock')::boolean, true), coalesce(nullif(p ->> 'stock_minimo', '')::int, 0),
             coalesce((p ->> 'activo')::boolean, true))
     returning id into v_id;
@@ -1292,6 +1300,7 @@ begin
   else
     update public.productos set
       nombre = trim(p ->> 'nombre'), categoria = coalesce(p ->> 'categoria', categoria), precio = (p ->> 'precio')::int,
+      costo = case when p ? 'costo' then nullif(p ->> 'costo', '')::int else costo end,
       controla_stock = coalesce((p ->> 'controla_stock')::boolean, controla_stock),
       stock_minimo = coalesce(nullif(p ->> 'stock_minimo', '')::int, stock_minimo),
       activo = coalesce((p ->> 'activo')::boolean, activo)
@@ -1347,8 +1356,8 @@ begin
       raise exception 'No alcanza el stock de % (quedan %).', v_prod.nombre, v_prod.stock;
     end if;
 
-    insert into public.venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, subtotal)
-    values (v_venta, v_prod.id, v_prod.nombre, v_cant, v_precio, v_cant * v_precio);
+    insert into public.venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, subtotal, costo_unit)
+    values (v_venta, v_prod.id, v_prod.nombre, v_cant, v_precio, v_cant * v_precio, v_prod.costo);
     v_total := v_total + v_cant * v_precio;
 
     if v_prod.controla_stock then
@@ -1427,6 +1436,15 @@ begin
                                   select i.nombre, sum(i.cantidad) c, sum(i.subtotal) t
                                     from v join public.venta_items i on i.venta_id = v.id
                                    group by i.nombre order by sum(i.cantidad) desc limit 5) x), '[]'),
+      -- Ganancia = ventas − costo, sólo sobre lo vendido que tiene costo cargado.
+      'costo', coalesce((select sum(i.cantidad * i.costo_unit) from v join public.venta_items i on i.venta_id = v.id
+                          where i.costo_unit is not null), 0),
+      'ganancia', coalesce((select sum(i.subtotal - i.cantidad * i.costo_unit) from v join public.venta_items i on i.venta_id = v.id
+                             where i.costo_unit is not null), 0),
+      'vendido_sin_costo', coalesce((select sum(i.subtotal) from v join public.venta_items i on i.venta_id = v.id
+                                      where i.costo_unit is null), 0),
+      'valor_stock', coalesce((select sum(stock * costo) from public.productos
+                                where activo and controla_stock and costo is not null and stock > 0), 0),
       'stock_bajo', coalesce((select json_agg(json_build_object('nombre', nombre, 'stock', stock) order by stock)
                                 from public.productos where activo and controla_stock and stock <= stock_minimo), '[]')));
 end $$;

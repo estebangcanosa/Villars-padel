@@ -117,9 +117,9 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 **Ventas** (buffet y tienda, sólo socios):
 - **Vender**: tocás los productos (cada toque suma 1; con − y + ajustás), abajo aparece la barra con el total → **Ver y cobrar** → elegís **Efectivo** o **Transferencia** → **Cobrar**. Si hace falta, *cambiar precio* de un producto sólo para esa venta (ej. promo). Si no alcanza el stock, no deja vender.
 - **Historial**: ventas del día con total en efectivo y en transferencia, quién vendió y qué. **Anular venta** devuelve el stock (no se borra: queda tachada y en *Cambios*).
-- **Productos**: **+ Nuevo producto** (nombre, categoría, precio, stock inicial y "avisar con" N unidades). Para alquileres o servicios se destilda *Controlar stock*. Botón **Stock** → *Entró mercadería* (suma) o *Ajuste* (ej. −2 por roturas), con historial de movimientos. Un producto que ya no se vende se desactiva en *Editar* (no se borra, para no perder el historial).
+- **Productos**: **+ Nuevo producto** (nombre, categoría, **precio de venta**, **precio de costo** opcional, stock inicial y "avisar con" N unidades). Con el costo se ve cuánto se gana por unidad y el margen. **El costo lo ven sólo los socios**; cada venta guarda el costo de ese momento, así la ganancia no cambia si después se actualiza. Para alquileres o servicios se destilda *Controlar stock*. Botón **Stock** → *Entró mercadería* (suma) o *Ajuste* (ej. −2 por roturas), con historial de movimientos. Un producto que ya no se vende se desactiva en *Editar* (no se borra, para no perder el historial).
 - Arriba avisa los productos con **stock bajo**.
-- En **Ingresos** se suman las ventas del mes: total, efectivo/transferencia, por categoría, lo más vendido, quién vendió y qué reponer.
+- En **Ingresos** se suman las ventas del mes: total, efectivo/transferencia, **ganancia (ventas − costo)**, **mercadería en stock valuada a costo**, por categoría, lo más vendido, quién vendió y qué reponer.
 
 **Cambios**: registro automático de **todo** lo que se modifica (reservas, cobros, precios, horarios, tarifas, turnos fijos, socios): quién, cuándo y qué valor tenía antes y después. Lo escribe la base de datos sola; nadie lo puede editar ni borrar. Se puede filtrar por tipo. "cliente (web)" = lo hizo un cliente desde la web; "sistema" = algo automático (ej. una reserva que venció).
 
@@ -189,7 +189,7 @@ Un Google Sheet que baja solo (todas las mañanas o con un botón) los números 
 |---|---|
 | **Resumen** | Hoy, este mes y mes anterior: ingresos (transferencia, efectivo, turnos, buffet), gastos, resultado, turnos, ocupación, cancelaciones, no presentados, ticket promedio, deuda, comprometido y punto de equilibrio. |
 | **Mensual** | Últimos 12 meses: ingresos de turnos, buffet, gastos, resultado y costos fijos. |
-| **Stock** | Productos con precio, stock, mínimo y "REPONER" en rojo. |
+| **Stock** | Productos con precio, stock, mínimo, "REPONER" en rojo, **costo, margen y valor del stock a costo**. |
 | **Caja** | Efectivo en manos de cada persona del equipo. |
 
 **Instalación (una vez, mejor desde una computadora):**
@@ -258,7 +258,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
 | `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`, `ausente` (no vino). |
 | `admins` | Equipo que puede entrar al panel: email, nombre y **rol** (`socio` o `empleado`). |
-| `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, stock, stock mínimo, si controla stock, activo. |
+| `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, **costo**, stock, stock mínimo, si controla stock, activo. |
 | `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
 | `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo): reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
@@ -340,6 +340,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 03/12/2026 | **Precio de costo** en productos (sólo socios), costo guardado en cada venta, ganancia del buffet y valor del stock. |
 | 03/12/2026 | **Planilla de Google** con Apps Script (sólo lectura vía las funciones de estadísticas): Resumen, Mensual, Stock y Caja; actualización diaria. Entra con una cuenta propia agregada como socio. |
 | 03/12/2026 | **Actualización automática de la base**: integración GitHub de Supabase con *Deploy to production* (rama `main`) sobre `supabase/migrations/`. La primera migración es el esquema completo (idempotente). Se descarta el GitHub Action con contraseña. |
 | 03/12/2026 | **Cambiar fecha/hora de una reserva** (sólo socios): mueve la misma reserva a otro turno libre, con sus cobros; guarda el horario original (`inicio_original`) para que los turnos fijos no se regeneren; evento `reserva_reprogramada` para integraciones. |

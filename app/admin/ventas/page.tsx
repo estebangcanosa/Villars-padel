@@ -7,8 +7,12 @@ import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 
 type Producto = {
   id: string; nombre: string; categoria: string; precio: number; controla_stock: boolean;
-  stock: number; stock_minimo: number; activo: boolean;
+  stock: number; stock_minimo: number; activo: boolean; costo?: number | null; // costo: sólo llega para socios
 };
+
+// Margen sobre el precio de venta: (precio − costo) / precio
+const margen = (precio: number, costo?: number | null) =>
+  costo == null || !precio ? null : Math.round(((precio - costo) / precio) * 100);
 type Venta = {
   id: string; creado_at: string; vendido_por: string; metodo: string; total: number; nota: string;
   anulada_at: string | null; anulada_por: string | null;
@@ -248,7 +252,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
 
 /* ------------------------------ PRODUCTOS ------------------------------ */
 
-const vacio = { id: "", nombre: "", categoria: "bebidas", precio: "", controla_stock: true, stock_minimo: "0", activo: true, stock_inicial: "" };
+const vacio = { id: "", nombre: "", categoria: "bebidas", precio: "", costo: "", controla_stock: true, stock_minimo: "0", activo: true, stock_inicial: "" };
 
 function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: () => void }) {
   const [form, setForm] = useState<typeof vacio | null>(null);
@@ -260,7 +264,7 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
     if (!form) return;
     setError("");
     try {
-      await rpc("admin_guardar_producto", { p: { ...form, precio: Number(form.precio) || 0 } });
+      await rpc("admin_guardar_producto", { p: { ...form, precio: Number(form.precio) || 0, costo: form.costo === "" ? "" : Number(form.costo) } });
       setForm(null); onCambio();
     } catch (err) { setError((err as Error).message); }
   }
@@ -280,7 +284,16 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
                 {Object.entries(CATEGORIAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
-            <div className="campo"><label htmlFor="p-p">Precio</label><input id="p-p" inputMode="numeric" required value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value.replace(/\D/g, "") })} /></div>
+          </div>
+          <div className="rejilla-2">
+            <div className="campo"><label htmlFor="p-p">Precio de venta</label><input id="p-p" inputMode="numeric" required value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value.replace(/\D/g, "") })} /></div>
+            <div className="campo">
+              <label htmlFor="p-co">Precio de costo</label>
+              <input id="p-co" inputMode="numeric" value={form.costo} onChange={(e) => setForm({ ...form, costo: e.target.value.replace(/\D/g, "") })} placeholder="Opcional" />
+              {form.costo !== "" && form.precio !== "" ? (
+                <span className="ayuda">Ganás {pesos(Number(form.precio) - Number(form.costo))} por unidad ({margen(Number(form.precio), Number(form.costo))} %)</span>
+              ) : <span className="ayuda">Lo que le cuesta al club. Lo ven sólo los socios.</span>}
+            </div>
           </div>
           <label style={{ display: "flex", gap: 8, marginBottom: 12 }}>
             <input type="checkbox" checked={form.controla_stock} onChange={(e) => setForm({ ...form, controla_stock: e.target.checked })} />
@@ -313,7 +326,12 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
             <div key={p.id} className="caja" style={{ opacity: p.activo ? 1 : 0.5 }}>
               <div className="fila">
                 <span><b style={{ color: "var(--blanco)" }}>{p.nombre}</b>{p.activo ? "" : " (inactivo)"}<span className="mini" style={{ display: "block" }}>{CATEGORIAS[p.categoria]}</span></span>
-                <b>{pesos(p.precio)}</b>
+                <span style={{ textAlign: "right" }}>
+                  <b>{pesos(p.precio)}</b>
+                  <span className="mini" style={{ display: "block" }}>
+                    {p.costo != null ? <>costo {pesos(p.costo)} · margen {margen(p.precio, p.costo)} %</> : "sin costo cargado"}
+                  </span>
+                </span>
               </div>
               <div className="fila" style={{ alignItems: "center" }}>
                 <span>
@@ -324,7 +342,7 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
                 <span style={{ display: "flex", gap: 6 }}>
                   {p.controla_stock ? <button className="btn btn-chico btn-azul" onClick={() => setStockDe(p)}>Stock</button> : null}
                   <button className="btn btn-chico btn-secundario" onClick={() => setForm({
-                    id: p.id, nombre: p.nombre, categoria: p.categoria, precio: String(p.precio), controla_stock: p.controla_stock,
+                    id: p.id, nombre: p.nombre, categoria: p.categoria, precio: String(p.precio), costo: p.costo == null ? "" : String(p.costo), controla_stock: p.controla_stock,
                     stock_minimo: String(p.stock_minimo), activo: p.activo, stock_inicial: "",
                   })}>Editar</button>
                 </span>

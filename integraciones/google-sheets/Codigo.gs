@@ -5,7 +5,7 @@
  *   Resumen   → hoy, este mes y el mes anterior: ingresos (transferencia / efectivo / turnos / buffet),
  *               turnos, ocupación, cancelaciones, no presentados, gastos, resultado y punto de equilibrio.
  *   Mensual   → los últimos 12 meses: ingresos turnos, buffet, gastos, resultado, costos fijos.
- *   Stock     → productos del buffet/tienda con stock y aviso de reposición.
+ *   Stock     → productos del buffet/tienda con stock, aviso de reposición, costo, margen y valor del stock.
  *   Caja      → efectivo en manos de cada persona del equipo.
  *
  * Instalación: ver README → "Planilla de Google (totales y stock)".
@@ -119,18 +119,24 @@ function escribirMensual(token, desde, hasta) {
 
 function escribirStock(token) {
   const productos = rpc(token, "admin_productos", {});
-  const filas = [["Producto", "Categoría", "Precio", "Stock", "Avisar con", "Estado", "Activo"]];
+  const filas = [["Producto", "Categoría", "Precio", "Stock", "Avisar con", "Estado", "Activo", "Costo", "Margen %", "Stock a costo"]];
   productos.forEach((p) => filas.push([
     p.nombre, p.categoria, p.precio,
     p.controla_stock ? p.stock : "—",
     p.controla_stock ? p.stock_minimo : "—",
     !p.controla_stock ? "Sin control" : p.stock <= p.stock_minimo ? "REPONER" : "OK",
     p.activo ? "Sí" : "No",
+    p.costo == null ? "" : p.costo,
+    p.costo == null || !p.precio ? "" : (p.precio - p.costo) / p.precio,
+    p.costo == null || !p.controla_stock ? "" : p.costo * Math.max(p.stock, 0),
   ]));
   const hoja = hojaLimpia("Stock");
   hoja.getRange(1, 1, filas.length, filas[0].length).setValues(filas);
   if (filas.length > 1) {
     hoja.getRange(2, 3, filas.length - 1, 1).setNumberFormat(FORMATO_PESOS);
+    hoja.getRange(2, 8, filas.length - 1, 1).setNumberFormat(FORMATO_PESOS);
+    hoja.getRange(2, 9, filas.length - 1, 1).setNumberFormat("0%");
+    hoja.getRange(2, 10, filas.length - 1, 1).setNumberFormat(FORMATO_PESOS);
     const regla = SpreadsheetApp.newConditionalFormatRule()
       .whenTextEqualTo("REPONER").setBackground("#FFD7D7").setFontColor("#B00020")
       .setRanges([hoja.getRange(2, 6, filas.length - 1, 1)]).build();

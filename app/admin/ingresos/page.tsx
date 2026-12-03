@@ -17,6 +17,7 @@ type ResumenVentas = {
   total: number; cantidad: number; por_metodo: Record<string, number>;
   por_socio: { socio: string; total: number }[]; por_categoria: { categoria: string; total: number }[];
   top: { nombre: string; cantidad: number; total: number }[]; stock_bajo: { nombre: string; stock: number }[];
+  costo: number; ganancia: number; vendido_sin_costo: number; valor_stock: number;
 };
 const CATEG: Record<string, string> = { bebidas: "Bebidas", alimentos: "Alimentos", pelotas: "Pelotas", paletas: "Paletas", alquiler: "Alquiler", otros: "Otros" };
 
@@ -99,6 +100,9 @@ export default function Ingresos() {
                 <div className="num"><small>Vendido ({v.cantidad} ventas)</small><b>{pesos(v.total)}</b></div>
                 <div className="num"><small>Efectivo</small><b>{pesos(v.por_metodo.efectivo ?? 0)}</b></div>
                 <div className="num"><small>Transferencia</small><b>{pesos(v.por_metodo.transferencia ?? 0)}</b></div>
+                <div className="num"><small>Ganancia (ventas − costo)</small><b>{pesos(v.ganancia)}</b>
+                  <small>{v.costo ? `costo ${pesos(v.costo)}` : ""}{v.vendido_sin_costo ? ` · ${pesos(v.vendido_sin_costo)} vendidos sin costo cargado` : ""}</small></div>
+                <div className="num"><small>Mercadería en stock (a costo)</small><b>{pesos(v.valor_stock)}</b></div>
               </div>
               {v.por_categoria.length ? (
                 <div className="caja" style={{ marginTop: 10 }}>

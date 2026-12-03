@@ -22,10 +22,10 @@ const CAMPOS: Record<string, string> = {
   alias: "Alias", titular: "Titular", whatsapp: "WhatsApp", aviso: "Aviso", texto_cancelacion: "Texto de cancelación",
   abierto: "Abierto", apertura: "Apertura", cierre: "Cierre", dias: "Días", desde: "Desde", hasta: "Hasta",
   activa: "Activa", activo: "Activo", categoria: "Categoría", stock: "Stock", stock_minimo: "Stock mínimo",
-  controla_stock: "Controla stock", cantidad: "Cantidad", motivo: "Motivo", quien: "Quién", total: "Total",
+  controla_stock: "Controla stock", costo: "Costo", cantidad: "Cantidad", motivo: "Motivo", quien: "Quién", total: "Total",
   vendido_por: "Vendió", anulada_por: "Anulada por", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
 };
-const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total"]);
+const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total", "costo"]);
 const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };
 
 function valor(campo: string, v: unknown): string {

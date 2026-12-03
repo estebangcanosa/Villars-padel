@@ -260,3 +260,25 @@ test("cambiar fecha/hora de un turno fijo: no se vuelve a crear en el horario or
                                           and (inicio at time zone 'America/Argentina/Buenos_Aires')::date = hoy_ar() + 7`);
   assert.equal(c.n, 1); // sólo la movida (16:30), no se regeneró la de las 15:00
 });
+
+test("precio de costo: ganancia del buffet y los empleados no lo ven", async () => {
+  const id = await comoSocio(`select admin_guardar_producto('{"nombre":"Agua test","categoria":"bebidas","precio":2000,"costo":800,"stock_inicial":10}')`);
+  await comoSocio("select admin_vender(jsonb_build_array(jsonb_build_object('producto_id', $1::text, 'cantidad', 3)), 'efectivo')", [id]);
+  const hoy = (await db.query("select extract(year from hoy_ar())::int a, extract(month from hoy_ar())::int m")).rows[0];
+  const r = await comoSocio("select admin_resumen_ventas($1, $2)", [hoy.a, hoy.m]);
+  assert.equal(r.costo, 2400); // 3 × 800
+  assert.equal(r.ganancia, 3600); // 3 × (2.000 − 800)
+  assert.equal(r.valor_stock, 5600); // quedan 7 × 800
+  // Si después cambia el costo, la ganancia de esa venta no cambia (se guardó el costo del momento).
+  await comoSocio(`select admin_guardar_producto(jsonb_build_object('id', $1::text, 'nombre', 'Agua test', 'categoria', 'bebidas', 'precio', 2000, 'costo', 1500))`, [id]);
+  assert.equal((await comoSocio("select admin_resumen_ventas($1, $2)", [hoy.a, hoy.m])).ganancia, 3600);
+  // Empleados: ven el producto pero no el costo.
+  await db.query("begin");
+  await db.query("set local role authenticated");
+  await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ email: EMPLEADO_B })]);
+  const { rows: [{ v }] } = await db.query("select admin_productos() v");
+  await db.query("rollback");
+  const agua = v.find((p) => p.nombre === "Agua test");
+  assert.equal(agua.precio, 2000);
+  assert.equal("costo" in agua, false);
+});
