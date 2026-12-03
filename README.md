@@ -181,6 +181,33 @@ Selector de período (hoy, esta semana de lunes a domingo, este mes, mes anterio
 
 ---
 
+## 3 quinquies. Planilla de Google (totales y stock)
+
+Un Google Sheet que baja solo (todas las mañanas o con un botón) los números del club. Programa: `integraciones/google-sheets/Codigo.gs`. Pestañas:
+
+| Pestaña | Qué tiene |
+|---|---|
+| **Resumen** | Hoy, este mes y mes anterior: ingresos (transferencia, efectivo, turnos, buffet), gastos, resultado, turnos, ocupación, cancelaciones, no presentados, ticket promedio, deuda, comprometido y punto de equilibrio. |
+| **Mensual** | Últimos 12 meses: ingresos de turnos, buffet, gastos, resultado y costos fijos. |
+| **Stock** | Productos con precio, stock, mínimo y "REPONER" en rojo. |
+| **Caja** | Efectivo en manos de cada persona del equipo. |
+
+**Instalación (una vez, mejor desde una computadora):**
+1. **Cuenta de la planilla.** En la web → *Ingresar* → *No tengo cuenta: crear una*, con un email propio con alias, por ejemplo `tuemail+planilla@gmail.com` (llega a tu mismo Gmail), y una contraseña larga. Confirmá el mail.
+2. **Dale acceso.** Panel → *Equipo* → agregá ese email como **Socio** (las estadísticas son sólo para socios).
+3. **Planilla.** Creá un Google Sheet nuevo → *Archivo → Configuración* → Configuración regional **Argentina** y zona horaria **(GMT-03:00) Buenos Aires**.
+4. **Programa.** *Extensiones → Apps Script* → borrá lo que haya → pegá todo `integraciones/google-sheets/Codigo.gs` → 💾 Guardar.
+5. **Datos de acceso.** En Apps Script, ⚙️ *Configuración del proyecto* → *Propiedades del script* → agregá:
+   - `SUPABASE_URL` = la dirección del proyecto (la misma que `NEXT_PUBLIC_SUPABASE_URL` de Vercel)
+   - `SUPABASE_ANON_KEY` = la clave `anon public` (la misma que `NEXT_PUBLIC_SUPABASE_ANON_KEY`)
+   - `PLANILLA_EMAIL` y `PLANILLA_PASSWORD` = los de la cuenta del paso 1
+6. **Primera vez.** Volvé al editor (`< >`), elegí la función `actualizarTodo` arriba → **Ejecutar** → *Revisar permisos* → tu cuenta → *Configuración avanzada → Ir a … (no seguro)* → *Permitir* (es tu propio programa).
+7. **Automático.** Volvé a la planilla y recargala: aparece el menú **Villars Padel** → *Actualizar sola todas las mañanas* (a las 7). También *Actualizar ahora*.
+
+**Cuidado:** quien pueda **editar** la planilla puede ver esos datos de acceso. Compartila con los demás sólo como **lector**. Si un día cambia la contraseña de esa cuenta, actualizá `PLANILLA_PASSWORD`.
+
+---
+
 ## 4. Archivos del proyecto
 
 ```
@@ -203,6 +230,7 @@ app/admin/caja/                ← caja, gastos y costos fijos
 components/admin/Graficos.tsx  ← gráficos livianos (barras, mapa de calor, columnas)
 lib/csv.ts                     ← exportar tablas a CSV
 tests/                         ← tests de los cálculos (npm test)
+integraciones/google-sheets/   ← programa de la planilla de Google (Apps Script)
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono
@@ -312,6 +340,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 03/12/2026 | **Planilla de Google** con Apps Script (sólo lectura vía las funciones de estadísticas): Resumen, Mensual, Stock y Caja; actualización diaria. Entra con una cuenta propia agregada como socio. |
 | 03/12/2026 | **Actualización automática de la base**: integración GitHub de Supabase con *Deploy to production* (rama `main`) sobre `supabase/migrations/`. La primera migración es el esquema completo (idempotente). Se descarta el GitHub Action con contraseña. |
 | 03/12/2026 | **Cambiar fecha/hora de una reserva** (sólo socios): mueve la misma reserva a otro turno libre, con sus cobros; guarda el horario original (`inicio_original`) para que los turnos fijos no se regeneren; evento `reserva_reprogramada` para integraciones. |
 | 02/12/2026 | **Estadísticas y reportes** para socios. Decisiones: "no se presentó" se cuenta aparte (ingreso = seña retenida); cancelación por **lluvia** devuelve la seña y hay "Suspender por lluvia"; **torneo** y **cancha abierta** son bloqueos que cuentan como uso; sin distinción diurno/nocturno; buffet aparte; efectivo en la **caja** de quien cobra y transferencias a la **cuenta**; **liquidaciones** de caja para socios y empleados; **celular obligatorio** en fijos y reservas a mano; costos fijos por tramos; montos con formato `$ 20.000`. |
