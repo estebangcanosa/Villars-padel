@@ -177,7 +177,8 @@ Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no s�
 - El **celular es obligatorio** en turnos fijos y en reservas cargadas a mano (así cada cliente queda identificado).
 
 ### Caja y gastos (`/admin/caja`)
-- **Caja**: cuánto efectivo tiene cada persona del equipo = cobros en efectivo (turnos y buffet) − devoluciones en efectivo − gastos pagados con su caja − lo que ya **liquidó**. Lo que entra por transferencia va a la cuenta del club. **Liquidar** = registrar que alguien te entregó su efectivo (se puede anular). Cada persona ve arriba del panel cuánto efectivo tiene.
+- **Caja**: cuánto efectivo tiene cada persona del equipo = cobros en efectivo (turnos, buffet y señas de fijos) + lo que recibió de otros − devoluciones en efectivo − gastos pagados con su caja − lo que ya **rindió**. Lo que entra por transferencia va directo a la cuenta del club.
+- **Rendir el efectivo**: cada uno (socio o empleado) ve arriba del panel *Efectivo en tu caja* y el botón **Rendir**: *La transferí a la cuenta del club* (con n° de comprobante) o *Se la di en mano a un socio*. Queda **pendiente** hasta que un socio confirma (*Llegó a la cuenta* / *Lo recibí*, o *No llegó*); recién ahí baja de su caja. Lo que se le da a un socio pasa a la caja de ese socio, que después lo rinde a la cuenta. La rendición de un socio a la cuenta queda confirmada directo. En *Caja y gastos → Caja* aparecen las rendiciones *Para confirmar* y el historial; *Me lo dio en mano* registra que un socio recibió efectivo de alguien.
 - **Gastos**: fecha, concepto, categoría (alquiler, luz, mantenimiento, insumos, otros), monto y con qué se pagó (cuenta del club, efectivo de la caja de alguien, otro). Se anulan, no se borran.
 - **Costos fijos**: lo que cuesta mantener el club por mes, **por tramos**. Cuando el alquiler aumenta, se carga un tramo nuevo "desde" ese mes; los meses anteriores quedan con el valor viejo. Sólo se usan para el punto de equilibrio (si se paga el alquiler, cargalo también como gasto).
 
@@ -298,7 +299,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
 | `gastos` | Gastos: fecha, concepto, categoría, monto, medio (cuenta / caja de alguien / otro), quién pagó. |
 | `costos_fijos` | Costos fijos mensuales por tramos (concepto, monto, vigente desde un mes). |
-| `liquidaciones` | Efectivo que alguien del equipo entregó (quién, cuánto, quién lo recibió). |
+| `liquidaciones` | Rendiciones de efectivo: quién, cuánto, a dónde (cuenta del club o un socio), estado (pendiente / confirmada) y quién confirmó. |
 | `horarios_historial` | Foto de la grilla de horarios cada vez que cambia (para la ocupación de meses pasados). |
 | `v_turnos` (vista) | **Definición única de turno** para estadísticas: estado normalizado, alquilado, cliente, estado de pago, anticipación de la cancelación. |
 | `v_caja` / `v_movimientos` (vistas) | Movimientos de efectivo por persona / todos los cobros por fecha. Funciones `est_*` calculan las estadísticas. |
@@ -378,6 +379,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 04/12/2026 | **Rendir el efectivo**: cada uno rinde lo cobrado en efectivo a la cuenta del club o a un socio; un socio confirma. Lo dado a un socio pasa a su caja. Migración `20261204190000_rendir_efectivo.sql`. |
 | 04/12/2026 | **Transferencias a una sola cuenta**: no se reparten por quién registró el cobro; por persona sólo se discrimina el efectivo (Estadísticas, Ingresos y buffet). Migración `20261204170000_transferencias_cuenta_unica.sql`. |
 | 04/12/2026 | **Turnos fijos con varios días u horarios** (ej. martes y jueves 19:30) y **una sola seña**. Migración `20261204150000_fijos_varios_horarios.sql`; los fijos existentes pasan con su día y hora. |
 | 04/12/2026 | **Seña en garantía de turnos fijos**: se paga una vez y no se descuenta; cada semana se cobra el turno completo. Si no vino, se puede cobrar el turno con la seña. Devolver seña sólo socios; registrar seña cualquiera del equipo. Migración `20261204130000_sena_turnos_fijos.sql`. |

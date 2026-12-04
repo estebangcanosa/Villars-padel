@@ -147,11 +147,12 @@ function escribirStock(token) {
 
 function escribirCaja(token) {
   const caja = rpc(token, "est_caja", {});
-  const filas = [["Persona", "Rol", "Cobros turnos (efectivo)", "Buffet (efectivo)", "Devoluciones", "Gastos con su caja", "Liquidado", "Saldo en mano"]];
-  caja.forEach((c) => filas.push([c.nombre || c.persona, c.rol, c.cobros_turnos, c.ventas, c.devoluciones, c.gastos, c.liquidado, c.saldo]));
+  const filas = [["Persona", "Rol", "Cobros turnos (efectivo)", "Buffet (efectivo)", "Señas de fijos", "Recibió de otros", "Devoluciones", "Gastos con su caja", "Rendido", "Saldo en mano", "Rendido sin confirmar"]];
+  caja.forEach((c) => filas.push([c.nombre || c.persona, c.rol, c.cobros_turnos, c.ventas, c.senas_fijos || 0, c.recibido || 0,
+    c.devoluciones, c.gastos, c.liquidado, c.saldo, c.pendiente_confirmar || 0]));
   const hoja = hojaLimpia("Caja");
   hoja.getRange(1, 1, filas.length, filas[0].length).setValues(filas);
-  if (filas.length > 1) hoja.getRange(2, 3, filas.length - 1, 6).setNumberFormat(FORMATO_PESOS);
+  if (filas.length > 1) hoja.getRange(2, 3, filas.length - 1, 9).setNumberFormat(FORMATO_PESOS);
   terminar(hoja, filas[0].length);
 }
 

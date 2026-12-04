@@ -349,3 +349,5 @@ main { flex: 1; }
 @media (max-width: 420px) { .cancha { grid-template-columns: 1fr; } .vs { text-align: center; } }
 .fila-horario { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
 .fila-horario select { width: 100%; padding: 12px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2); background: var(--profundo); color: var(--blanco); font-size: 16px; min-height: 46px; }
+.mi-caja { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: -6px 0 12px; font-size: 14px; color: var(--texto-suave); }
+.campo .opcion input { width: auto; min-height: 0; padding: 0; flex: none; }

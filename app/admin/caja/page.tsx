@@ -2,13 +2,18 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "@/lib/admin";
+import { useSocio } from "@/components/admin/Panel";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 
 type Caja = {
   persona: string; nombre: string; rol: string; cobros_turnos: number; ventas: number; devoluciones: number;
-  gastos: number; liquidado: number; senas_fijos: number; saldo: number; ultima_liquidacion: string | null;
+  gastos: number; liquidado: number; senas_fijos: number; recibido: number; pendiente_confirmar: number; saldo: number; ultima_liquidacion: string | null;
 };
-type Liquidacion = { id: string; persona: string; nombre: string; monto: number; recibido_por: string; nota: string; creado_at: string; anulado_at: string | null };
+type Liquidacion = {
+  id: string; persona: string; nombre: string; monto: number; recibido_por: string; recibido_nombre: string; nota: string;
+  creado_at: string; anulado_at: string | null; destino: "cuenta" | "socio"; estado: "pendiente" | "confirmada";
+  confirmado_por: string | null; confirmado_at: string | null;
+};
 type Gasto = { id: string; fecha: string; concepto: string; categoria: string; monto: number; medio: string; pagado_por: string; pagado_por_nombre: string; nota: string; anulado_at: string | null };
 type Tramo = { id: string; concepto: string; categoria: string; monto: number; vigente_desde: string };
 type Miembro = { email: string; nombre: string; rol: string };
@@ -43,6 +48,7 @@ export default function CajaYGastos() {
 /* ------------------------------ CAJA ------------------------------ */
 
 function VistaCaja() {
+  const { email: yo } = useSocio();
   const [caja, setCaja] = useState<Caja[] | null>(null);
   const [liqs, setLiqs] = useState<Liquidacion[]>([]);
   const [liquidar, setLiquidar] = useState<Caja | null>(null);
@@ -52,11 +58,17 @@ function VistaCaja() {
   }, []);
   useEffect(cargar, [cargar]);
   const total = (caja ?? []).reduce((a, c) => a + c.saldo, 0);
+  const pendientes = liqs.filter((l) => l.estado === "pendiente" && !l.anulado_at);
+  const historial = liqs.filter((l) => !(l.estado === "pendiente" && !l.anulado_at));
+  async function accion(fn: string, id: string) {
+    try { await rpc(fn, { p_id: id }); cargar(); } catch (e) { alert((e as Error).message); }
+  }
 
   return (
     <>
       <p className="ayuda" style={{ marginTop: -8 }}>
-        Efectivo que tiene cada uno: cobros en efectivo (turnos, buffet y señas de turnos fijos) − devoluciones en efectivo − gastos pagados con su caja − lo que ya liquidó.
+        Efectivo que tiene cada uno: cobros en efectivo (turnos, buffet y señas de fijos) + lo que recibió de otros − devoluciones en efectivo − gastos pagados con su caja − lo que ya rindió.
+        Cada uno lo rinde con el botón <b>Rendir</b> de arriba del panel: transfiriéndolo a la cuenta del club o dándoselo a un socio.
         Lo cobrado por transferencia va directo a la cuenta del club.
       </p>
       <div className="num grande" style={{ marginBottom: 12 }}><small>Efectivo en manos del equipo</small><b>{pesos(total)}</b></div>
@@ -76,31 +88,66 @@ function VistaCaja() {
               Turnos {pesos(c.cobros_turnos)} · Buffet {pesos(c.ventas)}
               {c.devoluciones ? ` · Devolvió ${pesos(c.devoluciones)}` : ""}{c.gastos ? ` · Gastos ${pesos(c.gastos)}` : ""}
               {c.senas_fijos ? ` · Señas de fijos ${pesos(c.senas_fijos)}` : ""}
-              {c.liquidado ? ` · Liquidado ${pesos(c.liquidado)}` : ""}
+              {c.recibido ? ` · Recibió de otros ${pesos(c.recibido)}` : ""}
+              {c.liquidado ? ` · Rendido ${pesos(c.liquidado)}` : ""}
             </div>
-            {c.ultima_liquidacion ? <div className="mini">Última liquidación: {fechaCortaDeInstante(c.ultima_liquidacion)}</div> : null}
-            {c.saldo > 0 ? (
-              <div className="acciones"><button className="btn btn-chico" onClick={() => setLiquidar(c)}>Liquidar</button></div>
+            {c.pendiente_confirmar ? <div className="mini" style={{ color: "var(--alerta)" }}>Rindió {pesos(c.pendiente_confirmar)} que falta confirmar</div> : null}
+            {c.ultima_liquidacion ? <div className="mini">Última rendición: {fechaCortaDeInstante(c.ultima_liquidacion)}</div> : null}
+            {c.saldo > 0 && c.persona !== yo ? (
+              <div className="acciones"><button className="btn btn-chico btn-secundario" onClick={() => setLiquidar(c)}>Me lo dio en mano</button></div>
             ) : null}
           </div>
         ))}
       </div>
 
-      {liqs.length ? (
+      {pendientes.length ? (
         <section className="seccion" style={{ marginTop: 24 }}>
-          <h2>Últimas liquidaciones</h2>
+          <h2>Para confirmar</h2>
+          <div style={{ display: "grid", gap: 8 }}>
+            {pendientes.map((l) => {
+              const puedo = l.persona !== yo && (l.destino === "cuenta" || l.recibido_por === yo);
+              return (
+                <div key={l.id} className="caja" style={{ borderColor: "var(--alerta)" }}>
+                  <div className="fila">
+                    <span><b style={{ color: "var(--blanco)" }}>{quien(l.persona, l.nombre)}</b> rindió
+                      {l.destino === "cuenta" ? " a la cuenta del club" : ` en mano a ${quien(l.recibido_por, l.recibido_nombre)}`}</span>
+                    <b>{pesos(l.monto)}</b>
+                  </div>
+                  <div className="mini">{fechaCortaDeInstante(l.creado_at)} {horaDeInstante(l.creado_at)}{l.nota ? ` · ${l.nota}` : ""}</div>
+                  {puedo ? (
+                    <div className="acciones">
+                      <button className="btn btn-chico" onClick={() => accion("admin_confirmar_rendicion", l.id)}>
+                        {l.destino === "cuenta" ? "Llegó a la cuenta" : "Lo recibí"}
+                      </button>
+                      <button className="btn btn-chico btn-peligro" onClick={() => confirm("¿Rechazar? El efectivo vuelve a su caja.") && accion("admin_rechazar_rendicion", l.id)}>
+                        {l.destino === "cuenta" ? "No llegó" : "No lo recibí"}
+                      </button>
+                    </div>
+                  ) : <p className="mini" style={{ margin: "6px 0 0" }}>{l.persona === yo ? "La confirma otro socio." : `La confirma ${quien(l.recibido_por, l.recibido_nombre)}.`}</p>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {historial.length ? (
+        <section className="seccion" style={{ marginTop: 24 }}>
+          <h2>Rendiciones</h2>
           <div style={{ display: "grid", gap: 6 }}>
-            {liqs.map((l) => (
+            {historial.map((l) => (
               <div key={l.id} className="pago" style={{ opacity: l.anulado_at ? 0.5 : 1 }}>
                 <span>
-                  <b>{quien(l.persona, l.nombre)}</b> entregó {pesos(l.monto)}
+                  <b>{quien(l.persona, l.nombre)}</b> → {l.destino === "cuenta" ? "cuenta del club" : quien(l.recibido_por, l.recibido_nombre)} · {pesos(l.monto)}
                   <span className="mini" style={{ display: "block" }}>
-                    {fechaCortaDeInstante(l.creado_at)} {horaDeInstante(l.creado_at)} · recibió {quien(l.recibido_por)}{l.nota ? ` · ${l.nota}` : ""}{l.anulado_at ? " · ANULADA" : ""}
+                    {fechaCortaDeInstante(l.creado_at)} {horaDeInstante(l.creado_at)}
+                    {l.confirmado_por && l.destino === "cuenta" ? ` · confirmó ${quien(l.confirmado_por)}` : ""}
+                    {l.nota ? ` · ${l.nota}` : ""}{l.anulado_at ? " · ANULADA" : ""}
                   </span>
                 </span>
                 {!l.anulado_at ? (
                   <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
-                    if (!confirm("¿Anular esta liquidación? El efectivo vuelve a la caja de esa persona.")) return;
+                    if (!confirm("¿Anular esta rendición? El efectivo vuelve a la caja de esa persona.")) return;
                     try { await rpc("admin_anular_liquidacion", { p_id: l.id }); cargar(); } catch (e) { alert((e as Error).message); }
                   }}>Anular</button>
                 ) : null}
@@ -129,15 +176,15 @@ function HojaLiquidar({ c, onCerrar, onListo }: { c: Caja; onCerrar: () => void;
       <form className="hoja" onClick={(e) => e.stopPropagation()} onSubmit={guardar}>
         <div className="hoja-cabeza">
           <div>
-            <h2 style={{ fontSize: 22 }}>Liquidar a {quien(c.persona, c.nombre)}</h2>
-            <div className="ayuda" style={{ marginTop: 4 }}>Tiene {pesos(c.saldo)} en efectivo. Registrá lo que te entrega.</div>
+            <h2 style={{ fontSize: 22 }}>{quien(c.persona, c.nombre)} te dio efectivo</h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>Tiene {pesos(c.saldo)} en efectivo. Pasa a tu caja; después rendilo a la cuenta con “Rendir” (arriba).</div>
           </div>
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
         </div>
         <div className="campo"><label htmlFor="lq-m">Monto que entrega</label><input id="lq-m" inputMode="numeric" value={monto} onChange={(e) => setMonto(e.target.value)} /></div>
         <div className="campo"><label htmlFor="lq-n">Nota (opcional)</label><input id="lq-n" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej. depositado en la cuenta" /></div>
         {error ? <p className="error">{error}</p> : null}
-        <button className="btn btn-bloque">Registrar liquidación</button>
+        <button className="btn btn-bloque">Registrar que lo recibí</button>
         <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>Queda registrado que lo recibiste vos.</p>
       </form>
     </div>

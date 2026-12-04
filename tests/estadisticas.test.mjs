@@ -355,3 +355,50 @@ test("turno fijo con varios días (martes y jueves 19:30) y una sola seña", asy
   assert.deepEqual(quedan, [2]);
   assert.equal(await comoSocio("select sena_fijo_saldo($1)", [mauro.id]), 10000);
 });
+
+test("rendir el efectivo: a la cuenta (pendiente hasta que un socio confirma) o a un socio (pasa a su caja)", async () => {
+  const comoEmpleado = async (sql, params = []) => {
+    await db.query("begin");
+    try {
+      await db.query("set local role authenticated");
+      await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ email: EMPLEADO_B })]);
+      const r = await db.query(sql, params);
+      await db.query("commit");
+      return r.rows[0] ? Object.values(r.rows[0])[0] : null;
+    } catch (e) { await db.query("rollback"); throw e; }
+  };
+  const caja = async (quien) => (await comoSocio("select est_caja()")).find((c) => c.persona === quien);
+  const betoAntes = (await caja(EMPLEADO_B)).saldo; // tiene 8.000 cobrados en efectivo
+  const anaAntes = (await caja(SOCIO_A)).saldo;
+
+  // El empleado avisa que transfirió 5.000 a la cuenta: queda pendiente, todavía no baja su caja.
+  assert.equal((await comoEmpleado("select rendir_efectivo(5000, 'cuenta', null, 'comprobante 123')")).estado, "pendiente");
+  let beto = await caja(EMPLEADO_B);
+  assert.equal(beto.saldo, betoAntes);
+  assert.equal(beto.pendiente_confirmar, 5000);
+  // Un socio confirma que llegó: baja de su caja.
+  const { rows: [pend] } = await db.query("select id from liquidaciones where persona = $1 and estado = 'pendiente'", [EMPLEADO_B]);
+  await comoSocio("select admin_confirmar_rendicion($1)", [pend.id]);
+  beto = await caja(EMPLEADO_B);
+  assert.equal(beto.saldo, betoAntes - 5000);
+  assert.equal(beto.pendiente_confirmar, 0);
+
+  // Le da 3.000 a Ana (socia): pendiente hasta que Ana confirme; después pasa a la caja de Ana.
+  await comoEmpleado(`select rendir_efectivo(3000, 'socio', '${SOCIO_A}')`);
+  const { rows: [aAna] } = await db.query("select id from liquidaciones where persona = $1 and estado = 'pendiente'", [EMPLEADO_B]);
+  await comoSocio("select admin_confirmar_rendicion($1)", [aAna.id]);
+  assert.equal((await caja(EMPLEADO_B)).saldo, betoAntes - 8000);
+  assert.equal((await caja(SOCIO_A)).saldo, anaAntes + 3000);
+  assert.equal((await caja(SOCIO_A)).recibido, 3000);
+
+  // Ana (socia) transfiere a la cuenta: queda confirmado al instante.
+  assert.equal((await comoSocio("select rendir_efectivo(3000, 'cuenta')")).estado, "confirmada");
+  assert.equal((await caja(SOCIO_A)).saldo, anaAntes);
+
+  // Un empleado no puede confirmar rendiciones.
+  await comoEmpleado("select rendir_efectivo(100, 'cuenta')");
+  const { rows: [otra] } = await db.query("select id from liquidaciones where persona = $1 and estado = 'pendiente'", [EMPLEADO_B]);
+  await assert.rejects(comoEmpleado("select admin_confirmar_rendicion($1)", [otra.id]), /sólo un socio/);
+  // Pero puede retirar la suya mientras está pendiente.
+  await comoEmpleado("select admin_rechazar_rendicion($1)", [otra.id]);
+});
