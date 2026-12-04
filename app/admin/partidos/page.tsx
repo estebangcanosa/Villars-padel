@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { rpc, waCliente } from "@/lib/admin";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, Genero, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, ganadores, Genero, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 import FormResultado from "@/components/partidos/FormResultado";
 import { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
 
@@ -119,29 +119,25 @@ function TarjetaAdmin({ p, hacer }: { p: Partido; hacer: (fn: () => Promise<unkn
       {p.nota ? <div className="mini" style={{ marginTop: 2 }}>📝 {p.nota}</div> : null}
 
       <div className="lista-pagos" style={{ marginTop: 8 }}>
-        {[1, 2].map((eq) => (
-          <div key={eq}>
-            <span className="mini">Pareja {eq}{p.ganador === eq ? " 🏆" : ""}</span>
-            {p.jugadores.filter((j) => j.equipo === eq).map((j) => {
-              const wa = waCliente(j.celular ?? "");
-              return (
-                <div key={j.user_id} className="pago">
-                  <span>
-                    <b>{j.nombre}</b> · {nivelTexto(j.nivel)}{j.verificado ? " ✓" : ""}
-                    {j.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(j.celular)}</a> : j.celular}</> : null}
-                  </span>
-                  {activo ? (
-                    <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
-                      if (confirm(`¿Sacar a ${j.nombre} del partido?`)) hacer(() => rpc("admin_partido_quitar", { p_partido: p.id, p_user: j.user_id }));
-                    }}>Sacar</button>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ))}
+        {p.jugadores.map((j) => {
+          const wa = waCliente(j.celular ?? "");
+          return (
+            <div key={j.user_id} className="pago">
+              <span>
+                <b>{j.nombre}</b> · {nivelTexto(j.nivel)}{j.verificado ? " ✓" : ""}{p.ganador && p.ganador === j.equipo ? " 🏆" : ""}
+                {j.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(j.celular)}</a> : j.celular}</> : null}
+              </span>
+              {activo ? (
+                <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
+                  if (confirm(`¿Sacar a ${j.nombre} del partido?`)) hacer(() => rpc("admin_partido_quitar", { p_partido: p.id, p_user: j.user_id }));
+                }}>Sacar</button>
+              ) : null}
+            </div>
+          );
+        })}
+        {!p.jugadores.length ? <div className="mini" style={{ padding: "8px 0" }}>Todavía no hay anotados.</div> : null}
       </div>
-      {p.sets ? <div className="mini" style={{ marginTop: 6 }}>Resultado: <b>{textoResultado(p.sets)}</b>{p.resultado_por ? ` · cargó ${p.resultado_por.split("@")[0]}` : ""}</div> : null}
+      {p.sets ? <div className="mini" style={{ marginTop: 6 }}>Ganaron {ganadores(p)}: <b>{textoResultado(p)}</b>{p.resultado_por ? ` · cargó ${p.resultado_por.split("@")[0]}` : ""}</div> : null}
 
       <div className="acciones">
         {activo && !empezo && p.jugadores.length < 4 ? <button className="btn btn-chico" onClick={() => setAgregando(true)}>+ Anotar jugador</button> : null}
@@ -232,7 +228,7 @@ function HojaCrear({ hoy, onCerrar, onListo }: { hoy: string; onCerrar: () => vo
   const [desde, setDesde] = useState<number | "">("");
   const [hasta, setHasta] = useState<number | "">("");
   const [nota, setNota] = useState("");
-  const [genero, setGenero] = useState<Genero>("mixto");
+  const [genero, setGenero] = useState<Genero>("indistinto");
   const [error, setError] = useState("");
 
   useEffect(() => {

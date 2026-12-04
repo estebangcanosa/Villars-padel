@@ -10,7 +10,7 @@ import FormResultado from "@/components/partidos/FormResultado";
 import PerfilJugador, { SelectorNivel } from "@/components/partidos/PerfilJugador";
 import { usePerfil } from "@/lib/sesion";
 import { fechaLarga, fechaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, generoTexto, JugadorPartido, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, ganadores, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 
 export default function PaginaPartido() {
   return <Suspense fallback={null}><VerPartido /></Suspense>;
@@ -77,13 +77,13 @@ function VerPartido() {
                 <div className="aviso" style={{ marginBottom: 12 }}>¡Listo! El turno queda reservado para el partido. Ahora compartilo para que se sumen los demás 👇</div>
               ) : null}
 
-              <Cancha p={p} onAnotarme={p.yo?.puede_anotarse && perfil ? (eq) => hacer("anotarse_partido", { p_codigo: p.codigo, p_equipo: eq }) : undefined} />
+              <Cancha p={p} />
 
               {p.sets ? (
                 <div className="caja resultado" style={{ marginTop: 12 }}>
                   <span className="mini">Resultado</span>
-                  <div className="resultado-sets">{textoResultado(p.sets)}</div>
-                  <span className="mini">Ganaron {p.jugadores.filter((j) => j.equipo === p.ganador).map((j) => j.nombre).join(" y ")} 🏆</span>
+                  <div className="resultado-sets">{textoResultado(p)}</div>
+                  <span className="mini">Ganaron {ganadores(p)} 🏆</span>
                 </div>
               ) : null}
 
@@ -186,32 +186,30 @@ function VentanaCompartir({ p, tipo, onCerrar }: { p: Partido; tipo: "creado" | 
   );
 }
 
-// Las dos parejas, con los lugares libres
-function Cancha({ p, onAnotarme }: { p: Partido; onAnotarme?: (equipo: 1 | 2) => void }) {
-  const pareja = (eq: 1 | 2) => {
-    const js = p.jugadores.filter((j) => j.equipo === eq);
-    return [js[0], js[1]] as (JugadorPartido | undefined)[];
-  };
-  const lugar = (j: JugadorPartido | undefined, eq: 1 | 2, i: number) => j ? (
-    <div key={j.user_id} className={"lugar ocupado" + (p.ganador === eq ? " gano" : "")}>
-      <span className="avatar" aria-hidden="true">{j.nombre.charAt(0).toUpperCase()}</span>
-      <span>
-        <b>{j.nombre}</b>{p.yo?.user_id === j.user_id ? " (vos)" : ""}
-        <span className="mini" style={{ display: "block" }}>
-          {nivelTexto(j.nivel)}{j.verificado ? " ✓ verificada" : ""}{j.creador ? " · armó el partido" : ""}
-        </span>
-      </span>
-    </div>
-  ) : (
-    <div key={`libre-${eq}-${i}`} className="lugar">
-      {onAnotarme ? <button className="link" onClick={() => onAnotarme(eq)}>+ Anotarme acá</button> : <span className="mini">Lugar libre</span>}
-    </div>
-  );
+// Los 4 lugares en orden de anotación (las parejas se arman en la cancha)
+function Cancha({ p }: { p: Partido }) {
   return (
     <div className="cancha">
-      <div className="pareja"><span className="mini">Pareja 1</span>{pareja(1).map((j, i) => lugar(j, 1, i))}</div>
-      <div className="vs">VS</div>
-      <div className="pareja"><span className="mini">Pareja 2</span>{pareja(2).map((j, i) => lugar(j, 2, i))}</div>
+      <span className="mini">Jugadores · {p.jugadores.length} de 4</span>
+      <div className="lugares">
+        {[0, 1, 2, 3].map((i) => {
+          const j = p.jugadores[i];
+          return j ? (
+            <div key={j.user_id} className={"lugar ocupado" + (p.ganador && p.ganador === j.equipo ? " gano" : "")}>
+              <span className="avatar" aria-hidden="true">{j.nombre.charAt(0).toUpperCase()}</span>
+              <span>
+                <b>{j.nombre}</b>{p.yo?.user_id === j.user_id ? " (vos)" : ""}
+                <span className="mini" style={{ display: "block" }}>
+                  {nivelTexto(j.nivel)}{j.verificado ? " ✓ verificada" : ""}{j.creador ? " · armó el partido" : ""}
+                </span>
+              </span>
+            </div>
+          ) : (
+            <div key={`libre-${i}`} className="lugar"><span className="mini">⚪ ¿Vos?</span></div>
+          );
+        })}
+      </div>
+      {["abierto", "confirmado"].includes(p.estado) ? <span className="mini">Las parejas se arman en la cancha.</span> : null}
     </div>
   );
 }

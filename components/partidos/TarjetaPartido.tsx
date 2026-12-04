@@ -1,15 +1,12 @@
 import Link from "next/link";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, ganadores, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 
 // Tarjeta resumida de un partido (listas). Lleva al detalle.
 export default function TarjetaPartido({ p, extra }: { p: Partido; extra?: React.ReactNode }) {
   const f = faltan(p);
   const e = ESTADOS_PARTIDO[p.estado];
-  const lugares = [1, 2].flatMap((eq) => {
-    const js = p.jugadores.filter((j) => j.equipo === eq);
-    return [js[0] ?? null, js[1] ?? null];
-  });
+  const lugares = [0, 1, 2, 3].map((i) => p.jugadores[i] ?? null);
   return (
     <Link href={`/partidos/${p.codigo}`} className="tarjeta-partido">
       <div className="tarjeta-partido-cabeza">
@@ -30,7 +27,7 @@ export default function TarjetaPartido({ p, extra }: { p: Partido; extra?: React
           </span>
         ))}
       </div>
-      {p.sets ? <div className="mini" style={{ marginTop: 6 }}>Resultado: <b>{textoResultado(p.sets)}</b></div> : null}
+      {p.sets ? <div className="mini" style={{ marginTop: 6 }}>Ganaron {ganadores(p)}: <b>{textoResultado(p)}</b></div> : null}
       {p.nota ? <div className="mini" style={{ marginTop: 6 }}>📝 {p.nota}</div> : null}
       {extra}
     </Link>

@@ -16,13 +16,14 @@ export type JugadorPartido = {
   creador: boolean;
 };
 
-export type Genero = "mixto" | "masculino" | "femenino";
+export type Genero = "indistinto" | "mixto" | "masculino" | "femenino";
 export const GENEROS: { id: Genero; texto: string }[] = [
+  { id: "indistinto", texto: "Indistinto" },
   { id: "mixto", texto: "Mixto" },
   { id: "masculino", texto: "Masculino" },
   { id: "femenino", texto: "Femenino" },
 ];
-export const generoTexto = (g: Genero | undefined) => GENEROS.find((x) => x.id === g)?.texto ?? "Mixto";
+export const generoTexto = (g: Genero | undefined) => GENEROS.find((x) => x.id === g)?.texto ?? "Indistinto";
 
 export type EstadoPartido = "abierto" | "confirmado" | "jugado" | "sin_completar" | "cancelado";
 
@@ -113,7 +114,6 @@ function diaMensaje(iso: string) {
 export function mensajeFalta(p: Partido) {
   const f = faltan(p);
   const minutos = Math.round((new Date(p.fin).getTime() - new Date(p.inicio).getTime()) / 60000);
-  const anotados = [1, 2].flatMap((eq) => p.jugadores.filter((j) => j.equipo === eq));
   return [
     "🎾 *¡PARTIDO EN VILLARS PADEL CLUB!*",
     f === 1 ? "*Falta 1 jugador@* 🔥" : `*Faltan ${f} jugador@s* 🔥`,
@@ -124,7 +124,7 @@ export function mensajeFalta(p: Partido) {
     `👥 *${generoTexto(p.genero)}*`,
     ...(p.nota ? [`📝 ${p.nota}`] : []),
     "",
-    ...anotados.map((j) => `🟢 ${j.nombre}`),
+    ...p.jugadores.map((j) => `🟢 ${j.nombre}`),
     ...Array.from({ length: f }, () => "⚪ ¿Vos?"),
     "",
     "📍 *Villars Padel Club*",
@@ -135,5 +135,10 @@ export function mensajeFalta(p: Partido) {
   ].join("\n");
 }
 
-// "6-4 3-6 10-8" visto desde la pareja 1
-export const textoResultado = (sets: [number, number][] | null) => (sets ?? []).map(([a, b]) => `${a}-${b}`).join("  ");
+// Resultado visto desde los que ganaron: "6-4 3-6 10-8"
+export function textoResultado(p: Pick<Partido, "sets" | "ganador">) {
+  return (p.sets ?? []).map(([a, b]) => (p.ganador === 2 ? `${b}-${a}` : `${a}-${b}`)).join("  ");
+}
+
+// "Juan P. y Matías R."
+export const ganadores = (p: Partido) => p.jugadores.filter((j) => j.equipo === p.ganador).map((j) => j.nombre).join(" y ");
