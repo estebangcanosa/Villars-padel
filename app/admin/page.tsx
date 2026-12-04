@@ -270,7 +270,12 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   return (
     <>
       <div className="detalle">
-        {r.estado === "pendiente" ? <span className="insignia pendiente">Esperando seña · vence en {venceEn} min</span> : null}
+        {r.estado === "pendiente" && r.tipo !== "partido" ? <span className="insignia pendiente">Esperando seña · vence en {venceEn} min</span> : null}
+        {r.tipo === "partido" ? (
+          <span className={`insignia ${r.estado === "pendiente" ? "pendiente" : "partido"}`}>
+            {r.estado === "pendiente" ? "Partido · buscando jugadores" : "Partido"}
+          </span>
+        ) : null}
         {r.estado === "confirmada" && r.tipo === "fijo" ? <span className="insignia fijo">Fijo</span> : null}
         {r.estado === "confirmada" && r.tipo === "cliente" ? <span className="insignia cliente">Confirmada</span> : null}
         {gratis ? <span className="insignia ok">Gratis</span> : null}
@@ -291,7 +296,13 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           ) : null}
         </div>
       ) : null}
-      {r.estado === "pendiente" ? <div className="mini" style={{ marginTop: 4 }}>Seña {pesos(r.sena)} · turno {pesos(r.precio)}</div> : null}
+      {r.estado === "pendiente" && r.tipo !== "partido" ? <div className="mini" style={{ marginTop: 4 }}>Seña {pesos(r.sena)} · turno {pesos(r.precio)}</div> : null}
+      {r.tipo === "partido" ? (
+        <div className="mini" style={{ marginTop: 4 }}>
+          {r.estado === "pendiente" ? `Si no se completa se libera en ${venceEn >= 120 ? Math.round(venceEn / 60) + " h" : venceEn + " min"} · ` : ""}
+          <a href={`/admin/partidos?fecha=${fechaDeInstante(r.inicio)}`} style={{ color: "var(--lima)" }}>Ver jugadores</a>
+        </div>
+      ) : null}
 
       {verPagos && r.pagos?.length ? (
         <div className="lista-pagos">
@@ -315,7 +326,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
       ) : null}
 
       <div className="acciones">
-        {r.estado === "pendiente" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
+        {r.estado === "pendiente" && r.tipo !== "partido" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
         {r.estado === "confirmada" && falta > 0 ? <button className="btn btn-chico" onClick={() => setHoja("cobrar")}>Registrar cobro</button> : null}
         {esSocio ? <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button> : null}
         {esSocio && !empezo ? <button className="btn btn-chico btn-secundario" onClick={() => setMoviendo(true)}>Cambiar fecha/hora</button> : null}

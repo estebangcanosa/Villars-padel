@@ -11,7 +11,7 @@ export async function rpc<T = unknown>(nombre: string, args?: Record<string, unk
 export type ReservaAdmin = {
   id: string;
   codigo: string;
-  tipo: "cliente" | "fijo" | "bloqueo";
+  tipo: "cliente" | "fijo" | "bloqueo" | "partido";
   estado: "pendiente" | "confirmada";
   inicio: string;
   fin: string;

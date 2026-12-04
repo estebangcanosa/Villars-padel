@@ -15,7 +15,12 @@ export function Barra({ derecha }: { derecha?: React.ReactNode }) {
             Villars <span>Padel</span> Club
           </span>
         </Link>
-        {derecha ?? <MenuUsuario />}
+        {derecha ?? (
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <Link href="/partidos" className="barra-link">Partidos</Link>
+            <MenuUsuario />
+          </div>
+        )}
       </div>
     </header>
   );

@@ -13,6 +13,7 @@ const TABLAS: Record<string, string> = {
   reservas: "Reserva", pagos: "Cobro", configuracion: "Configuración", horarios: "Horario",
   tarifas: "Tarifa", turnos_fijos: "Turno fijo", admins: "Socio",
   productos: "Producto", ventas: "Venta", movimientos_stock: "Stock",
+  partidos: "Partido", jugadores: "Jugador",
 };
 const CAMPOS: Record<string, string> = {
   estado: "Estado", precio: "Precio", sena: "Seña", nombre: "Nombre", celular: "Celular", nota: "Nota", tipo: "Tipo",

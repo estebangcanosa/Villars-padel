@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { Barra, Pie } from "@/components/Marco";
-import { datosDe, primerNombre, useSesion } from "@/lib/sesion";
+import { datosDe, primerNombre, usePerfil, useSesion } from "@/lib/sesion";
+import PerfilJugador from "@/components/partidos/PerfilJugador";
 import { celularLindo, fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 
 type Item = { codigo: string; estado: string; inicio: string; fin: string; precio: number; cobrado: number };
@@ -73,6 +74,7 @@ export default function MisReservas() {
               ) : null}
 
               <MisDatos />
+              <PerfilDeJugador />
             </>
           ) : null}
         </div>
@@ -125,5 +127,17 @@ function MisDatos() {
       <button className="btn btn-chico">Guardar</button>
       {ok ? <p className="ok-msj">Guardado ✓</p> : null}
     </form>
+  );
+}
+
+function PerfilDeJugador() {
+  const { perfil, setPerfil, cargando } = usePerfil();
+  if (cargando) return null;
+  return (
+    <div id="perfil" style={{ marginTop: 16 }}>
+      <PerfilJugador perfil={perfil} titulo="Perfil de jugador (partidos)"
+        bajada="Tu categoría para anotarte en partidos y aparecer en el ranking." onGuardado={setPerfil} />
+      <p className="mini" style={{ marginTop: 8 }}><Link href="/partidos" style={{ color: "var(--texto-suave)" }}>Ver partidos ›</Link></p>
+    </div>
   );
 }
