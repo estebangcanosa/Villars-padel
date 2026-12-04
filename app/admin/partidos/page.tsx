@@ -4,9 +4,9 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { rpc, waCliente } from "@/lib/admin";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, Genero, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 import FormResultado from "@/components/partidos/FormResultado";
-import { SelectorNivel } from "@/components/partidos/PerfilJugador";
+import { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
 
 type JugadorAdmin = {
   user_id: string; nombre: string; email: string; celular: string; nivel: number;
@@ -111,7 +111,7 @@ function TarjetaAdmin({ p, hacer }: { p: Partido; hacer: (fn: () => Promise<unkn
         <span className={`insignia ${e.clase}`}>{p.estado === "abierto" ? `Faltan ${faltan(p)}` : e.texto}</span>
       </div>
       <div className="mini" style={{ marginTop: 4 }}>
-        {rangoNiveles(p.nivel_min, p.nivel_max)} · Turno {pesos(p.precio)}
+        {rangoNiveles(p.nivel_min, p.nivel_max)} · {generoTexto(p.genero)} · Turno {pesos(p.precio)}
         {p.cobrado ? ` · cobrado ${pesos(p.cobrado)}` : ""}
         {p.creado_por ? "" : " · lo armó el club"}
         {" · "}<a href={link} target="_blank" rel="noopener" style={{ color: "var(--lima)" }}>Ver página</a>
@@ -232,6 +232,7 @@ function HojaCrear({ hoy, onCerrar, onListo }: { hoy: string; onCerrar: () => vo
   const [desde, setDesde] = useState<number | "">("");
   const [hasta, setHasta] = useState<number | "">("");
   const [nota, setNota] = useState("");
+  const [genero, setGenero] = useState<Genero>("mixto");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -244,7 +245,7 @@ function HojaCrear({ hoy, onCerrar, onListo }: { hoy: string; onCerrar: () => vo
     setError("");
     if (!inicio) return setError("Elegí un horario libre.");
     try {
-      await rpc("admin_crear_partido", { p_inicio: inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota });
+      await rpc("admin_crear_partido", { p_inicio: inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota, p_genero: genero });
       onListo();
     } catch (err) { setError((err as Error).message); }
   }
@@ -278,6 +279,10 @@ function HojaCrear({ hoy, onCerrar, onListo }: { hoy: string; onCerrar: () => vo
               <div><label htmlFor="cp-desde" className="mini">Desde</label><SelectorNivel id="cp-desde" valor={desde} onCambio={setDesde} vacio="Cualquiera" /></div>
               <div><label htmlFor="cp-hasta" className="mini">Hasta</label><SelectorNivel id="cp-hasta" valor={hasta} onCambio={setHasta} vacio="Cualquiera" /></div>
             </div>
+          </div>
+          <div className="campo">
+            <label>¿Quiénes juegan?</label>
+            <div><SelectorGenero valor={genero} onCambio={setGenero} /></div>
           </div>
           <div className="campo">
             <label htmlFor="cp-nota">Nota (opcional)</label>

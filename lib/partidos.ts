@@ -1,4 +1,5 @@
-import { fechaCortaDeInstante, horaDeInstante } from "@/lib/formato";
+import { fechaDeInstante, horaDeInstante } from "@/lib/formato";
+import { CLUB } from "@/lib/club";
 
 // Categorías: 1 = 1ra (la mejor) … 9 = 9na
 export const NIVELES = [9, 8, 7, 6, 5, 4, 3, 2, 1];
@@ -14,6 +15,14 @@ export type JugadorPartido = {
   equipo: 1 | 2;
   creador: boolean;
 };
+
+export type Genero = "mixto" | "masculino" | "femenino";
+export const GENEROS: { id: Genero; texto: string }[] = [
+  { id: "mixto", texto: "Mixto" },
+  { id: "masculino", texto: "Masculino" },
+  { id: "femenino", texto: "Femenino" },
+];
+export const generoTexto = (g: Genero | undefined) => GENEROS.find((x) => x.id === g)?.texto ?? "Mixto";
 
 export type EstadoPartido = "abierto" | "confirmado" | "jugado" | "sin_completar" | "cancelado";
 
@@ -31,6 +40,7 @@ export type Partido = {
   nivel_min: number | null;
   nivel_max: number | null;
   nota: string;
+  genero: Genero;
   creado_por: string | null;
   sets: [number, number][] | null;
   ganador: 1 | 2 | null;
@@ -84,18 +94,45 @@ export function linkPartido(codigo: string) {
   return typeof window !== "undefined" ? `${window.location.origin}/partidos/${codigo}` : `/partidos/${codigo}`;
 }
 
+// "7ma–8va", "Hasta 4ta", "Desde 7ma" o "Todos los niveles" (para el mensaje)
+function nivelMensaje(min: number | null, max: number | null) {
+  if (min && max) return min === max ? nivelTexto(min) : `${nivelTexto(min)}–${nivelTexto(max)}`;
+  if (min) return `Hasta ${nivelTexto(min)}`;
+  if (max) return `Desde ${nivelTexto(max)}`;
+  return "Todos los niveles";
+}
+
+// "2026-12-05" -> "Sábado 05/12"
+function diaMensaje(iso: string) {
+  const f = fechaDeInstante(iso);
+  const dia = new Date(f + "T12:00:00Z").toLocaleDateString("es-AR", { weekday: "long", timeZone: "UTC" });
+  return `${dia.charAt(0).toUpperCase()}${dia.slice(1)} ${f.slice(8, 10)}/${f.slice(5, 7)}`;
+}
+
 // Mensaje para el grupo "Falta 1" de WhatsApp
 export function mensajeFalta(p: Partido) {
   const f = faltan(p);
-  const quienes = p.jugadores.map((j) => `${j.nombre} (${nivelTexto(j.nivel)})`).join(", ");
+  const minutos = Math.round((new Date(p.fin).getTime() - new Date(p.inicio).getTime()) / 60000);
+  const anotados = [1, 2].flatMap((eq) => p.jugadores.filter((j) => j.equipo === eq));
   return [
-    `🎾 *Falta ${f}* para un partido en Villars Padel`,
-    `📅 ${fechaCortaDeInstante(p.inicio)} · ${horaDeInstante(p.inicio)} a ${horaDeInstante(p.fin)}`,
-    `🏆 ${rangoNiveles(p.nivel_min, p.nivel_max)}`,
-    quienes ? `👥 ${quienes}` : "",
-    p.nota ? `📝 ${p.nota}` : "",
-    `Anotate acá 👉 ${linkPartido(p.codigo)}`,
-  ].filter(Boolean).join("\n");
+    "🎾 *¡PARTIDO EN VILLARS PADEL CLUB!*",
+    f === 1 ? "*Falta 1 jugador@* 🔥" : `*Faltan ${f} jugador@s* 🔥`,
+    "",
+    `📆 *${diaMensaje(p.inicio)}* · ⏰ *${horaDeInstante(p.inicio)} hs*`,
+    `⏲️ Duración: *${minutos} minutos*`,
+    `📊 Nivel: *${nivelMensaje(p.nivel_min, p.nivel_max)}*`,
+    `👥 *${generoTexto(p.genero)}*`,
+    ...(p.nota ? [`📝 ${p.nota}`] : []),
+    "",
+    ...anotados.map((j) => `🟢 ${j.nombre}`),
+    ...Array.from({ length: f }, () => "⚪ ¿Vos?"),
+    "",
+    "📍 *Villars Padel Club*",
+    `${CLUB.direccion} ${CLUB.mapa}`,
+    "",
+    `👉 Reservá tu lugar en ${linkPartido(p.codigo)}`,
+    "El primero que confirma, juega 🙌",
+  ].join("\n");
 }
 
 // "6-4 3-6 10-8" visto desde la pareja 1

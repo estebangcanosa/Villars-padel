@@ -270,3 +270,11 @@ test("estadísticas: el turno de un partido cuenta como alquilado", async () => 
   const n = await db.query("select count(*)::int n from v_turnos where tipo = 'partido' and alquilado");
   assert.ok(n.rows[0].n >= 2);
 });
+
+test("tipo de partido: mixto, masculino o femenino", async () => {
+  const codigo = await como(J.Nico, "select crear_partido($1, null, null, '', 'femenino')", [await turnoLibre(6)]);
+  assert.equal((await como(null, "select ver_partido($1)", [codigo])).genero, "femenino");
+  await assert.rejects(como(J.Nico, "select crear_partido($1, null, null, '', 'otro')", [await turnoLibre(7)]), /mixto, masculino o femenino/);
+  const c2 = await como(J.Nico, "select crear_partido($1)", [await turnoLibre(7)]);
+  assert.equal((await como(null, "select ver_partido($1)", [c2])).genero, "mixto");
+});

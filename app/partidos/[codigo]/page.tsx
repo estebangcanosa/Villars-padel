@@ -10,7 +10,7 @@ import FormResultado from "@/components/partidos/FormResultado";
 import PerfilJugador, { SelectorNivel } from "@/components/partidos/PerfilJugador";
 import { usePerfil } from "@/lib/sesion";
 import { fechaLarga, fechaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, JugadorPartido, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, generoTexto, JugadorPartido, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 
 export default function PaginaPartido() {
   return <Suspense fallback={null}><VerPartido /></Suspense>;
@@ -69,7 +69,7 @@ function VerPartido() {
                 </span>
               </div>
               <p className="ayuda" style={{ marginTop: 0 }}>
-                {horaDeInstante(p.inicio)} a {horaDeInstante(p.fin)} · {rangoNiveles(p.nivel_min, p.nivel_max)} · {pesos(Math.round(p.precio / 4))} cada uno (se paga en el club)
+                {horaDeInstante(p.inicio)} a {horaDeInstante(p.fin)} · {rangoNiveles(p.nivel_min, p.nivel_max)} · {generoTexto(p.genero)} · {pesos(Math.round(p.precio / 4))} cada uno (se paga en el club)
               </p>
               {p.nota ? <p className="mini">📝 {p.nota}</p> : null}
 
