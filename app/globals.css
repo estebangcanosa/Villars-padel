@@ -210,7 +210,8 @@ main { flex: 1; }
 
 .seccion { margin-bottom: 28px; }
 .seccion h2 { font-size: 20px; margin-bottom: 10px; }
-.rejilla-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; align-items: start; }
+.rejilla-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; align-items: start; }
+.campo input, .campo select { min-width: 0; }
 .horario-fila { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--linea); }
 .horario-fila input[type="time"] { width: 112px; font-size: 15px; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: var(--profundo); color: var(--blanco); color-scheme: dark; }
 .horario-fila label { display: flex; gap: 8px; align-items: center; }
@@ -346,3 +347,5 @@ main { flex: 1; }
 .insignia.partido { background: rgba(37,211,102,.18); color: #5be38f; }
 .pildora.partido { background: #1d8a4a; border-color: #1d8a4a; color: #fff; }
 @media (max-width: 420px) { .cancha { grid-template-columns: 1fr; } .vs { text-align: center; } }
+.fila-horario { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+.fila-horario select { width: 100%; padding: 12px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2); background: var(--profundo); color: var(--blanco); font-size: 16px; min-height: 46px; }

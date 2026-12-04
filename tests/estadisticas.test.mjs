@@ -328,3 +328,25 @@ test("seña en garantía de turnos fijos: no se descuenta del turno, se usa si n
   await assert.rejects(db.query("select admin_sena_fijo($1, 'devolucion', 10000, 'efectivo')", [f.id]), /sólo un socio/);
   await db.query("rollback");
 });
+
+test("turno fijo con varios días (martes y jueves 19:30) y una sola seña", async () => {
+  const r = await comoSocio(`select admin_guardar_fijo('{"nombre":"Mauro","celular":"1123456789","sena":10000,
+    "horarios":[{"dia":2,"hora":"19:30"},{"dia":4,"hora":"19:30"}]}')`);
+  assert.equal(r.conflictos.length, 0);
+  const fijos = await comoSocio("select admin_fijos()");
+  const mauro = fijos.find((f) => f.nombre === "Mauro");
+  assert.deepEqual(mauro.horarios, [{ dia: 2, hora: "19:30" }, { dia: 4, hora: "19:30" }]);
+  const dias = (await db.query(`select distinct extract(dow from inicio at time zone 'America/Argentina/Buenos_Aires')::int d
+                                  from reservas where turno_fijo_id = $1 order by 1`, [mauro.id])).rows.map((x) => x.d);
+  assert.deepEqual(dias, [2, 4]);
+  // Una sola seña para los dos días.
+  await comoSocio("select admin_sena_fijo($1, 'cobro', 10000, 'transferencia')", [mauro.id]);
+  assert.equal(await comoSocio("select sena_fijo_saldo($1)", [mauro.id]), 10000);
+  // Si deja los jueves, se borran los jueves futuros sin cobrar y la seña sigue.
+  await comoSocio(`select admin_guardar_fijo(jsonb_build_object('id', $1::text, 'nombre', 'Mauro', 'celular', '1123456789',
+    'horarios', '[{"dia":2,"hora":"19:30"}]'::jsonb))`, [mauro.id]);
+  const quedan = (await db.query(`select distinct extract(dow from inicio at time zone 'America/Argentina/Buenos_Aires')::int d
+                                    from reservas where turno_fijo_id = $1 and inicio > now()`, [mauro.id])).rows.map((x) => x.d);
+  assert.deepEqual(quedan, [2]);
+  assert.equal(await comoSocio("select sena_fijo_saldo($1)", [mauro.id]), 10000);
+});

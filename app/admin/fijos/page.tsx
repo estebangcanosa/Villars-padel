@@ -7,12 +7,26 @@ import { celularLindo, fechaCortaDeInstante, pesos } from "@/lib/formato";
 type MovSena = { tipo: "cobro" | "devolucion" | "uso"; monto: number; metodo: string; quien: string; creado_at: string; nota: string };
 type Fijo = {
   id: string; dia: number; hora: string; nombre: string; celular: string; desde: string; hasta: string | null; precio: number | null;
+  horarios: Horario[];
   sena: number; sena_saldo: number; sena_movimientos: MovSena[];
 };
 type Config = { config: { duracion_min: number; sena: number }; horarios: { dia: number; abierto: boolean; apertura: string; cierre: string }[] };
 type Resultado = { creados: number; conflictos: { fecha: string; hora: string; nombre: string }[] };
 
-const vacio = { id: "", dia: 2, hora: "", nombre: "", celular: "", desde: "", hasta: "", precio: "", sena: "" };
+type Horario = { dia: number; hora: string };
+const vacio = { id: "", horarios: [{ dia: 2, hora: "" }] as Horario[], nombre: "", celular: "", desde: "", hasta: "", precio: "", sena: "" };
+
+// "Martes y Jueves 19:30" si todos son a la misma hora; si no, "Mar 19:30 · Jue 21:00".
+function describir(hs: Horario[]) {
+  if (!hs.length) return "";
+  const mismaHora = hs.every((h) => h.hora === hs[0].hora);
+  if (mismaHora) {
+    const dias = hs.map((h) => DIAS[h.dia]);
+    return `${dias.length > 1 ? dias.slice(0, -1).join(", ") + " y " + dias.at(-1) : dias[0]} ${hs[0].hora}`;
+  }
+  return hs.map((h) => `${DIAS[h.dia].slice(0, 3)} ${h.hora}`).join(" · ");
+}
+const horariosDe = (f: Fijo): Horario[] => (f.horarios?.length ? f.horarios : [{ dia: f.dia, hora: f.hora.slice(0, 5) }]);
 const TIPOS_SENA = { cobro: "Dejó la seña", devolucion: "Se le devolvió", uso: "Se usó (no vino)" };
 
 export default function Fijos() {
@@ -29,15 +43,21 @@ export default function Fijos() {
   }, []);
   useEffect(cargar, [cargar]);
 
-  const horario = cfg?.horarios.find((h) => h.dia === Number(form?.dia));
-  const horas = horario && cfg ? horasDelDia(horario.apertura, horario.cierre, cfg.config.duracion_min) : [];
+  const horasDe = (dia: number) => {
+    const h = cfg?.horarios.find((x) => x.dia === Number(dia));
+    return h && cfg ? horasDelDia(h.apertura, h.cierre, cfg.config.duracion_min) : [];
+  };
+  const cambiarHorario = (i: number, cambio: Partial<Horario>) =>
+    form && setForm({ ...form, horarios: form.horarios.map((h, k) => (k === i ? { ...h, ...cambio } : h)) });
 
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
     setError("");
     try {
-      const r = await rpc<Resultado>("admin_guardar_fijo", { p: { ...form, dia: Number(form.dia) } });
+      const repetidos = new Set(form.horarios.map((h) => `${h.dia}-${h.hora}`)).size !== form.horarios.length;
+      if (repetidos) throw new Error("Hay un día y horario repetido.");
+      const r = await rpc<Resultado>("admin_guardar_fijo", { p: { ...form, horarios: form.horarios.map((h) => ({ dia: Number(h.dia), hora: h.hora })) } });
       setRes(r); setForm(null); cargar();
     } catch (err) { setError((err as Error).message); }
   }
@@ -46,7 +66,7 @@ export default function Fijos() {
     const aviso = f.sena_saldo > 0
       ? `\n\nTiene ${pesos(f.sena_saldo)} de seña en garantía: si corresponde devolverla, cancelá y tocá "Devolver seña" primero. Si no, queda retenida.`
       : "";
-    if (!confirm(`¿Dar de baja el fijo de ${f.nombre} (${DIAS[f.dia]} ${f.hora.slice(0, 5)})? Se liberan las próximas fechas.${aviso}`)) return;
+    if (!confirm(`¿Dar de baja el fijo de ${f.nombre} (${describir(horariosDe(f))})? Se liberan las próximas fechas.${aviso}`)) return;
     try { await rpc("admin_baja_fijo", { p_id: f.id }); cargar(); } catch (e) { alert((e as Error).message); }
   }
 
@@ -77,21 +97,27 @@ export default function Fijos() {
       {form ? (
         <form className="caja" onSubmit={guardar} style={{ marginBottom: 20 }}>
           <h2 style={{ fontSize: 20, marginBottom: 12 }}>{form.id ? "Editar fijo" : "Nuevo turno fijo"}</h2>
-          <div className="rejilla-2">
-            <div className="campo">
-              <label htmlFor="f-dia">Día</label>
-              <select id="f-dia" value={form.dia} onChange={(e) => setForm({ ...form, dia: Number(e.target.value), hora: "" })}>
-                {DIAS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+          <div className="campo" style={{ marginBottom: 6 }}><label>Días y horarios</label></div>
+          {form.horarios.map((h, i) => (
+            <div key={i} className="fila-horario">
+              <select aria-label={`Día ${i + 1}`} value={h.dia} onChange={(e) => cambiarHorario(i, { dia: Number(e.target.value), hora: "" })}>
+                {DIAS.map((d, k) => <option key={d} value={k}>{d}</option>)}
               </select>
-            </div>
-            <div className="campo">
-              <label htmlFor="f-hora">Hora</label>
-              <select id="f-hora" required value={form.hora} onChange={(e) => setForm({ ...form, hora: e.target.value })}>
-                <option value="">Elegí</option>
-                {horas.map((h) => <option key={h} value={h}>{h}</option>)}
+              <select aria-label={`Hora ${i + 1}`} required value={h.hora} onChange={(e) => cambiarHorario(i, { hora: e.target.value })}>
+                <option value="">Hora</option>
+                {horasDe(h.dia).map((x) => <option key={x} value={x}>{x}</option>)}
               </select>
+              {form.horarios.length > 1 ? (
+                <button type="button" className="btn-icono" aria-label="Quitar este día"
+                  onClick={() => setForm({ ...form, horarios: form.horarios.filter((_, k) => k !== i) })}>×</button>
+              ) : null}
             </div>
-          </div>
+          ))}
+          <button type="button" className="link" style={{ marginBottom: 14 }}
+            onClick={() => setForm({ ...form, horarios: [...form.horarios, { dia: (form.horarios.at(-1)!.dia + 2) % 7, hora: form.horarios.at(-1)!.hora }] })}>
+            + Agregar otro día u horario
+          </button>
+          <p className="ayuda" style={{ marginTop: -6 }}>Ej. martes y jueves 19:30. Tiene una sola seña para todos sus días.</p>
           <div className="campo"><label htmlFor="f-n">Nombre</label><input id="f-n" required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Ej. Juan y amigos" /></div>
           <div className="campo"><label htmlFor="f-c">Celular (WhatsApp)</label><input id="f-c" type="tel" required value={form.celular} onChange={(e) => setForm({ ...form, celular: e.target.value })} placeholder="Ej. 11 7658-5684" /></div>
           <div className="rejilla-2">
@@ -123,7 +149,7 @@ export default function Fijos() {
         {fijos?.map((f) => (
           <div key={f.id} className="turno-admin fijo">
             <div className="turno-admin-cabeza">
-              <span className="hora">{DIAS[f.dia]} {f.hora.slice(0, 5)}</span>
+              <span className="hora">{describir(horariosDe(f))}</span>
               {f.precio != null ? <span className="mini">{pesos(f.precio)}</span> : null}
             </div>
             <div className="detalle"><b>{f.nombre}</b>{f.celular ? ` · ${celularLindo(f.celular)}` : ""}</div>
@@ -143,7 +169,7 @@ export default function Fijos() {
               {f.sena_saldo > 0 ? <button className="btn btn-chico btn-secundario" onClick={() => setMovSena({ fijo: f, tipo: "devolucion" })}>Devolver seña</button> : null}
               <button className="btn btn-chico btn-secundario" onClick={() => {
                 setRes(null);
-                setForm({ id: f.id, dia: f.dia, hora: f.hora.slice(0, 5), nombre: f.nombre, celular: f.celular, desde: f.desde, hasta: f.hasta ?? "", precio: f.precio?.toString() ?? "", sena: String(f.sena) });
+                setForm({ id: f.id, horarios: horariosDe(f), nombre: f.nombre, celular: f.celular, desde: f.desde, hasta: f.hasta ?? "", precio: f.precio?.toString() ?? "", sena: String(f.sena) });
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}>Editar</button>
               <button className="btn btn-chico btn-peligro" onClick={() => baja(f)}>Dar de baja</button>
@@ -177,7 +203,7 @@ function HojaSena({ fijo, tipo, onCerrar, onListo }: { fijo: Fijo; tipo: "cobro"
           <div>
             <h2 style={{ fontSize: 22 }}>{tipo === "cobro" ? "Registrar seña" : "Devolver seña"} · {fijo.nombre}</h2>
             <div className="ayuda" style={{ marginTop: 4 }}>
-              {DIAS[fijo.dia]} {fijo.hora.slice(0, 5)} · en garantía hoy: {pesos(fijo.sena_saldo)}
+              {describir(horariosDe(fijo))} · en garantía hoy: {pesos(fijo.sena_saldo)}
             </div>
           </div>
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>

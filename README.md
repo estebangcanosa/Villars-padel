@@ -134,7 +134,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 - **Bloquear**: tildá uno o varios turnos libres → *Bloquear* → escribí el motivo (lluvia, torneo, socios). O **Bloquear todo el día**. Para volver atrás: *Desbloquear*.
 - Abajo de todo, **Canceladas y vencidas**: si alguien pagó tarde y el turno sigue libre, *Confirmar igual*.
 
-**Turnos fijos**: día, hora, nombre, desde/hasta, precio especial opcional y **seña en garantía** (por defecto la seña de la configuración, $ 10.000). La seña se paga **una sola vez** y queda guardada mientras dure el fijo: **cada semana pagan el turno completo**. En cada fijo: *Registrar seña* (monto, transferencia/efectivo), *Devolver seña* y su historial. En la Agenda, el turno del fijo muestra "Seña en garantía" o "Seña pendiente". Si **no vino**, al tocar *No vino* se puede **cobrar ese turno con la seña** (el fijo queda con la seña a reponer). La seña no cuenta como ingreso mientras está en garantía (sí cuando se usa) y, si se cobró en efectivo, está en la caja de quien la recibió. Se agendan solos para las próximas 4 semanas. Si un fijo choca con una reserva existente, te avisa qué fechas no pudo cargar.
+**Turnos fijos**: uno o **varios días y horarios por semana** (ej. martes y jueves 19:30, con *+ Agregar otro día u horario*), nombre, desde/hasta, precio especial opcional y **seña en garantía** (por defecto la seña de la configuración, $ 10.000). La seña se paga **una sola vez** y queda guardada mientras dure el fijo: **cada semana pagan el turno completo**. En cada fijo: *Registrar seña* (monto, transferencia/efectivo), *Devolver seña* y su historial. En la Agenda, el turno del fijo muestra "Seña en garantía" o "Seña pendiente". Si **no vino**, al tocar *No vino* se puede **cobrar ese turno con la seña** (el fijo queda con la seña a reponer). La seña no cuenta como ingreso mientras está en garantía (sí cuando se usa) y, si se cobró en efectivo, está en la caja de quien la recibió. Se agendan solos para las próximas 4 semanas. Si un fijo choca con una reserva existente, te avisa qué fechas no pudo cargar.
 
 **Precios y horarios**: precio, seña, tarifas especiales, horario de cada día, reglas (duración, días para reservar, minutos para pagar, horas para cancelar), alias, titular, WhatsApp, cartel de aviso y texto de cancelación. Cada bloque tiene su botón *Guardar*.
 
@@ -286,6 +286,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `configuracion` | Una sola fila: precio base, seña, duración, días de anticipación, vencimiento, horas para cancelar, alias, titular, WhatsApp, aviso, texto de cancelación. |
 | `horarios` | Una fila por día (0 = domingo … 6 = sábado): abierto, apertura, cierre. |
 | `tarifas` | Precios especiales: nombre, días, desde, hasta, precio, activa. |
+| `turnos_fijos_horarios` | Días y horarios de cada turno fijo (uno o varios por semana). |
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
 | `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`, `ausente` (no vino). |
 | `admins` | Equipo que puede entrar al panel: email, nombre y **rol** (`socio` o `empleado`). |
@@ -377,6 +378,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 04/12/2026 | **Turnos fijos con varios días u horarios** (ej. martes y jueves 19:30) y **una sola seña**. Migración `20261204150000_fijos_varios_horarios.sql`; los fijos existentes pasan con su día y hora. |
 | 04/12/2026 | **Seña en garantía de turnos fijos**: se paga una vez y no se descuenta; cada semana se cobra el turno completo. Si no vino, se puede cobrar el turno con la seña. Devolver seña sólo socios; registrar seña cualquiera del equipo. Migración `20261204130000_sena_turnos_fijos.sql`. |
 | 03/12/2026 | **Precio de costo** en productos (sólo socios), costo guardado en cada venta, ganancia del buffet y valor del stock. |
 | 03/12/2026 | **Planilla de Google** con Apps Script (sólo lectura vía las funciones de estadísticas): Resumen, Mensual, Stock y Caja; actualización diaria. Entra con una cuenta propia agregada como socio. |
