@@ -24,6 +24,8 @@ function VerPartido() {
   const [error, setError] = useState("");
   const [haciendo, setHaciendo] = useState(false);
   const [corrigiendo, setCorrigiendo] = useState(false);
+  // Ventana para compartir: se abre sola al crear el partido o al sumarse
+  const [aviso, setAviso] = useState<"creado" | "anotado" | null>(nuevo ? "creado" : null);
 
   const cargar = useCallback(async () => {
     const { data } = await supabase.rpc("ver_partido", { p_codigo: codigo });
@@ -44,6 +46,7 @@ function VerPartido() {
     setHaciendo(false);
     if (error) { setError(error.message); cargar(); return; }
     setP(data as Partido);
+    if (fn === "anotarse_partido") setAviso("anotado");
   }
 
   const volver = `/ingresar?volver=${encodeURIComponent(`/partidos/${codigo}`)}`;
@@ -150,7 +153,36 @@ function VerPartido() {
         </div>
       </main>
       <Pie />
+      {p && aviso ? <VentanaCompartir p={p} tipo={aviso} onCerrar={() => { setAviso(null); if (nuevo) history.replaceState(null, "", location.pathname); }} /> : null}
     </>
+  );
+}
+
+// Aparece apenas se crea el partido o alguien se suma, con el botón para compartir arriba de todo
+function VentanaCompartir({ p, tipo, onCerrar }: { p: Partido; tipo: "creado" | "anotado"; onCerrar: () => void }) {
+  const completo = faltan(p) === 0;
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="t-compartir">
+        <div className="hoja-cabeza">
+          <div>
+            <h2 id="t-compartir" style={{ fontSize: 24 }}>
+              {completo ? "¡Partido completo! 🎾" : tipo === "creado" ? "¡Partido creado!" : "¡Estás anotado!"}
+            </h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>
+              {completo
+                ? "Ya son 4: el turno quedó confirmado. Nos vemos en la cancha."
+                : `${tipo === "creado" ? "El turno queda reservado mientras se completa." : "Te sumaste al partido."} Falta${faltan(p) === 1 ? "" : "n"} ${faltan(p)}: compartilo en el grupo para completarlo.`}
+            </div>
+          </div>
+          <button className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        {!completo ? <Compartir p={p} grupo={p.grupo_whatsapp} /> : null}
+        <button className="btn btn-bloque btn-secundario" style={{ marginTop: 12 }} onClick={onCerrar}>
+          {completo ? "Listo" : "Ahora no"}
+        </button>
+      </div>
+    </div>
   );
 }
 
