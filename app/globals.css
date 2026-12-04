@@ -315,3 +315,34 @@ main { flex: 1; }
 .tabla td.num-col, .tabla th.num-col { text-align: right; }
 .tabla tr.clic { cursor: pointer; }
 .tabla tr.clic:hover td { background: var(--tarjeta); }
+
+/* ---------- Partidos ("Falta 1") ---------- */
+.banner-partidos { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; padding: 12px 14px; border-radius: var(--radio); background: rgba(180,248,10,.1); border: 1px solid rgba(180,248,10,.45); color: var(--blanco); text-decoration: none; font-size: 15px; }
+.banner-partidos b { color: var(--lima); }
+.tarjeta-partido { display: block; background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px; color: var(--blanco); text-decoration: none; }
+.tarjeta-partido:hover { border-color: rgba(255,255,255,.3); }
+.tarjeta-partido-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.lugares-mini { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.lugar-mini { font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px dashed rgba(255,255,255,.25); color: var(--texto-suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lugar-mini.ocupado { border-style: solid; border-color: var(--linea); background: var(--profundo); color: var(--blanco); }
+.lugar-mini small { color: var(--texto-suave); }
+.cancha { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; margin-top: 14px; padding: 14px; border-radius: var(--radio); background: linear-gradient(180deg, rgba(0,96,208,.25), rgba(0,96,208,.08)); border: 1px solid rgba(0,96,208,.5); }
+.pareja { display: grid; gap: 8px; }
+.vs { font-family: var(--titulos); font-style: italic; font-weight: 800; color: var(--lima); }
+.lugar { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px; border-radius: 10px; border: 1px dashed rgba(255,255,255,.3); font-size: 14px; }
+.lugar.ocupado { border-style: solid; border-color: var(--linea); background: var(--noche); }
+.lugar.gano { border-color: var(--lima); }
+.lugar .avatar { flex: none; }
+.resultado { text-align: center; }
+.resultado-sets { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 28px; color: var(--lima); letter-spacing: 2px; }
+.tabla-sets { border-collapse: collapse; margin: 6px 0; }
+.tabla-sets th { text-align: left; font-size: 13px; font-weight: 600; color: var(--texto-suave); padding: 4px 8px 4px 0; }
+.tabla-sets td { padding: 4px; }
+.input-set { width: 48px; height: 44px; text-align: center; font-size: 18px; font-weight: 700; border-radius: 10px; border: 1px solid var(--linea); background: var(--profundo); color: var(--blanco); }
+.chip-eleccion { border: 1px solid rgba(255,255,255,.3); background: transparent; color: var(--blanco); border-radius: 999px; padding: 6px 12px; font-size: 14px; }
+.chip-eleccion.activo { background: var(--lima); border-color: var(--lima); color: var(--profundo); font-weight: 700; }
+.tabla-ranking tr.yo td { background: rgba(180,248,10,.08); }
+.turno-admin.partido { border-left-color: #25d366; }
+.insignia.partido { background: rgba(37,211,102,.18); color: #5be38f; }
+.pildora.partido { background: #1d8a4a; border-color: #1d8a4a; color: #fff; }
+@media (max-width: 420px) { .cancha { grid-template-columns: 1fr; } .vs { text-align: center; } }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import Calendario from "@/components/Calendario";
 import FormularioReserva from "@/components/FormularioReserva";
 import AvisoMisReservas from "@/components/AvisoMisReservas";
@@ -30,6 +31,10 @@ export default function Inicio() {
               {CLUB.chips.map((c) => <span key={c} className="chip-dato">{c}</span>)}
             </div>
             <AvisoMisReservas />
+            <Link href="/partidos" className="banner-partidos">
+              <span>🎾 <b>¿Te falta gente?</b> Sumate a un partido o armá el tuyo</span>
+              <span aria-hidden="true">›</span>
+            </Link>
           </section>
 
           <Calendario recargar={recargar} onReservar={(turno, fecha, info) => setEleccion({ turno, fecha, info })} />

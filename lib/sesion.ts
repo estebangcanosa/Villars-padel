@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { leerReservasLocales } from "@/lib/misReservas";
+import type { Perfil } from "@/lib/partidos";
 
 // Datos del cliente guardados en su cuenta (Supabase Auth → user_metadata)
 export function datosDe(user: User | null | undefined) {
@@ -39,4 +40,16 @@ export function useSesion() {
   }, []);
 
   return { session, user: session?.user ?? null, cargando };
+}
+
+// Perfil de jugador (partidos) de quien está logueado. null = no tiene; undefined = cargando.
+export function usePerfil() {
+  const { user, cargando } = useSesion();
+  const [perfil, setPerfil] = useState<Perfil | null | undefined>(undefined);
+  useEffect(() => {
+    if (cargando) return;
+    if (!user) return setPerfil(null);
+    supabase.rpc("mi_perfil").then(({ data }) => setPerfil((data as Perfil) ?? null));
+  }, [user, cargando]);
+  return { user, cargando: cargando || (user !== null && perfil === undefined), perfil: perfil ?? null, setPerfil };
 }

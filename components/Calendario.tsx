@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { supabase, supabaseConfigurado } from "@/lib/supabase";
 import {
   diaCorto, fechaLarga, InfoPublica, numeroDia, pesos, sumarDias, Turno,
@@ -14,13 +15,19 @@ const ETIQUETAS: Record<Turno["estado"], string> = {
   pasado: "",
 };
 
-type Props = { onReservar: (turno: Turno, fecha: string, info: InfoPublica) => void; recargar?: number };
+type Props = {
+  onReservar: (turno: Turno, fecha: string, info: InfoPublica) => void;
+  recargar?: number;
+  textoBoton?: string;
+};
+type PartidoAbierto = { codigo: string; inicio: string; jugadores: unknown[] };
 
-export default function Calendario({ onReservar, recargar = 0 }: Props) {
+export default function Calendario({ onReservar, recargar = 0, textoBoton = "Reservar" }: Props) {
   const [info, setInfo] = useState<InfoPublica | null>(null);
   const [fecha, setFecha] = useState<string>("");
   const [turnos, setTurnos] = useState<Turno[] | null>(null);
   const [error, setError] = useState("");
+  const [partidos, setPartidos] = useState<Record<string, PartidoAbierto>>({});
 
   // Datos generales (precio, seña, días habilitados)
   useEffect(() => {
@@ -46,6 +53,11 @@ export default function Calendario({ onReservar, recargar = 0 }: Props) {
     if (error) return setError("No pudimos cargar los turnos. Probá de nuevo en un rato.");
     setError("");
     setTurnos((data as Turno[]) ?? []);
+    // Partidos que buscan jugadores: el turno ocupado muestra "Falta 1 · Sumate"
+    const { data: ps } = await supabase.rpc("partidos_abiertos");
+    const mapa: Record<string, PartidoAbierto> = {};
+    for (const p of (ps as PartidoAbierto[]) ?? []) mapa[new Date(p.inicio).getTime()] = p;
+    setPartidos(mapa);
   }, [fecha]);
 
   // Carga al cambiar de día, cada 30 s y al volver a la pestaña
@@ -99,8 +111,9 @@ export default function Calendario({ onReservar, recargar = 0 }: Props) {
         <ul className="turnos">
           {visibles.map((t) => {
             const libre = t.estado === "libre";
+            const partido = partidos[new Date(t.inicio).getTime()];
             return (
-              <li key={t.inicio} className={"turno" + (libre ? "" : " no-disponible")}>
+              <li key={t.inicio} className={"turno" + (libre || partido ? "" : " no-disponible")}>
                 <div>
                   <div className="turno-hora">
                     {t.hora} <small>a {t.hora_fin}</small>
@@ -109,8 +122,12 @@ export default function Calendario({ onReservar, recargar = 0 }: Props) {
                 </div>
                 {libre && info ? (
                   <button className="btn" onClick={() => onReservar(t, fecha, info)}>
-                    Reservar
+                    {textoBoton}
                   </button>
+                ) : partido ? (
+                  <Link className="btn btn-chico btn-whatsapp" href={`/partidos/${partido.codigo}`}>
+                    {4 - partido.jugadores.length === 1 ? "Falta 1" : `Faltan ${4 - partido.jugadores.length}`} · Sumate
+                  </Link>
                 ) : (
                   <span className={"etiqueta " + t.estado}>{ETIQUETAS[t.estado]}</span>
                 )}

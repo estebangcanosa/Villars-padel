@@ -2,11 +2,15 @@
 
 import { useState } from "react";
 import { supabase, supabaseConfigurado } from "@/lib/supabase";
+import { NIVELES, nivelTexto } from "@/lib/partidos";
 
 // Formulario de ingreso compartido (clientes y socios): Google o email + contraseña.
-export default function Ingreso({ titulo, bajada, volverA }: { titulo: string; bajada?: string; volverA: string }) {
+// datosJugador: al crear la cuenta pide también celular y categoría (para los partidos).
+export default function Ingreso({ titulo, bajada, volverA, datosJugador = false }: { titulo: string; bajada?: string; volverA: string; datosJugador?: boolean }) {
   const [modo, setModo] = useState<"entrar" | "crear" | "olvide">("entrar");
   const [nombre, setNombre] = useState("");
+  const [celular, setCelular] = useState("");
+  const [nivel, setNivel] = useState("");
   const [email, setEmail] = useState("");
   const [clave, setClave] = useState("");
   const [clave2, setClave2] = useState("");
@@ -44,7 +48,7 @@ export default function Ingreso({ titulo, bajada, volverA }: { titulo: string; b
         if (clave !== clave2) throw new Error("Las contraseñas no coinciden.");
         const { data, error } = await supabase.auth.signUp({
           email, password: clave,
-          options: { emailRedirectTo: urlVuelta(), data: { nombre: nombre.trim() } },
+          options: { emailRedirectTo: urlVuelta(), data: datosJugador ? { nombre: nombre.trim(), celular: celular.trim(), nivel: Number(nivel) } : { nombre: nombre.trim() } },
         });
         if (error) throw new Error(/rate limit/i.test(error.message) ? "Hay muchos registros en este momento. Probá en un rato o entrá con Google." : error.message);
         if (!data.session) setMsj("¡Listo! Te mandamos un mail para confirmar tu email (fijate en Spam). Tocá el link y ya podés entrar.");
@@ -86,6 +90,22 @@ export default function Ingreso({ titulo, bajada, volverA }: { titulo: string; b
             <label htmlFor="in-nombre">Tu nombre</label>
             <input id="in-nombre" autoComplete="name" required value={nombre} onChange={(e) => setNombre(e.target.value)} />
           </div>
+        ) : null}
+        {modo === "crear" && datosJugador ? (
+          <>
+            <div className="campo">
+              <label htmlFor="in-celular">Celular (WhatsApp)</label>
+              <input id="in-celular" type="tel" autoComplete="tel" required value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 7658-5684" />
+            </div>
+            <div className="campo">
+              <label htmlFor="in-nivel">Tu categoría de pádel</label>
+              <select id="in-nivel" required value={nivel} onChange={(e) => setNivel(e.target.value)}>
+                <option value="">Elegí tu categoría</option>
+                {NIVELES.map((n) => <option key={n} value={n}>{nivelTexto(n)} categoría</option>)}
+              </select>
+              <span className="ayuda">De 9na (recién empezás) a 1ra. Sirve para anotarte en partidos; después la verifican tus compañeros.</span>
+            </div>
+          </>
         ) : null}
         <div className="campo">
           <label htmlFor="email">Email</label>

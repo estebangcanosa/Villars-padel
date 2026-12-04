@@ -18,6 +18,7 @@ export const useSocio = () => useContext(SocioCtx);
 const SECCIONES = [
   { href: "/admin", texto: "Agenda", soloSocio: false },
   { href: "/admin/ventas", texto: "Ventas", soloSocio: false },
+  { href: "/admin/partidos", texto: "Partidos", soloSocio: false },
   { href: "/admin/fijos", texto: "Turnos fijos", soloSocio: true },
   { href: "/admin/configuracion", texto: "Precios y horarios", soloSocio: true },
   { href: "/admin/estadisticas", texto: "Estadísticas", soloSocio: true },
@@ -88,7 +89,7 @@ export default function Panel({ children }: { children: React.ReactNode }) {
               ) : null}
               <SocioCtx.Provider value={{ email, rol, esSocio: rol === "socio" }}>
                 {rol === "empleado" && SECCIONES.some((x) => x.soloSocio && x.href === ruta) ? (
-                  <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b> y <b>Ventas</b>.</div>
+                  <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b> y <b>Partidos</b>.</div>
                 ) : children}
               </SocioCtx.Provider>
             </div>

@@ -27,7 +27,8 @@ function Contenido() {
   ) : (
     <Ingreso
       titulo="Ingresar"
-      bajada="Con tu cuenta reservás más rápido y ves todas tus reservas. No es obligatoria: también podés reservar sin cuenta."
+      bajada="Con tu cuenta reservás más rápido, ves tus reservas y te anotás en partidos. Para reservar un turno no es obligatoria."
+      datosJugador
       volverA={`/ingresar?volver=${encodeURIComponent(destino)}`}
     />
   );

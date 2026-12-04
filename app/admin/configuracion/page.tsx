@@ -7,6 +7,7 @@ import { pesos } from "@/lib/formato";
 type Config = {
   precio_base: number; sena: number; duracion_min: number; dias_anticipacion: number; minutos_vencimiento: number;
   horas_cancelacion: number; alias: string; titular: string; whatsapp: string; aviso: string; texto_cancelacion: string;
+  partido_horas_baja: number; partido_horas_limite: number; grupo_whatsapp: string;
 };
 type Horario = { dia: number; abierto: boolean; apertura: string; cierre: string };
 type Tarifa = { id: number | ""; nombre: string; dias: number[]; desde: string; hasta: string; precio: number | ""; activa: boolean };
@@ -41,6 +42,7 @@ export default function Configuracion() {
       <Horarios horarios={todo.horarios} duracion={todo.config.duracion_min} onCambio={cargar} />
       <Reglas config={todo.config} onCambio={cargar} />
       <PagoYTextos config={todo.config} onCambio={cargar} />
+      <ReglasPartidos config={todo.config} onCambio={cargar} />
     </>
   );
 }
@@ -219,6 +221,32 @@ function PagoYTextos({ config, onCambio }: { config: Config; onCambio: () => voi
         </div>
         <button className="btn btn-chico" onClick={() => guardar(async () => {
           await rpc("admin_guardar_config", { p: { alias: c.alias, titular: c.titular, whatsapp: c.whatsapp, aviso: c.aviso, texto_cancelacion: c.texto_cancelacion } });
+          onCambio();
+        })}>Guardar</button>
+        <Estado />
+      </div>
+    </section>
+  );
+}
+
+function ReglasPartidos({ config, onCambio }: { config: Config; onCambio: () => void }) {
+  const [c, setC] = useState(config);
+  const { guardar, Estado } = useGuardado();
+  return (
+    <section className="seccion">
+      <h2>Partidos (Falta 1)</h2>
+      <div className="caja">
+        <div className="rejilla-2">
+          <CampoNum id="pbaja" label="Horas antes para bajarse" valor={c.partido_horas_baja} onChange={(n) => setC({ ...c, partido_horas_baja: n })} ayuda="Si ya son 4. Si falta gente se pueden bajar siempre." />
+          <CampoNum id="plim" label="Horas antes para liberar" valor={c.partido_horas_limite} onChange={(n) => setC({ ...c, partido_horas_limite: n })} ayuda="Si no se completaron los 4, el turno se libera solo." />
+        </div>
+        <div className="campo">
+          <label htmlFor="grupo">Link de invitación al grupo de WhatsApp “Falta 1”</label>
+          <input id="grupo" value={c.grupo_whatsapp} onChange={(e) => setC({ ...c, grupo_whatsapp: e.target.value })} placeholder="https://chat.whatsapp.com/…" />
+          <span className="ayuda">En WhatsApp: grupo → Invitar al grupo mediante enlace → Copiar. Vacío = sólo el botón de compartir.</span>
+        </div>
+        <button className="btn btn-chico" onClick={() => guardar(async () => {
+          await rpc("admin_guardar_config", { p: { partido_horas_baja: c.partido_horas_baja, partido_horas_limite: c.partido_horas_limite, grupo_whatsapp: c.grupo_whatsapp } });
           onCambio();
         })}>Guardar</button>
         <Estado />

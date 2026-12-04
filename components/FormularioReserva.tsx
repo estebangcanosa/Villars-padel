@@ -108,6 +108,9 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
           <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>
             Te guardamos el turno {info.minutos_vencimiento} minutos para que mandes la seña.
           </p>
+          <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>
+            ¿Te faltan jugadores? <a href={`/partidos/nuevo?fecha=${fecha}&inicio=${encodeURIComponent(turno.inicio)}`} style={{ color: "var(--lima)" }}>Armá un partido en este horario</a> y compartilo en el grupo Falta 1.
+          </p>
         </form>
       </div>
     </div>

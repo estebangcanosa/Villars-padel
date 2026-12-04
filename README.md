@@ -3,7 +3,7 @@
 Web para reservar la cancha de pádel de Villars desde el celular, sin crear cuenta.
 Hecha para **cubrir costos**: todo corre en planes gratuitos (Supabase + Vercel).
 
-> **Estado:** ✅ Etapa 1 (turnos públicos) · ✅ Etapa 2 (reservas y vencimiento) · ✅ Etapa 3 (panel de socios) · ⏳ Etapa 4 (publicación)
+> **Estado:** ✅ Etapa 1 (turnos públicos) · ✅ Etapa 2 (reservas y vencimiento) · ✅ Etapa 3 (panel de socios) · ✅ Partidos "Falta 1" y ranking · ⏳ Etapa 4 (publicación)
 
 ---
 
@@ -29,6 +29,10 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Bloquear turnos (lluvia, torneo, socios) | Panel → Agenda | No |
 | Turnos fijos semanales | Panel → Turnos fijos | No |
 | Socios y empleados que entran al panel | Panel → Equipo | No |
+| Partidos: horas antes para bajarse (4) y para liberar el turno si no se completó (2) | Panel → Precios y horarios → Partidos · `configuracion` → `partido_horas_baja`, `partido_horas_limite` | No |
+| Link del grupo de WhatsApp "Falta 1" | Panel → Precios y horarios → Partidos · `configuracion` → `grupo_whatsapp` | No |
+| Categoría de un jugador (corregirla) | Panel → Partidos → Jugadores | No |
+| Puntos del ranking (3 ganado, 1 perdido) o mínimo de calificaciones para verificar (3) | `supabase/schema.sql`, funciones `ranking` y `nivel_verificado` (+ migración nueva) | Sí |
 | Títulos y textos de la portada, Instagram, texto del pie | `lib/club.ts` | Sí, textos |
 | Colores | `app/globals.css`, arriba de todo (`--azul`, `--noche`, `--profundo`, `--lima`) | Sí, 1 línea |
 | Tipografías | `app/layout.tsx` (link de Google Fonts) y `app/globals.css` (`--titulos`, `--cuerpo`) | Sí |
@@ -69,16 +73,38 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | `/admin/configuracion` | Precio, seña, tarifas, horarios, reglas, alias y textos |
 | `/admin/ingresos` | Resumen del mes y quién debe plata |
 | `/admin/socios` | **Equipo**: quién puede entrar al panel y con qué rol (socio o empleado) |
+| `/partidos` | Partidos que buscan jugadores, tus próximos partidos y los que tenés para calificar / cargar resultado |
+| `/partidos/nuevo` | Armar un partido: elegir turno libre, categorías y nota |
+| `/partidos/<código>` | El partido (link para compartir): las 2 parejas, anotarse, bajarse, compartir en el grupo Falta 1, calificar y resultado |
+| `/ranking` | Ranking de jugadores, por categoría y período |
+| `/admin/partidos` | **Partidos** (socios y empleados): anotar o sacar jugadores, confirmar, cancelar, cargar resultados · **Jugadores**: categorías declaradas y verificadas |
 
 ---
 
 ## 3 bis. Cuentas de clientes (opcionales)
 
-- Arriba a la derecha hay un botón **Ingresar**. Con sesión iniciada muestra **Hola, <nombre>** y un menú: *Mis reservas*, *Reservar turno*, *Panel de socios* (sólo socios) y *Salir*.
+- Arriba a la derecha hay un botón **Ingresar**. Con sesión iniciada muestra **Hola, <nombre>** y un menú: *Mis reservas*, *Partidos*, *Ranking*, *Reservar turno*, *Panel de socios* (sólo socios) y *Salir*.
 - Se puede reservar **con o sin cuenta**. Con cuenta, el nombre y el celular se completan solos y la reserva queda en *Mis reservas*.
 - Si alguien reservó sin cuenta y después ingresa desde el mismo celular, esas reservas se suman solas a su historial.
 - Los datos del cliente (nombre, celular) se guardan en su cuenta de Supabase Auth; se editan en *Mis reservas → Mis datos*.
 - **Límite de mails:** Supabase gratis manda pocos mails por hora (confirmaciones y "olvidé mi contraseña"). Por eso conviene activar **Google** (sin mails). Si se registran muchos con email, se puede conectar un servicio de mails gratis (ej. Resend) en *Authentication → Emails → SMTP Settings*.
+
+---
+
+## 3 bis bis. Partidos ("Falta 1") y ranking
+
+- **Cuenta obligatoria.** Para anotarse hay que tener cuenta. Al crearla con email se pide nombre, celular y **categoría (9na a 1ra)**. Si entra con Google, la primera vez que quiere jugar completa el *perfil de jugador*. Se cambia en *Mis reservas → Perfil de jugador*.
+- **Armar un partido.** Cualquier jugador registrado elige un turno libre (`/partidos/nuevo`), opcionalmente las categorías aceptadas y una nota. El turno queda **reservado para el partido** (nadie más lo puede reservar) y el que lo armó queda anotado. Se puede tener hasta 2 partidos propios buscando jugadores a la vez.
+- **Compartir.** El partido tiene un link propio. El botón **Mandar al grupo Falta 1** abre WhatsApp con el mensaje armado (día, hora, categorías, quiénes van y el link); se elige el grupo y se manda. Si en el panel se carga el link de invitación del grupo, aparece además *Copiar mensaje y abrir el grupo*. En la portada, el turno muestra **Faltan N · Sumate**.
+- **Anotarse.** Cada jugador elige lugar (pareja 1 o 2). Sólo pueden anotarse jugadores de las categorías del partido (se usa la categoría verificada si la hay). Con **4 anotados el partido se confirma** solo.
+- **Si no se completa**, el turno se libera solo **2 horas antes** (configurable). Los empleados pueden *Confirmar igual* con menos jugadores.
+- **Bajarse.** Mientras falte gente, cualquiera se baja cuando quiera. Si ya son 4, **hasta 4 horas antes** (configurable); después, sólo el club lo puede sacar. Si el que lo armó se queda solo y se baja, se cancela y se libera el turno.
+- **Pago.** No hay seña: la cancha se paga en el club (se muestra el precio por jugador) y se cobra desde la Agenda como cualquier turno.
+- **Calificar el nivel.** Cuando termina el partido, cada jugador califica la categoría de los otros 3 (durante 7 días; puede cambiar su calificación). **Nadie ve quién ni cómo lo calificó**: no hay ninguna pantalla ni función que muestre las calificaciones una por una, ni siquiera en el panel. Con **3 o más** calificaciones, la categoría *verificada* (✓) es la mediana de las últimas 20, y es la que se muestra y la que cuenta para anotarse y para el ranking.
+- **Resultado.** Lo carga cualquiera de los 4 (hasta 7 días después) o el club (siempre). Se marcan las parejas tal como jugaron y los games de cada set (el 3.º puede ser súper tie-break). Se puede corregir; el club también lo puede borrar. Queda en *Cambios*.
+- **Ranking** (`/ranking`): 3 puntos por partido ganado y 1 por partido perdido; desempatan partidos ganados, diferencia de sets y de games. Se filtra por categoría y por período (siempre, este año, este mes).
+- **Panel → Partidos** (socios y empleados): semana a semana, con nombre completo y celular de cada jugador (link a WhatsApp). Anotar a cualquier jugador registrado (sin control de categoría), sacarlo (sin el límite de horas), *Confirmar igual*, cargar/corregir/borrar resultado y **Cancelar partido** (libera el turno; si se cobró algo y hay que devolverlo, cancelarlo desde la Agenda). *Armar partido* crea uno sin jugadores (sirve para la futura **cancha abierta**). Pestaña **Jugadores**: categoría declarada (editable) y la de los compañeros.
+- En la **Agenda** el turno de un partido aparece como *Partido · buscando jugadores* o *Partido*, con link a los jugadores. Cuenta como turno alquilado en estadísticas. *Suspender por lluvia* también cancela los partidos.
 
 ---
 
@@ -231,6 +257,11 @@ components/admin/Graficos.tsx  ← gráficos livianos (barras, mapa de calor, co
 lib/csv.ts                     ← exportar tablas a CSV
 tests/                         ← tests de los cálculos (npm test)
 integraciones/google-sheets/   ← programa de la planilla de Google (Apps Script)
+app/partidos/                  ← partidos: lista, armar (nuevo) y cada partido ([codigo])
+app/ranking/page.tsx           ← ranking de jugadores
+app/admin/partidos/page.tsx    ← panel: partidos y jugadores
+components/partidos/           ← perfil de jugador, tarjeta, compartir por WhatsApp, cargar resultado
+lib/partidos.ts                ← categorías, estados y mensaje para el grupo Falta 1
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono
@@ -269,7 +300,11 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `horarios_historial` | Foto de la grilla de horarios cada vez que cambia (para la ocupación de meses pasados). |
 | `v_turnos` (vista) | **Definición única de turno** para estadísticas: estado normalizado, alquilado, cliente, estado de pago, anticipación de la cancelación. |
 | `v_caja` / `v_movimientos` (vistas) | Movimientos de efectivo por persona / todos los cobros por fecha. Funciones `est_*` calculan las estadísticas. |
-| `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida). Base para el bot de WhatsApp y la cerradura. |
+| `eventos` | Registro automático (reserva creada / confirmada / cancelada / vencida; partido creado, jugador anotado / se bajó). Base para el bot de WhatsApp y la cerradura. |
+| `jugadores` | Perfil de jugador de cada cuenta: nombre, celular, email y categoría declarada (1 = 1ra … 9 = 9na). |
+| `partidos` | Cada partido: su reserva (tipo `partido`), código del link, quién lo armó, categorías aceptadas, nota y resultado (sets y pareja ganadora). `tipo` = `partido` o `cancha_abierta` (preparado). El estado sale de la reserva: pendiente = buscando jugadores, confirmada = completo. |
+| `partido_jugadores` | Anotados de cada partido y su pareja (1 o 2). |
+| `calificaciones` | Categoría que cada jugador le puso a cada compañero. **Secreta**: sin acceso directo; sólo se usa para calcular la categoría verificada. |
 
 **Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`. Los socios logueados (tabla `admins`) ven y editan todo, siempre a través de funciones `admin_*` que primero verifican que seas socio.
 
@@ -319,7 +354,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ### Tests
 
-Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
+Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
 
 ```bash
 npm install
@@ -333,6 +368,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 04/12/2026 | **Partidos "Falta 1"**: cuenta obligatoria con categoría 9na–1ra; el partido reserva el turno mientras se completa (se libera solo 2 h antes si no llegan a 4); se confirma con 4; bajarse libre si falta gente y hasta 4 h antes si está completo; sin seña (se paga en el club); calificación secreta de nivel entre compañeros (categoría verificada = mediana con mínimo 3); resultado por los jugadores o el club; ranking 3/1 puntos. Socios y empleados administran y cancelan. Compartir por WhatsApp con mensaje armado. Base para la futura cancha abierta. |
 | 27/11/2026 | Stack: Next.js + Supabase + Vercel, todo gratis. Se descartó Google Sheets porque no puede garantizar que no haya dos reservas en el mismo turno. |
 | 27/11/2026 | Horario 9:00 a 00:00, turnos de 1 h 30 (10 por día), todos los días. |
 | 27/11/2026 | Precio $30.000, seña $10.000 por transferencia (alias `villars.padel`, titular Esteban Canosa). Se pueden crear tarifas por día y horario. |
