@@ -133,3 +133,7 @@ revoke execute on function public.crear_partido(timestamptz, int, int, text, tex
   public.admin_crear_partido(timestamptz, int, int, text, text) from public, anon;
 revoke execute on function public.partido_json(uuid, boolean),
   public.crear_partido_interno(timestamptz, int, int, text, uuid, text, text) from public, anon, authenticated;
+
+-- Link de invitación al grupo "Falta 1" (sólo si todavía no se cargó uno desde el panel).
+update public.configuracion set grupo_whatsapp = 'https://chat.whatsapp.com/KjLxiLYTia60VHVwV8Jasv'
+ where id = 1 and grupo_whatsapp = '';

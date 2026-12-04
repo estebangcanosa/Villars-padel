@@ -23,7 +23,7 @@ export const CLUB = {
   // Dirección y mapa (van en el mensaje de los partidos para el grupo Falta 1).
   // Para usar el link exacto: Google Maps → buscar el club → Compartir → Copiar vínculo, y pegarlo acá.
   direccion: "Independencia y Circunvalacion, Villars.",
-  mapa: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("Independencia y Circunvalación, Villars, Buenos Aires"),
+  mapa: "https://maps.app.goo.gl/hivf5nqawnznNhAA6",
 
   // Pie
   textoPie: "Villars Padel, un club de amigos.",
