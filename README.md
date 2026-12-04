@@ -134,7 +134,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 - **Bloquear**: tildá uno o varios turnos libres → *Bloquear* → escribí el motivo (lluvia, torneo, socios). O **Bloquear todo el día**. Para volver atrás: *Desbloquear*.
 - Abajo de todo, **Canceladas y vencidas**: si alguien pagó tarde y el turno sigue libre, *Confirmar igual*.
 
-**Turnos fijos**: día, hora, nombre, desde/hasta y precio especial opcional. Se agendan solos para las próximas 4 semanas. Si un fijo choca con una reserva existente, te avisa qué fechas no pudo cargar.
+**Turnos fijos**: día, hora, nombre, desde/hasta, precio especial opcional y **seña en garantía** (por defecto la seña de la configuración, $ 10.000). La seña se paga **una sola vez** y queda guardada mientras dure el fijo: **cada semana pagan el turno completo**. En cada fijo: *Registrar seña* (monto, transferencia/efectivo), *Devolver seña* y su historial. En la Agenda, el turno del fijo muestra "Seña en garantía" o "Seña pendiente". Si **no vino**, al tocar *No vino* se puede **cobrar ese turno con la seña** (el fijo queda con la seña a reponer). La seña no cuenta como ingreso mientras está en garantía (sí cuando se usa) y, si se cobró en efectivo, está en la caja de quien la recibió. Se agendan solos para las próximas 4 semanas. Si un fijo choca con una reserva existente, te avisa qué fechas no pudo cargar.
 
 **Precios y horarios**: precio, seña, tarifas especiales, horario de cada día, reglas (duración, días para reservar, minutos para pagar, horas para cancelar), alias, titular, WhatsApp, cartel de aviso y texto de cancelación. Cada bloque tiene su botón *Guardar*.
 
@@ -292,7 +292,8 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, **costo**, stock, stock mínimo, si controla stock, activo. |
 | `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
-| `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo): reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
+| `senas_fijos` | Seña en garantía de cada turno fijo: cobro, devolución o uso (para pagar un turno al que no vino), con monto, método y quién. |
+| `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo); método `sena_fijo` = pagado con la seña en garantía de un fijo: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
 | `gastos` | Gastos: fecha, concepto, categoría, monto, medio (cuenta / caja de alguien / otro), quién pagó. |
 | `costos_fijos` | Costos fijos mensuales por tramos (concepto, monto, vigente desde un mes). |
@@ -376,6 +377,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 04/12/2026 | **Seña en garantía de turnos fijos**: se paga una vez y no se descuenta; cada semana se cobra el turno completo. Si no vino, se puede cobrar el turno con la seña. Devolver seña sólo socios; registrar seña cualquiera del equipo. Migración `20261204130000_sena_turnos_fijos.sql`. |
 | 03/12/2026 | **Precio de costo** en productos (sólo socios), costo guardado en cada venta, ganancia del buffet y valor del stock. |
 | 03/12/2026 | **Planilla de Google** con Apps Script (sólo lectura vía las funciones de estadísticas): Resumen, Mensual, Stock y Caja; actualización diaria. Entra con una cuenta propia agregada como socio. |
 | 03/12/2026 | **Actualización automática de la base**: integración GitHub de Supabase con *Deploy to production* (rama `main`) sobre `supabase/migrations/`. La primera migración es el esquema completo (idempotente). Se descarta el GitHub Action con contraseña. |

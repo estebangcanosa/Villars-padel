@@ -6,7 +6,7 @@ import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 
 type Caja = {
   persona: string; nombre: string; rol: string; cobros_turnos: number; ventas: number; devoluciones: number;
-  gastos: number; liquidado: number; saldo: number; ultima_liquidacion: string | null;
+  gastos: number; liquidado: number; senas_fijos: number; saldo: number; ultima_liquidacion: string | null;
 };
 type Liquidacion = { id: string; persona: string; nombre: string; monto: number; recibido_por: string; nota: string; creado_at: string; anulado_at: string | null };
 type Gasto = { id: string; fecha: string; concepto: string; categoria: string; monto: number; medio: string; pagado_por: string; pagado_por_nombre: string; nota: string; anulado_at: string | null };
@@ -56,7 +56,7 @@ function VistaCaja() {
   return (
     <>
       <p className="ayuda" style={{ marginTop: -8 }}>
-        Efectivo que tiene cada uno: cobros en efectivo (turnos y buffet) − devoluciones en efectivo − gastos pagados con su caja − lo que ya liquidó.
+        Efectivo que tiene cada uno: cobros en efectivo (turnos, buffet y señas de turnos fijos) − devoluciones en efectivo − gastos pagados con su caja − lo que ya liquidó.
         Lo cobrado por transferencia va directo a la cuenta del club.
       </p>
       <div className="num grande" style={{ marginBottom: 12 }}><small>Efectivo en manos del equipo</small><b>{pesos(total)}</b></div>
@@ -75,6 +75,7 @@ function VistaCaja() {
             <div className="mini">
               Turnos {pesos(c.cobros_turnos)} · Buffet {pesos(c.ventas)}
               {c.devoluciones ? ` · Devolvió ${pesos(c.devoluciones)}` : ""}{c.gastos ? ` · Gastos ${pesos(c.gastos)}` : ""}
+              {c.senas_fijos ? ` · Señas de fijos ${pesos(c.senas_fijos)}` : ""}
               {c.liquidado ? ` · Liquidado ${pesos(c.liquidado)}` : ""}
             </div>
             {c.ultima_liquidacion ? <div className="mini">Última liquidación: {fechaCortaDeInstante(c.ultima_liquidacion)}</div> : null}

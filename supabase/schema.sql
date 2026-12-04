@@ -68,6 +68,8 @@ create table if not exists public.turnos_fijos (
   activo    boolean  not null default true,
   creado_at timestamptz not null default now()
 );
+-- Seña en garantía del turno fijo (se paga una vez; cada semana se paga el turno completo).
+alter table public.turnos_fijos add column if not exists sena int not null default 10000 check (sena >= 0);
 
 -- Reservas, turnos fijos generados y bloqueos: todo vive acá,
 -- así la regla "no se pisan dos turnos" vale para todo.
@@ -168,6 +170,33 @@ create table if not exists public.pagos (
 create index if not exists pagos_reserva_idx on public.pagos (reserva_id);
 alter table public.pagos drop constraint if exists pagos_monto_check;
 alter table public.pagos add constraint pagos_monto_check check (monto <> 0);
+-- sena_fijo = turno pagado con la seña en garantía de un turno fijo (cuando no vino)
+alter table public.pagos drop constraint if exists pagos_metodo_check;
+alter table public.pagos add constraint pagos_metodo_check check (metodo in ('efectivo', 'transferencia', 'otro', 'sena_fijo'));
+
+-- Movimientos de la seña en garantía de cada turno fijo.
+--   cobro: la deja · devolucion: se le devuelve · uso: se usa para pagar un turno al que no vino.
+create table if not exists public.senas_fijos (
+  id            uuid primary key default gen_random_uuid(),
+  turno_fijo_id uuid not null references public.turnos_fijos(id) on delete cascade,
+  tipo          text not null check (tipo in ('cobro', 'devolucion', 'uso')),
+  monto         int  not null check (monto > 0),
+  metodo        text not null default 'transferencia' check (metodo in ('efectivo', 'transferencia', 'otro')),
+  reserva_id    uuid references public.reservas(id) on delete set null,  -- en "uso": el turno que pagó
+  quien         text not null default '',
+  nota          text not null default '',
+  creado_at     timestamptz not null default now(),
+  anulado_at    timestamptz,
+  anulado_por   text
+);
+create index if not exists senas_fijos_fijo_idx on public.senas_fijos (turno_fijo_id);
+
+-- Cuánto tiene hoy en garantía un turno fijo.
+create or replace function public.sena_fijo_saldo(p_fijo uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(case when tipo = 'cobro' then monto else -monto end), 0)::int
+    from public.senas_fijos where turno_fijo_id = p_fijo and anulado_at is null
+$$;
 
 -- Registro de cambios: lo completa la base sola (no se puede editar ni borrar desde el panel).
 create table if not exists public.cambios (
@@ -518,6 +547,8 @@ language sql stable security definer set search_path = public as $$
   select row_to_json(x) from (
     select r.id, r.codigo, r.tipo, r.estado, r.inicio, r.fin, r.nombre, r.celular, r.precio, r.sena,
            r.cobrado, r.vence_at, r.nota, r.turno_fijo_id, r.creada_at, r.confirmada_por,
+           case when r.turno_fijo_id is not null then sena_fijo_saldo(r.turno_fijo_id) end as sena_fijo,
+           (select f.sena from public.turnos_fijos f where f.id = r.turno_fijo_id) as sena_fijo_acordada,
            coalesce((select json_agg(json_build_object('id', p.id, 'monto', p.monto, 'metodo', p.metodo,
                        'cobrado_por', p.cobrado_por, 'nota', p.nota, 'creado_at', p.creado_at) order by p.creado_at)
                        from public.pagos p where p.reserva_id = r.id and p.anulado_at is null), '[]') as pagos
@@ -845,7 +876,11 @@ create or replace function public.admin_fijos() returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
   perform exigir_socio();
-  return coalesce((select json_agg(row_to_json(f) order by f.dia, f.hora)
+  return coalesce((select json_agg(to_jsonb(f) || jsonb_build_object('sena_saldo', sena_fijo_saldo(f.id),
+                       'sena_movimientos', coalesce((select jsonb_agg(jsonb_build_object('tipo', m.tipo, 'monto', m.monto,
+                          'metodo', m.metodo, 'quien', m.quien, 'creado_at', m.creado_at, 'nota', m.nota) order by m.creado_at desc)
+                          from public.senas_fijos m where m.turno_fijo_id = f.id and m.anulado_at is null), '[]'::jsonb))
+                     order by f.dia, f.hora)
                      from public.turnos_fijos f where f.activo), '[]');
 end $$;
 
@@ -860,10 +895,11 @@ begin
     raise exception 'El celular es obligatorio (característica y número, ej. 11 7658-5684).';
   end if;
   if v_id is null then
-    insert into public.turnos_fijos (dia, hora, nombre, celular, desde, hasta, precio)
+    insert into public.turnos_fijos (dia, hora, nombre, celular, desde, hasta, precio, sena)
     values ((p ->> 'dia')::smallint, (p ->> 'hora')::time, trim(p ->> 'nombre'), normalizar_celular(p ->> 'celular'),
             coalesce(nullif(p ->> 'desde', '')::date, hoy_ar()), nullif(p ->> 'hasta', '')::date,
-            nullif(p ->> 'precio', '')::int)
+            nullif(p ->> 'precio', '')::int,
+            coalesce(nullif(p ->> 'sena', '')::int, (select sena from public.configuracion where id = 1)))
     returning id into v_id;
   else
     -- Se borran las próximas fechas que generó (sin cobrar) y se vuelven a generar con los datos nuevos.
@@ -872,7 +908,8 @@ begin
        set dia = (p ->> 'dia')::smallint, hora = (p ->> 'hora')::time, nombre = trim(p ->> 'nombre'),
            celular = normalizar_celular(p ->> 'celular'),
            desde = coalesce(nullif(p ->> 'desde', '')::date, desde), hasta = nullif(p ->> 'hasta', '')::date,
-           precio = nullif(p ->> 'precio', '')::int
+           precio = nullif(p ->> 'precio', '')::int,
+           sena = coalesce(nullif(p ->> 'sena', '')::int, sena)
      where id = v_id;
   end if;
   return generar_fijos(28, v_id);
@@ -1157,6 +1194,8 @@ begin
     when 'productos' then v_fila ->> 'nombre'
     when 'ventas' then 'Venta $' || (v_fila ->> 'total') || ' · ' || (v_fila ->> 'metodo')
     when 'gastos' then (v_fila ->> 'concepto') || ' · $' || (v_fila ->> 'monto')
+    when 'senas_fijos' then 'Seña del fijo de ' || (select nombre from public.turnos_fijos where id = (v_fila ->> 'turno_fijo_id')::uuid)
+                            || ' · ' || (v_fila ->> 'tipo') || ' $' || (v_fila ->> 'monto')
     when 'costos_fijos' then (v_fila ->> 'concepto') || ' desde ' || (v_fila ->> 'vigente_desde')
     when 'liquidaciones' then 'Liquidación de ' || (v_fila ->> 'persona') || ' · $' || (v_fila ->> 'monto')
     when 'movimientos_stock' then (select nombre from public.productos where id = (v_fila ->> 'producto_id')::uuid)
@@ -1612,7 +1651,11 @@ select g.pagado_por, -g.monto, g.creado_at, 'gasto', g.id::text
   from public.gastos g where g.medio = 'caja' and g.anulado_at is null and g.pagado_por <> ''
 union all
 select l.persona, -l.monto, l.creado_at, 'liquidacion', l.id::text
-  from public.liquidaciones l where l.anulado_at is null;
+  from public.liquidaciones l where l.anulado_at is null
+union all
+select sf.quien, case when sf.tipo = 'cobro' then sf.monto else -sf.monto end, sf.creado_at, 'sena_fijo', sf.id::text
+  from public.senas_fijos sf
+ where sf.metodo = 'efectivo' and sf.tipo in ('cobro', 'devolucion') and sf.anulado_at is null and sf.quien <> '';
 
 -- Las vistas sólo se usan desde funciones (no se leen directo desde la web).
 revoke all on public.v_turnos, public.v_caja from anon, authenticated;
@@ -1851,6 +1894,7 @@ begin
       select coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'transferencia'), 0) as turnos_transferencia,
              coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'efectivo'), 0) as turnos_efectivo,
              coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'otro'), 0) as turnos_otro,
+             coalesce(sum(monto) filter (where origen = 'turno' and metodo = 'sena_fijo'), 0) as turnos_sena_fijo,
              coalesce(sum(monto) filter (where origen = 'venta' and metodo = 'transferencia'), 0) as ventas_transferencia,
              coalesce(sum(monto) filter (where origen = 'venta' and metodo = 'efectivo'), 0) as ventas_efectivo,
              coalesce(sum(monto) filter (where origen = 'turno'), 0) as turnos,
@@ -1863,6 +1907,7 @@ begin
               from v_turnos where estado_est = 'jugada' and fecha between p_desde and p_hasta)
     select json_build_object(
       'turnos_transferencia', tot.turnos_transferencia, 'turnos_efectivo', tot.turnos_efectivo, 'turnos_otro', tot.turnos_otro,
+      'turnos_sena_fijo', tot.turnos_sena_fijo,
       'ventas_transferencia', tot.ventas_transferencia, 'ventas_efectivo', tot.ventas_efectivo,
       'turnos', tot.turnos, 'ventas', tot.ventas, 'total', tot.total,
       'transferencia', tot.turnos_transferencia + tot.ventas_transferencia,
@@ -1902,7 +1947,7 @@ begin
   return coalesce((select json_agg(json_build_object(
             'persona', x.persona, 'nombre', coalesce(a.nombre, ''), 'rol', coalesce(a.rol, ''),
             'cobros_turnos', x.cobros, 'ventas', x.ventas, 'devoluciones', x.devoluciones,
-            'gastos', x.gastos, 'liquidado', x.liquidado, 'saldo', x.saldo,
+            'gastos', x.gastos, 'liquidado', x.liquidado, 'senas_fijos', x.senas_fijos, 'saldo', x.saldo,
             'ultima_liquidacion', (select max(creado_at) from public.liquidaciones l where l.persona = x.persona and l.anulado_at is null))
           order by x.saldo desc)
     from (select persona,
@@ -1911,6 +1956,7 @@ begin
                  coalesce(-sum(monto) filter (where concepto = 'devolucion'), 0) devoluciones,
                  coalesce(-sum(monto) filter (where concepto = 'gasto'), 0) gastos,
                  coalesce(-sum(monto) filter (where concepto = 'liquidacion'), 0) liquidado,
+                 coalesce(sum(monto) filter (where concepto = 'sena_fijo'), 0) senas_fijos,
                  sum(monto) saldo
             from v_caja group by persona) x
     left join public.admins a on a.email = x.persona), '[]');
@@ -2902,3 +2948,62 @@ revoke execute on function public.partido_json(uuid, boolean), public.sincroniza
   public.agregar_jugador_interno(uuid, uuid, int, boolean, text), public.quitar_jugador_interno(uuid, uuid, text),
   public.nivel_verificado(uuid)
   from public, anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 16. SEÑA EN GARANTÍA DE LOS TURNOS FIJOS
+--     Se cobra una vez y queda guardada; cada semana se paga el turno completo.
+--     No es ingreso mientras está en garantía: lo es cuando se usa para un turno al que no vino.
+-- ---------------------------------------------------------------------
+
+-- Registrar que dejó la seña (cualquiera del equipo) o devolvérsela (sólo socios).
+create or replace function public.admin_sena_fijo(p_fijo uuid, p_tipo text, p_monto int, p_metodo text, p_nota text default '')
+returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_saldo int;
+begin
+  if p_tipo not in ('cobro', 'devolucion') then raise exception 'Operación inválida.'; end if;
+  if p_tipo = 'devolucion' then perform exigir_socio(); end if;
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'otro') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if not exists (select 1 from public.turnos_fijos where id = p_fijo) then raise exception 'No encontramos ese turno fijo.'; end if;
+  v_saldo := sena_fijo_saldo(p_fijo);
+  if p_tipo = 'devolucion' and p_monto > v_saldo then
+    raise exception 'No podés devolver más de lo que tiene en garantía (%).', v_saldo;
+  end if;
+  insert into public.senas_fijos (turno_fijo_id, tipo, monto, metodo, quien, nota)
+  values (p_fijo, p_tipo, p_monto, p_metodo, v_email, coalesce(trim(p_nota), ''));
+end $$;
+
+-- No vino: se cobra ese turno con la seña en garantía (hasta lo que falte pagar). El fijo queda con seña a reponer.
+create or replace function public.admin_usar_sena_fijo(p_reserva uuid) returns int
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_admin(); r public.reservas; v_monto int;
+begin
+  select * into r from public.reservas where id = p_reserva;
+  if not found or r.turno_fijo_id is null then raise exception 'Ese turno no es de un turno fijo.'; end if;
+  if r.estado not in ('confirmada', 'ausente') then raise exception 'Ese turno no está activo.'; end if;
+  v_monto := least(sena_fijo_saldo(r.turno_fijo_id), greatest(r.precio - r.cobrado, 0));
+  if v_monto <= 0 then raise exception 'No hay seña en garantía para usar (o el turno ya está pago).'; end if;
+  insert into public.senas_fijos (turno_fijo_id, tipo, monto, metodo, reserva_id, quien, nota)
+  values (r.turno_fijo_id, 'uso', v_monto, 'otro', p_reserva, v_email, 'No vino');
+  insert into public.pagos (reserva_id, monto, metodo, cobrado_por, nota)
+  values (p_reserva, v_monto, 'sena_fijo', v_email, 'Pagado con la seña del turno fijo');
+  perform recalcular_cobrado(p_reserva);
+  return v_monto;
+end $$;
+
+grant execute on function public.admin_sena_fijo(uuid, text, int, text, text), public.admin_usar_sena_fijo(uuid) to authenticated;
+revoke execute on function public.admin_sena_fijo(uuid, text, int, text, text), public.admin_usar_sena_fijo(uuid),
+  public.sena_fijo_saldo(uuid) from public, anon;
+grant execute on function public.sena_fijo_saldo(uuid) to authenticated;
+
+-- Seguridad y registro de cambios
+grant select, insert, update, delete on public.senas_fijos to authenticated;
+revoke all on public.senas_fijos from anon;
+alter table public.senas_fijos enable row level security;
+drop policy if exists socios_todo on public.senas_fijos;
+create policy socios_todo on public.senas_fijos for all to authenticated using (public.es_socio()) with check (public.es_socio());
+drop trigger if exists registrar_cambio on public.senas_fijos;
+create trigger registrar_cambio after insert or update or delete on public.senas_fijos
+  for each row execute function public.registrar_cambio();

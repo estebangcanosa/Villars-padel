@@ -28,7 +28,7 @@ type Cancelaciones = {
   perdido_cancelaciones: number; perdido_lluvia: number; perdido_no_presentados: number; retenido_no_presentados: number;
 };
 type Ingresos = {
-  turnos_transferencia: number; turnos_efectivo: number; turnos_otro: number; ventas_transferencia: number; ventas_efectivo: number;
+  turnos_transferencia: number; turnos_efectivo: number; turnos_otro: number; turnos_sena_fijo: number; ventas_transferencia: number; ventas_efectivo: number;
   turnos: number; ventas: number; total: number; transferencia: number; efectivo: number; ticket_promedio: number;
   promedio_por_dia: number; promedio_por_turno: number; turnos_jugados: number;
   serie: { periodo: string; transferencia: number | null; efectivo: number | null; turnos: number | null; ventas: number | null; total: number }[];
@@ -405,6 +405,7 @@ function SecIngresos({ desde, hasta, sufijo }: { desde: string; hasta: string; s
         <div className="num"><small>Promedio por turno jugado</small><b>{pesos(i.promedio_por_turno)}</b><small>{i.turnos_jugados} turnos jugados</small></div>
       </div>
       {i.turnos_otro ? <p className="mini">Incluye {pesos(i.turnos_otro)} de cobros viejos sin método registrado.</p> : null}
+      {i.turnos_sena_fijo ? <p className="mini">Incluye {pesos(i.turnos_sena_fijo)} de turnos fijos que no vinieron, cobrados con su seña en garantía.</p> : null}
 
       <Titulo texto="Ingresos por período" onCSV={() => descargarCSV(`ingresos_${agrupar}_${sufijo}`, i.serie, [
         { clave: "periodo", titulo: agrupar === "dia" ? "Día" : agrupar === "semana" ? "Semana (lunes)" : "Mes" },

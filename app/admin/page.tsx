@@ -245,11 +245,11 @@ function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer }: {
   );
 }
 
-const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", otro: "Otro" };
+const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", otro: "Otro", sena_fijo: "Seña del fijo" };
 
 function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
   const { esSocio } = useSocio();
-  const [hoja, setHoja] = useState<"confirmar" | "cobrar" | null>(null);
+  const [hoja, setHoja] = useState<"confirmar" | "cobrar" | "sena" | null>(null);
   const [cancelando, setCancelando] = useState(false);
   const [moviendo, setMoviendo] = useState(false);
   const empezo = new Date(r.inicio).getTime() <= Date.now();
@@ -283,6 +283,14 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         {r.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(r.celular)}</a> : celularLindo(r.celular)}</> : null}
       </div>
       {r.nota ? <div className="mini" style={{ marginTop: 2 }}>📝 {r.nota}</div> : null}
+      {r.tipo === "fijo" && r.sena_fijo_acordada ? (
+        <div className="mini" style={{ marginTop: 4 }}>
+          {(r.sena_fijo ?? 0) > 0
+            ? <><span className="insignia ok">Seña en garantía {pesos(r.sena_fijo ?? 0)}</span>no se descuenta: hoy abona el turno completo.</>
+            : <><span className="insignia debe">Seña pendiente {pesos(r.sena_fijo_acordada)}</span>
+                <button className="link" style={{ fontSize: 13 }} onClick={() => setHoja("sena")}>Registrar seña</button></>}
+        </div>
+      ) : null}
 
       {r.estado === "confirmada" && !gratis ? (
         <div className="mini" style={{ marginTop: 4 }}>
@@ -335,10 +343,18 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         ) : null}
         {r.estado === "confirmada" && empezo ? (
           <button className="btn btn-chico btn-secundario" onClick={() => {
-            const txt = r.cobrado > 0
-              ? `¿${r.nombre} no vino? Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.`
-              : `¿${r.nombre} no vino? No se le reclama nada.`;
-            if (confirm(txt)) hacer(() => rpc("admin_marcar_ausente", { p_id: r.id }));
+            const garantia = r.tipo === "fijo" ? Math.min(r.sena_fijo ?? 0, Math.max(r.precio - r.cobrado, 0)) : 0;
+            const txt = garantia > 0
+              ? `¿${r.nombre} no vino?`
+              : r.cobrado > 0
+                ? `¿${r.nombre} no vino? Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.`
+                : `¿${r.nombre} no vino? No se le reclama nada.`;
+            if (!confirm(txt)) return;
+            const usar = garantia > 0 && confirm(`¿Cobramos este turno con la seña en garantía (${pesos(garantia)})? El fijo va a tener que reponerla.\n\nAceptar = usar la seña · Cancelar = no tocarla`);
+            hacer(async () => {
+              if (usar) await rpc("admin_usar_sena_fijo", { p_reserva: r.id });
+              await rpc("admin_marcar_ausente", { p_id: r.id });
+            });
           }}>No vino</button>
         ) : null}
         <button className="btn btn-chico btn-peligro" onClick={() => {
@@ -353,7 +369,21 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           onListo={() => { setCancelando(false); hacer(async () => {}); }} />
       ) : null}
 
-      {hoja ? (
+      {hoja === "sena" ? (
+        <HojaCobro
+          titulo={`Seña en garantía de ${r.nombre}`}
+          bajada="Queda guardada mientras dure el turno fijo. No se descuenta de cada turno."
+          sugerido={r.sena_fijo_acordada ?? 0}
+          etiquetaMonto="Monto de la seña"
+          onCerrar={() => setHoja(null)}
+          onGuardar={async (monto, metodo, nota) => {
+            await rpc("admin_sena_fijo", { p_fijo: r.turno_fijo_id, p_tipo: "cobro", p_monto: monto, p_metodo: metodo, p_nota: nota });
+            setHoja(null);
+            hacer(async () => {});
+          }}
+        />
+      ) : null}
+      {hoja === "confirmar" || hoja === "cobrar" ? (
         <HojaCobro
           titulo={hoja === "confirmar" ? `Confirmar a ${r.nombre}` : `Cobro de ${r.nombre}`}
           bajada={hoja === "confirmar" ? `Seña sugerida ${pesos(r.sena)} · turno ${pesos(r.precio)}` : `Falta ${pesos(falta)} de ${pesos(r.precio)}`}

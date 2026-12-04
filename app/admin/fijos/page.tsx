@@ -2,13 +2,18 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { DIAS, horasDelDia, rpc } from "@/lib/admin";
-import { celularLindo, pesos } from "@/lib/formato";
+import { celularLindo, fechaCortaDeInstante, pesos } from "@/lib/formato";
 
-type Fijo = { id: string; dia: number; hora: string; nombre: string; celular: string; desde: string; hasta: string | null; precio: number | null };
-type Config = { config: { duracion_min: number }; horarios: { dia: number; abierto: boolean; apertura: string; cierre: string }[] };
+type MovSena = { tipo: "cobro" | "devolucion" | "uso"; monto: number; metodo: string; quien: string; creado_at: string; nota: string };
+type Fijo = {
+  id: string; dia: number; hora: string; nombre: string; celular: string; desde: string; hasta: string | null; precio: number | null;
+  sena: number; sena_saldo: number; sena_movimientos: MovSena[];
+};
+type Config = { config: { duracion_min: number; sena: number }; horarios: { dia: number; abierto: boolean; apertura: string; cierre: string }[] };
 type Resultado = { creados: number; conflictos: { fecha: string; hora: string; nombre: string }[] };
 
-const vacio = { id: "", dia: 2, hora: "", nombre: "", celular: "", desde: "", hasta: "", precio: "" };
+const vacio = { id: "", dia: 2, hora: "", nombre: "", celular: "", desde: "", hasta: "", precio: "", sena: "" };
+const TIPOS_SENA = { cobro: "Dejó la seña", devolucion: "Se le devolvió", uso: "Se usó (no vino)" };
 
 export default function Fijos() {
   const [fijos, setFijos] = useState<Fijo[] | null>(null);
@@ -16,6 +21,7 @@ export default function Fijos() {
   const [form, setForm] = useState<typeof vacio | null>(null);
   const [res, setRes] = useState<Resultado | null>(null);
   const [error, setError] = useState("");
+  const [movSena, setMovSena] = useState<{ fijo: Fijo; tipo: "cobro" | "devolucion" } | null>(null);
 
   const cargar = useCallback(() => {
     rpc<Fijo[]>("admin_fijos").then(setFijos);
@@ -37,7 +43,10 @@ export default function Fijos() {
   }
 
   async function baja(f: Fijo) {
-    if (!confirm(`¿Dar de baja el fijo de ${f.nombre} (${DIAS[f.dia]} ${f.hora.slice(0, 5)})? Se liberan las próximas fechas.`)) return;
+    const aviso = f.sena_saldo > 0
+      ? `\n\nTiene ${pesos(f.sena_saldo)} de seña en garantía: si corresponde devolverla, cancelá y tocá "Devolver seña" primero. Si no, queda retenida.`
+      : "";
+    if (!confirm(`¿Dar de baja el fijo de ${f.nombre} (${DIAS[f.dia]} ${f.hora.slice(0, 5)})? Se liberan las próximas fechas.${aviso}`)) return;
     try { await rpc("admin_baja_fijo", { p_id: f.id }); cargar(); } catch (e) { alert((e as Error).message); }
   }
 
@@ -49,6 +58,7 @@ export default function Fijos() {
       </div>
       <p className="ayuda" style={{ marginTop: -8 }}>
         Se cargan solos en la agenda para las próximas 4 semanas. Si un día no vienen, liberás esa fecha desde la Agenda.
+        La <b>seña</b> queda en garantía mientras dure el fijo: cada semana pagan el turno completo. Si no vienen, desde la Agenda (“No vino”) se puede cobrar ese turno con la seña.
       </p>
 
       {res ? (
@@ -88,9 +98,16 @@ export default function Fijos() {
             <div className="campo"><label htmlFor="f-d">Desde</label><input id="f-d" type="date" value={form.desde} onChange={(e) => setForm({ ...form, desde: e.target.value })} /></div>
             <div className="campo"><label htmlFor="f-h">Hasta (opcional)</label><input id="f-h" type="date" value={form.hasta} onChange={(e) => setForm({ ...form, hasta: e.target.value })} /></div>
           </div>
-          <div className="campo">
-            <label htmlFor="f-p">Precio especial (opcional)</label>
-            <input id="f-p" type="number" inputMode="numeric" min={0} step={500} value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} placeholder="Vacío = precio normal" />
+          <div className="rejilla-2">
+            <div className="campo">
+              <label htmlFor="f-p">Precio especial (opcional)</label>
+              <input id="f-p" type="number" inputMode="numeric" min={0} step={500} value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} placeholder="Vacío = precio normal" />
+            </div>
+            <div className="campo">
+              <label htmlFor="f-s">Seña en garantía</label>
+              <input id="f-s" type="number" inputMode="numeric" min={0} step={500} value={form.sena} onChange={(e) => setForm({ ...form, sena: e.target.value })} placeholder={String(cfg?.config.sena ?? 10000)} />
+              <span className="ayuda">Se paga una vez, no por turno.</span>
+            </div>
           </div>
           {error ? <p className="error">{error}</p> : null}
           <div style={{ display: "flex", gap: 10 }}>
@@ -113,10 +130,20 @@ export default function Fijos() {
             <div className="mini">
               Desde {f.desde.split("-").reverse().join("/")}{f.hasta ? ` hasta ${f.hasta.split("-").reverse().join("/")}` : " · sin fecha de fin"}
             </div>
+            <div className="mini" style={{ marginTop: 6 }}>
+              {f.sena_saldo >= f.sena && f.sena > 0
+                ? <span className="insignia ok">Seña en garantía {pesos(f.sena_saldo)}</span>
+                : f.sena_saldo > 0
+                  ? <span className="insignia pendiente">Seña {pesos(f.sena_saldo)} de {pesos(f.sena)}</span>
+                  : f.sena > 0 ? <span className="insignia debe">Seña pendiente {pesos(f.sena)}</span> : <span className="insignia">Sin seña</span>}
+              {f.sena_movimientos[0] ? ` Último: ${TIPOS_SENA[f.sena_movimientos[0].tipo]} ${pesos(f.sena_movimientos[0].monto)} el ${fechaCortaDeInstante(f.sena_movimientos[0].creado_at)}` : ""}
+            </div>
             <div className="acciones">
+              {f.sena_saldo < f.sena ? <button className="btn btn-chico" onClick={() => setMovSena({ fijo: f, tipo: "cobro" })}>Registrar seña</button> : null}
+              {f.sena_saldo > 0 ? <button className="btn btn-chico btn-secundario" onClick={() => setMovSena({ fijo: f, tipo: "devolucion" })}>Devolver seña</button> : null}
               <button className="btn btn-chico btn-secundario" onClick={() => {
                 setRes(null);
-                setForm({ id: f.id, dia: f.dia, hora: f.hora.slice(0, 5), nombre: f.nombre, celular: f.celular, desde: f.desde, hasta: f.hasta ?? "", precio: f.precio?.toString() ?? "" });
+                setForm({ id: f.id, dia: f.dia, hora: f.hora.slice(0, 5), nombre: f.nombre, celular: f.celular, desde: f.desde, hasta: f.hasta ?? "", precio: f.precio?.toString() ?? "", sena: String(f.sena) });
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}>Editar</button>
               <button className="btn btn-chico btn-peligro" onClick={() => baja(f)}>Dar de baja</button>
@@ -124,6 +151,60 @@ export default function Fijos() {
           </div>
         ))}
       </div>
+      {movSena ? <HojaSena {...movSena} onCerrar={() => setMovSena(null)} onListo={() => { setMovSena(null); cargar(); }} /> : null}
     </>
+  );
+}
+
+// Registrar que dejó la seña o devolvérsela.
+function HojaSena({ fijo, tipo, onCerrar, onListo }: { fijo: Fijo; tipo: "cobro" | "devolucion"; onCerrar: () => void; onListo: () => void }) {
+  const sugerido = tipo === "cobro" ? Math.max(fijo.sena - fijo.sena_saldo, 0) || fijo.sena : fijo.sena_saldo;
+  const [monto, setMonto] = useState(String(sugerido));
+  const [metodo, setMetodo] = useState("transferencia");
+  const [nota, setNota] = useState("");
+  const [error, setError] = useState("");
+  async function guardar(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await rpc("admin_sena_fijo", { p_fijo: fijo.id, p_tipo: tipo, p_monto: Number(monto.replace(/\D/g, "")), p_metodo: metodo, p_nota: nota });
+      onListo();
+    } catch (err) { setError((err as Error).message); }
+  }
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <form className="hoja" onClick={(e) => e.stopPropagation()} onSubmit={guardar}>
+        <div className="hoja-cabeza">
+          <div>
+            <h2 style={{ fontSize: 22 }}>{tipo === "cobro" ? "Registrar seña" : "Devolver seña"} · {fijo.nombre}</h2>
+            <div className="ayuda" style={{ marginTop: 4 }}>
+              {DIAS[fijo.dia]} {fijo.hora.slice(0, 5)} · en garantía hoy: {pesos(fijo.sena_saldo)}
+            </div>
+          </div>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <div className="campo"><label htmlFor="hs-m">{tipo === "cobro" ? "Monto que dejó" : "Monto que se devuelve"}</label><input id="hs-m" inputMode="numeric" value={monto} onChange={(e) => setMonto(e.target.value)} /></div>
+        <div className="campo">
+          <label>{tipo === "cobro" ? "Cómo pagó" : "Cómo se devuelve"}</label>
+          <div className="segmentado" role="group" style={{ width: "fit-content" }}>
+            <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+            <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
+          </div>
+        </div>
+        <div className="campo"><label htmlFor="hs-n">Nota (opcional)</label><input id="hs-n" value={nota} onChange={(e) => setNota(e.target.value)} /></div>
+        {fijo.sena_movimientos.length ? (
+          <details style={{ marginBottom: 12 }}>
+            <summary className="mini" style={{ cursor: "pointer" }}>Historial de la seña ({fijo.sena_movimientos.length})</summary>
+            {fijo.sena_movimientos.map((m, i) => (
+              <div key={i} className="pago">
+                <span>{TIPOS_SENA[m.tipo]}<span className="mini" style={{ display: "block" }}>{fechaCortaDeInstante(m.creado_at)} · {m.quien.split("@")[0]}{m.nota ? ` · ${m.nota}` : ""}</span></span>
+                <b>{m.tipo === "cobro" ? "+" : "−"}{pesos(m.monto)}</b>
+              </div>
+            ))}
+          </details>
+        ) : null}
+        {error ? <p className="error">{error}</p> : null}
+        <button className="btn btn-bloque">{tipo === "cobro" ? "Guardar seña" : "Registrar devolución"}</button>
+      </form>
+    </div>
   );
 }

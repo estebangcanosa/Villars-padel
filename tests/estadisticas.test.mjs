@@ -282,3 +282,49 @@ test("precio de costo: ganancia del buffet y los empleados no lo ven", async () 
   assert.equal(agua.precio, 2000);
   assert.equal("costo" in agua, false);
 });
+
+test("seña en garantía de turnos fijos: no se descuenta del turno, se usa si no vino, pasa por la caja", async () => {
+  const dia = (await db.query("select extract(dow from hoy_ar() + 3)::int d")).rows[0].d;
+  const { rows: [f] } = await db.query(
+    "insert into turnos_fijos (dia, hora, nombre, celular, desde, sena) values ($1, '19:30', 'Fijo Seña', '9999999999', hoy_ar(), 10000) returning id", [dia]);
+  await db.query("select generar_fijos(10)");
+  const cajaAntes = (await comoSocio("select est_caja()")).find((c) => c.persona === SOCIO_A).saldo;
+
+  // Deja la seña en efectivo: queda en garantía y entra en la caja de quien la cobró, pero no es ingreso.
+  await comoSocio("select admin_sena_fijo($1, 'cobro', 10000, 'efectivo')", [f.id]);
+  assert.equal(await comoSocio("select sena_fijo_saldo($1)", [f.id]), 10000);
+  const ana = (await comoSocio("select est_caja()")).find((c) => c.persona === SOCIO_A);
+  assert.equal(ana.saldo - cajaAntes, 10000);
+  assert.equal(ana.senas_fijos >= 10000, true);
+
+  // El turno de esta semana se cobra completo: la seña no se descuenta.
+  const { rows: [r] } = await db.query("select id, precio, cobrado, sena from reservas where turno_fijo_id = $1 order by inicio limit 1", [f.id]);
+  assert.equal(r.cobrado, 0);
+  assert.equal(r.sena, 0);
+  const turno = await comoSocio("select reserva_en(inicio, fin) from reservas where id = $1", [r.id]);
+  assert.equal(turno.sena_fijo, 10000);
+
+  // No vino: se cobra el turno con la seña (hasta lo que falte) y el fijo queda con seña a reponer.
+  await db.query("update reservas set inicio = now() - interval '2 hours', fin = now() - interval '30 minutes' where id = $1", [r.id]);
+  assert.equal(await comoSocio("select admin_usar_sena_fijo($1)", [r.id]), 10000);
+  await comoSocio("select admin_marcar_ausente($1)", [r.id]);
+  const usado = (await db.query("select cobrado, estado from reservas where id = $1", [r.id])).rows[0];
+  assert.deepEqual([usado.cobrado, usado.estado], [10000, "ausente"]);
+  assert.equal(await comoSocio("select sena_fijo_saldo($1)", [f.id]), 0);
+  // Usar la seña no vuelve a sumar en la caja (la plata ya había entrado).
+  assert.equal((await comoSocio("select est_caja()")).find((c) => c.persona === SOCIO_A).saldo - cajaAntes, 10000);
+
+  // Repone la seña y al darse de baja se la devolvemos por transferencia.
+  await comoSocio("select admin_sena_fijo($1, 'cobro', 10000, 'transferencia')", [f.id]);
+  await comoSocio("select admin_sena_fijo($1, 'devolucion', 10000, 'transferencia')", [f.id]);
+  assert.equal(await comoSocio("select sena_fijo_saldo($1)", [f.id]), 0);
+  await assert.rejects(comoSocio("select admin_sena_fijo($1, 'devolucion', 1, 'transferencia')", [f.id]), /más de lo que tiene/);
+
+  // Un empleado puede registrar que dejó la seña, pero no devolverla.
+  await db.query("begin");
+  await db.query("set local role authenticated");
+  await db.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ email: EMPLEADO_B })]);
+  await db.query("select admin_sena_fijo($1, 'cobro', 10000, 'efectivo')", [f.id]);
+  await assert.rejects(db.query("select admin_sena_fijo($1, 'devolucion', 10000, 'efectivo')", [f.id]), /sólo un socio/);
+  await db.query("rollback");
+});
