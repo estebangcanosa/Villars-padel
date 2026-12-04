@@ -320,7 +320,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
                 {p.monto < 0 ? <span className="insignia debe">Devolución</span> : null}
                 <b>{pesos(Math.abs(p.monto))}</b> · {METODOS[p.metodo] ?? p.metodo}
                 <span className="mini" style={{ display: "block" }}>
-                  {p.cobrado_por.split("@")[0] || "—"} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
+                  {p.metodo === "efectivo" ? `cobró ${p.cobrado_por.split("@")[0] || "—"}` : p.metodo === "transferencia" ? `a la cuenta del club · registró ${p.cobrado_por.split("@")[0] || "—"}` : `registró ${p.cobrado_por.split("@")[0] || "—"}`} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
                 </span>
               </span>
               {esSocio ? (

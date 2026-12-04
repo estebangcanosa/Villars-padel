@@ -84,11 +84,11 @@ export default function Ingresos() {
             </div>
             {r.por_socio.length ? (
               <div className="caja" style={{ marginTop: 10 }}>
-                <b>Quién cobró</b>
+                <b>Efectivo cobrado por cada uno</b>
                 {r.por_socio.map((s) => (
                   <div key={s.socio} className="fila"><span>{s.socio ? s.socio.split("@")[0] : "Sin dato"}</span><b>{pesos(s.total)}</b></div>
                 ))}
-                <p className="ayuda" style={{ marginBottom: 0 }}>Útil para saber cuánta plata tiene cada socio (efectivo o en su cuenta).</p>
+                <p className="ayuda" style={{ marginBottom: 0 }}>Las transferencias van todas a la cuenta del club ({pesos(r.por_metodo.transferencia ?? 0)}); acá sólo el efectivo que cobró cada uno.</p>
               </div>
             ) : null}
           </section>
@@ -118,7 +118,7 @@ export default function Ingresos() {
               ) : null}
               {v.por_socio.length ? (
                 <div className="caja" style={{ marginTop: 10 }}>
-                  <b>Quién vendió</b>
+                  <b>Efectivo del buffet por persona</b>
                   {v.por_socio.map((x) => <div key={x.socio} className="fila"><span>{x.socio.split("@")[0]}</span><b>{pesos(x.total)}</b></div>)}
                 </div>
               ) : null}

@@ -1109,9 +1109,10 @@ begin
       'por_metodo',       coalesce((select json_object_agg(metodo, total) from (
                              select p.metodo, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
                               where p.anulado_at is null group by p.metodo) x), '{}'),
+      -- Por persona sólo el EFECTIVO (lo que tiene en mano). Las transferencias van todas a la cuenta del club.
       'por_socio',        coalesce((select json_agg(json_build_object('socio', cobrado_por, 'total', total) order by total desc) from (
                              select p.cobrado_por, sum(p.monto) total from public.pagos p join r on r.id = p.reserva_id
-                              where p.anulado_at is null group by p.cobrado_por) x), '[]'),
+                              where p.anulado_at is null and p.metodo = 'efectivo' group by p.cobrado_por) x where total <> 0), '[]'),
       'gratis',           (select count(*) from r where estado = 'confirmada' and precio = 0),
       'ausentes',         (select count(*) from r where estado = 'ausente'),
       'senas_retenidas',  coalesce((select sum(cobrado) from r where estado in ('ausente', 'cancelada') and cobrado > 0), 0),
@@ -1520,8 +1521,9 @@ begin
       'total',      coalesce((select sum(total) from v), 0),
       'cantidad',   (select count(*) from v),
       'por_metodo', coalesce((select json_object_agg(metodo, t) from (select metodo, sum(total) t from v group by metodo) x), '{}'),
+      -- Por persona sólo el efectivo; las transferencias van a la cuenta del club.
       'por_socio',  coalesce((select json_agg(json_build_object('socio', vendido_por, 'total', t) order by t desc)
-                                from (select vendido_por, sum(total) t from v group by vendido_por) x), '[]'),
+                                from (select vendido_por, sum(total) t from v where metodo = 'efectivo' group by vendido_por) x), '[]'),
       'por_categoria', coalesce((select json_agg(json_build_object('categoria', categoria, 'total', t) order by t desc) from (
                                   select coalesce(p.categoria, 'otros') categoria, sum(i.subtotal) t
                                     from v join public.venta_items i on i.venta_id = v.id
@@ -1965,11 +1967,12 @@ begin
                  sum(monto) filter (where metodo = 'transferencia') tr, sum(monto) filter (where metodo = 'efectivo') ef,
                  sum(monto) filter (where origen = 'turno') tu, sum(monto) filter (where origen = 'venta') ve, sum(monto) tt
             from m group by 1) x), '[]'),
+      -- Efectivo cobrado por cada persona (turnos y buffet). Las transferencias no se reparten: van todas a la cuenta del club.
       'por_quien', coalesce((select json_agg(json_build_object('quien', quien, 'nombre', coalesce(a.nombre, ''),
-                          'transferencia', tr, 'efectivo', ef, 'total', tt) order by tt desc) from (
-          select quien, sum(monto) filter (where metodo = 'transferencia') tr,
-                 sum(monto) filter (where metodo = 'efectivo') ef, sum(monto) tt
-            from m group by quien) x left join public.admins a on a.email = x.quien), '[]'),
+                          'efectivo', ef, 'turnos', tu, 'ventas', ve) order by ef desc) from (
+          select quien, sum(monto) ef, sum(monto) filter (where origen = 'turno') tu, sum(monto) filter (where origen = 'venta') ve
+            from m where metodo = 'efectivo' group by quien) x left join public.admins a on a.email = x.quien
+          where x.ef <> 0), '[]'),
       'deudores', coalesce((select json_agg(json_build_object('cliente_id', cliente_id, 'nombre', nombre, 'celular', celular,
                           'inicio', inicio, 'precio', precio, 'cobrado', cobrado, 'falta', precio - cobrado) order by inicio)
           from v_turnos where estado_est = 'jugada' and cobrado < precio), '[]'),

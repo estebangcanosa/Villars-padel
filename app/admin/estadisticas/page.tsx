@@ -32,7 +32,7 @@ type Ingresos = {
   turnos: number; ventas: number; total: number; transferencia: number; efectivo: number; ticket_promedio: number;
   promedio_por_dia: number; promedio_por_turno: number; turnos_jugados: number;
   serie: { periodo: string; transferencia: number | null; efectivo: number | null; turnos: number | null; ventas: number | null; total: number }[];
-  por_quien: { quien: string; nombre: string; transferencia: number | null; efectivo: number | null; total: number }[];
+  por_quien: { quien: string; nombre: string; efectivo: number; turnos: number | null; ventas: number | null }[]; // sólo efectivo
   deudores: { cliente_id: string; nombre: string; celular: string; inicio: string; precio: number; cobrado: number; falta: number }[];
   deuda_total: number; comprometido: { turnos: number; total: number; cobrado: number; a_cobrar: number };
 };
@@ -418,14 +418,20 @@ function SecIngresos({ desde, hasta, sufijo }: { desde: string; hasta: string; s
       </div>
       <ColumnasIngresos formato={pesos} datos={i.serie.map((s) => ({ etiqueta: etiqueta(s.periodo), transferencia: s.transferencia ?? 0, efectivo: s.efectivo ?? 0 }))} />
 
-      <Titulo texto="Por quién cobró" onCSV={() => descargarCSV(`cobros_por_persona_${sufijo}`, i.por_quien, [
-        { clave: (q) => nombreQuien(q.quien, q.nombre), titulo: "Persona" }, { clave: (q) => q.transferencia ?? 0, titulo: "Transferencia" },
-        { clave: (q) => q.efectivo ?? 0, titulo: "Efectivo" }, { clave: "total", titulo: "Total" }])} />
+      <Titulo texto="Dónde está la plata cobrada" onCSV={() => descargarCSV(`efectivo_por_persona_${sufijo}`, [
+        { quien: "Cuenta del club (transferencias)", turnos: i.turnos_transferencia, ventas: i.ventas_transferencia, total: i.transferencia },
+        ...i.por_quien.map((q) => ({ quien: `Efectivo · ${nombreQuien(q.quien, q.nombre)}`, turnos: q.turnos ?? 0, ventas: q.ventas ?? 0, total: q.efectivo })),
+      ], [{ clave: "quien", titulo: "Dónde" }, { clave: "turnos", titulo: "Turnos" }, { clave: "ventas", titulo: "Buffet" }, { clave: "total", titulo: "Total" }])} />
       <div className="tabla-scroll"><table className="tabla">
-        <thead><tr><th>Persona</th><th className="num-col">Transf.</th><th className="num-col">Efectivo</th><th className="num-col">Total</th></tr></thead>
-        <tbody>{i.por_quien.map((q) => (
-          <tr key={q.quien}><td>{nombreQuien(q.quien, q.nombre)}</td><td className="num-col">{pesos(q.transferencia ?? 0)}</td><td className="num-col">{pesos(q.efectivo ?? 0)}</td><td className="num-col"><b>{pesos(q.total)}</b></td></tr>
-        ))}</tbody></table></div>
+        <thead><tr><th>Dónde</th><th className="num-col">Turnos</th><th className="num-col">Buffet</th><th className="num-col">Total</th></tr></thead>
+        <tbody>
+          <tr><td><b>Cuenta del club</b><span className="mini" style={{ display: "block" }}>todas las transferencias</span></td>
+            <td className="num-col">{pesos(i.turnos_transferencia)}</td><td className="num-col">{pesos(i.ventas_transferencia)}</td><td className="num-col"><b>{pesos(i.transferencia)}</b></td></tr>
+          {i.por_quien.map((q) => (
+            <tr key={q.quien}><td>Efectivo · {nombreQuien(q.quien, q.nombre)}</td><td className="num-col">{pesos(q.turnos ?? 0)}</td><td className="num-col">{pesos(q.ventas ?? 0)}</td><td className="num-col"><b>{pesos(q.efectivo)}</b></td></tr>
+          ))}
+        </tbody></table></div>
+      <p className="mini">Las transferencias van todas a la misma cuenta, no importa quién registró el cobro. El efectivo sí se separa por quién lo cobró.</p>
 
       <Titulo texto="Efectivo en manos de cada uno (hoy)" onCSV={caja ? () => descargarCSV("caja_por_persona", caja, [
         { clave: (c) => nombreQuien(c.persona, c.nombre), titulo: "Persona" }, { clave: "cobros_turnos", titulo: "Cobros turnos" },

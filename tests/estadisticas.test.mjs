@@ -154,6 +154,11 @@ test("ingresos por medio de pago (con devolución y buffet)", async () => {
   assert.equal(i.serie[0].periodo, "2026-03-02"); // semanas de lunes a domingo
   const beto = i.por_quien.find((q) => q.quien === EMPLEADO_B);
   assert.equal(beto.efectivo, 8000);
+  // Por persona sólo el efectivo: las transferencias van todas a la cuenta del club.
+  const ana = i.por_quien.find((q) => q.quien === SOCIO_A);
+  assert.equal(ana.efectivo, 35000); // 20.000 + 10.000 de turnos + 5.000 del buffet
+  assert.equal("transferencia" in ana, false);
+  assert.equal(i.por_quien.reduce((t, q) => t + q.efectivo, 0), i.efectivo);
 });
 
 test("caja por persona: efectivo cobrado − gastos con caja − liquidado", async () => {

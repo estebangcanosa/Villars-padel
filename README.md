@@ -190,7 +190,7 @@ Selector de período (hoy, esta semana de lunes a domingo, este mes, mes anterio
 | **Uso de la cancha** | Ocupación total, por horario y por día; **mapa de calor** día × horario; **horas muertas**; bloqueos por motivo. |
 | **Clientes** | Ranking por turnos o por monto (turnos, gastado, cancelaciones, no presentados, deuda, último turno); nuevos vs recurrentes; **dejaron de venir** (con botón de WhatsApp); **ficha de cliente** con todo su historial. |
 | **Cancelaciones** | Cantidad y %, con y sin lluvia; por motivo; con menos o más de 24 h; quién canceló; **plata que no entró** por cancelaciones, lluvia y no presentados. |
-| **Ingresos y caja** | Transferencia, efectivo y total (turnos y buffet por separado); serie diaria, semanal o mensual; por quién cobró; efectivo en manos de cada uno; ticket promedio y promedios por día y por turno; **comprometido** (reservas futuras) y **deudores**. |
+| **Ingresos y caja** | Transferencia, efectivo y total (turnos y buffet por separado); serie diaria, semanal o mensual; **dónde está la plata**: las transferencias en una sola línea (cuenta del club) y el efectivo por persona; efectivo en manos de cada uno; ticket promedio y promedios por día y por turno; **comprometido** (reservas futuras) y **deudores**. |
 | **Resultado** | Ingresos − gastos por mes con variación; gastos por categoría; punto de equilibrio. |
 
 **Definiciones (están en un solo lugar, en la base de datos):**
@@ -378,6 +378,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | 27/11/2026 | Una sola reserva pendiente por celular. |
 | 27/11/2026 | Los socios del panel se administran desde el mismo panel. Dirección inicial: `.vercel.app`. |
 | 27/11/2026 | Panel: los socios crean su propia contraseña ("Es mi primera vez") y confirman su email; sólo entran si están en la tabla `admins`. No hace falta ninguna clave secreta en Vercel. |
+| 04/12/2026 | **Transferencias a una sola cuenta**: no se reparten por quién registró el cobro; por persona sólo se discrimina el efectivo (Estadísticas, Ingresos y buffet). Migración `20261204170000_transferencias_cuenta_unica.sql`. |
 | 04/12/2026 | **Turnos fijos con varios días u horarios** (ej. martes y jueves 19:30) y **una sola seña**. Migración `20261204150000_fijos_varios_horarios.sql`; los fijos existentes pasan con su día y hora. |
 | 04/12/2026 | **Seña en garantía de turnos fijos**: se paga una vez y no se descuenta; cada semana se cobra el turno completo. Si no vino, se puede cobrar el turno con la seña. Devolver seña sólo socios; registrar seña cualquiera del equipo. Migración `20261204130000_sena_turnos_fijos.sql`. |
 | 03/12/2026 | **Precio de costo** en productos (sólo socios), costo guardado en cada venta, ganancia del buffet y valor del stock. |
