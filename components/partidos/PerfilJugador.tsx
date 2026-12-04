@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { celularLindo } from "@/lib/formato";
 import { datosDe, useSesion } from "@/lib/sesion";
-import { NIVELES, nivelTexto, Perfil } from "@/lib/partidos";
+import { Genero, GENEROS, NIVELES, nivelTexto, Perfil } from "@/lib/partidos";
 
 // Selector de categoría (9na a 1ra)
 export function SelectorNivel({ id, valor, onCambio, vacio = "Elegí tu categoría" }: {
@@ -15,6 +15,17 @@ export function SelectorNivel({ id, valor, onCambio, vacio = "Elegí tu categor�
       <option value="">{vacio}</option>
       {NIVELES.map((n) => <option key={n} value={n}>{nivelTexto(n)} categoría</option>)}
     </select>
+  );
+}
+
+// Mixto / Masculino / Femenino
+export function SelectorGenero({ valor, onCambio }: { valor: Genero; onCambio: (g: Genero) => void }) {
+  return (
+    <div className="segmentado" role="group" aria-label="Tipo de partido">
+      {GENEROS.map((g) => (
+        <button type="button" key={g.id} aria-pressed={valor === g.id} onClick={() => onCambio(g.id)}>{g.texto}</button>
+      ))}
+    </div>
   );
 }
 

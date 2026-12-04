@@ -30,6 +30,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Turnos fijos semanales | Panel → Turnos fijos | No |
 | Socios y empleados que entran al panel | Panel → Equipo | No |
 | Partidos: horas antes para bajarse (4) y para liberar el turno si no se completó (2) | Panel → Precios y horarios → Partidos · `configuracion` → `partido_horas_baja`, `partido_horas_limite` | No |
+| Dirección y link de Google Maps del mensaje de partidos | `lib/club.ts` → `direccion`, `mapa` | Sí, 1 línea |
 | Link del grupo de WhatsApp "Falta 1" | Panel → Precios y horarios → Partidos · `configuracion` → `grupo_whatsapp` | No |
 | Categoría de un jugador (corregirla) | Panel → Partidos → Jugadores | No |
 | Puntos del ranking (3 ganado, 1 perdido) o mínimo de calificaciones para verificar (3) | `supabase/schema.sql`, funciones `ranking` y `nivel_verificado` (+ migración nueva) | Sí |
@@ -371,6 +372,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 04/12/2026 | **Mensaje del grupo Falta 1** con formato propio (día, hora, duración, nivel, mixto/masculino/femenino, anotados y lugares libres, dirección con mapa y link). Quien arma el partido elige mixto, masculino o femenino. Se abre una ventana para compartir apenas se crea el partido o alguien se suma. Dirección y link del mapa en `lib/club.ts`. |
 | 04/12/2026 | **Partidos "Falta 1"**: cuenta obligatoria con categoría 9na–1ra; el partido reserva el turno mientras se completa (se libera solo 2 h antes si no llegan a 4); se confirma con 4; bajarse libre si falta gente y hasta 4 h antes si está completo; sin seña (se paga en el club); calificación secreta de nivel entre compañeros (categoría verificada = mediana con mínimo 3); resultado por los jugadores o el club; ranking 3/1 puntos. Socios y empleados administran y cancelan. Compartir por WhatsApp con mensaje armado. Base para la futura cancha abierta. |
 | 27/11/2026 | Stack: Next.js + Supabase + Vercel, todo gratis. Se descartó Google Sheets porque no puede garantizar que no haya dos reservas en el mismo turno. |
 | 27/11/2026 | Horario 9:00 a 00:00, turnos de 1 h 30 (10 por día), todos los días. |

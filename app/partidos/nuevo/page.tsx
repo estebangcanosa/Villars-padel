@@ -6,10 +6,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Barra, Pie } from "@/components/Marco";
 import Calendario from "@/components/Calendario";
-import PerfilJugador, { SelectorNivel } from "@/components/partidos/PerfilJugador";
+import PerfilJugador, { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
 import { usePerfil } from "@/lib/sesion";
 import { fechaLarga, InfoPublica, pesos, Turno } from "@/lib/formato";
-import { nivelTexto } from "@/lib/partidos";
+import { Genero, nivelTexto } from "@/lib/partidos";
 
 type Eleccion = { turno: Turno; fecha: string; info: InfoPublica } | null;
 
@@ -74,6 +74,7 @@ function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
   const [desde, setDesde] = useState<number | "">(Math.min(9, miNivel + 1));
   const [hasta, setHasta] = useState<number | "">(Math.max(1, miNivel - 1));
   const [nota, setNota] = useState("");
+  const [genero, setGenero] = useState<Genero>("mixto");
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
 
@@ -81,7 +82,7 @@ function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
     e.preventDefault();
     setError(""); setEnviando(true);
     const { data, error } = await supabase.rpc("crear_partido", {
-      p_inicio: turno.inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota,
+      p_inicio: turno.inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota, p_genero: genero,
     });
     if (error || !data) {
       setEnviando(false);
@@ -117,6 +118,10 @@ function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
                 <SelectorNivel id="np-hasta" valor={hasta} onCambio={setHasta} vacio="Cualquiera" /></div>
             </div>
             <span className="ayuda">Sólo se pueden anotar jugadores de estas categorías.</span>
+          </div>
+          <div className="campo">
+            <label>¿Quiénes juegan?</label>
+            <div><SelectorGenero valor={genero} onCambio={setGenero} /></div>
           </div>
           <div className="campo">
             <label htmlFor="np-nota">Nota (opcional)</label>

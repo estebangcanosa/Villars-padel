@@ -2327,6 +2327,9 @@ create table if not exists public.partidos (
   check (nivel_min is null or nivel_max is null or nivel_min <= nivel_max)
 );
 create index if not exists partidos_creado_por_idx on public.partidos (creado_por);
+-- Mixto, masculino o femenino (lo elige quien arma el partido; va en el mensaje del grupo).
+alter table public.partidos add column if not exists genero text not null default 'mixto'
+  check (genero in ('mixto', 'masculino', 'femenino'));
 
 -- Anotados. equipo: 1 = pareja 1 (lugares 1 y 2), 2 = pareja 2 (lugares 3 y 4).
 create table if not exists public.partido_jugadores (
@@ -2415,7 +2418,7 @@ language sql stable security definer set search_path = public as $$
     'vence_at', case when r.estado = 'pendiente' then r.vence_at end,
     'precio', r.precio,
     'cobrado', case when p_staff then r.cobrado end,
-    'nivel_min', p.nivel_min, 'nivel_max', p.nivel_max, 'nota', p.nota,
+    'nivel_min', p.nivel_min, 'nivel_max', p.nivel_max, 'nota', p.nota, 'genero', p.genero,
     'creado_por', p.creado_por,
     'sets', p.sets, 'ganador', p.ganador,
     'resultado_por', case when p_staff then p.resultado_por end,
@@ -2466,8 +2469,10 @@ begin
 end $$;
 
 -- Crea el turno del partido. p_creador = jugador que lo arma (queda anotado) o null si lo arma el club.
+drop function if exists public.crear_partido_interno(timestamptz, int, int, text, uuid, text);
 create or replace function public.crear_partido_interno(p_inicio timestamptz, p_nivel_min int, p_nivel_max int,
-                                                        p_nota text, p_creador uuid, p_quien text) returns text
+                                                        p_nota text, p_creador uuid, p_quien text,
+                                                        p_genero text default 'mixto') returns text
 language plpgsql security definer set search_path = public as $$
 declare
   cfg      public.configuracion;
@@ -2493,6 +2498,9 @@ begin
     raise exception 'Las categorías van de 1ra a 9na.';
   end if;
   if length(coalesce(p_nota, '')) > 200 then raise exception 'La nota es muy larga (máximo 200 letras).'; end if;
+  if coalesce(p_genero, 'mixto') not in ('mixto', 'masculino', 'femenino') then
+    raise exception 'Elegí si el partido es mixto, masculino o femenino.';
+  end if;
 
   if p_creador is not null then
     if v_fecha < hoy_ar() or v_fecha > hoy_ar() + cfg.dias_anticipacion then
@@ -2523,8 +2531,8 @@ begin
           coalesce(yo.celular, ''), v_turno.precio, 0, v_vence, p_creador, trim(coalesce(p_nota, '')))
   returning id into v_res;
 
-  insert into public.partidos (reserva_id, creado_por, creado_por_email, nivel_min, nivel_max, nota)
-  values (v_res, p_creador, coalesce(p_quien, ''), v_min, v_max, trim(coalesce(p_nota, '')))
+  insert into public.partidos (reserva_id, creado_por, creado_por_email, nivel_min, nivel_max, nota, genero)
+  values (v_res, p_creador, coalesce(p_quien, ''), v_min, v_max, trim(coalesce(p_nota, '')), coalesce(p_genero, 'mixto'))
   returning id, codigo into v_id, v_codigo;
 
   if p_creador is not null then
@@ -2732,12 +2740,14 @@ language sql stable security definer set search_path = public as $$
      and r.inicio > now() - interval '120 days'
 $$;
 
+drop function if exists public.crear_partido(timestamptz, int, int, text);
 create or replace function public.crear_partido(p_inicio timestamptz, p_nivel_min int default null,
-                                                p_nivel_max int default null, p_nota text default '') returns text
+                                                p_nivel_max int default null, p_nota text default '',
+                                                p_genero text default 'mixto') returns text
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'Ingresá con tu cuenta para armar un partido.'; end if;
-  return crear_partido_interno(p_inicio, p_nivel_min, p_nivel_max, p_nota, auth.uid(), lower(coalesce(auth.jwt() ->> 'email', '')));
+  return crear_partido_interno(p_inicio, p_nivel_min, p_nivel_max, p_nota, auth.uid(), lower(coalesce(auth.jwt() ->> 'email', '')), p_genero);
 end $$;
 
 create or replace function public.anotarse_partido(p_codigo text, p_equipo int default null) returns jsonb
@@ -2930,12 +2940,14 @@ begin
      where r.inicio >= instante_ar(p_desde, '00:00') and r.inicio < instante_ar(p_hasta + 1, '00:00')), '[]');
 end $$;
 
+drop function if exists public.admin_crear_partido(timestamptz, int, int, text);
 create or replace function public.admin_crear_partido(p_inicio timestamptz, p_nivel_min int default null,
-                                                      p_nivel_max int default null, p_nota text default '') returns text
+                                                      p_nivel_max int default null, p_nota text default '',
+                                                      p_genero text default 'mixto') returns text
 language plpgsql security definer set search_path = public as $$
 declare v_email text := exigir_admin();
 begin
-  return crear_partido_interno(p_inicio, p_nivel_min, p_nivel_max, p_nota, null, v_email);
+  return crear_partido_interno(p_inicio, p_nivel_min, p_nivel_max, p_nota, null, v_email, p_genero);
 end $$;
 
 -- El club puede anotar a cualquiera (sin controlar categoría) y bajar a cualquiera (sin el límite de horas).
@@ -2996,21 +3008,21 @@ end $$;
 grant execute on function public.ver_partido(text), public.partidos_abiertos(), public.ranking(int, date)
   to anon, authenticated;
 grant execute on function public.mi_perfil(), public.guardar_perfil(text, text, int), public.mis_partidos(),
-  public.crear_partido(timestamptz, int, int, text), public.anotarse_partido(text, int), public.bajarse_partido(text),
+  public.crear_partido(timestamptz, int, int, text, text), public.anotarse_partido(text, int), public.bajarse_partido(text),
   public.calificar_jugadores(text, jsonb), public.cargar_resultado(text, jsonb, uuid[]),
-  public.admin_partidos(date, date), public.admin_crear_partido(timestamptz, int, int, text),
+  public.admin_partidos(date, date), public.admin_crear_partido(timestamptz, int, int, text, text),
   public.admin_partido_agregar(uuid, uuid, int), public.admin_partido_quitar(uuid, uuid),
   public.admin_borrar_resultado(uuid), public.admin_jugadores(text), public.admin_cambiar_nivel(uuid, int)
   to authenticated;
 revoke execute on function public.mi_perfil(), public.guardar_perfil(text, text, int), public.mis_partidos(),
-  public.crear_partido(timestamptz, int, int, text), public.anotarse_partido(text, int), public.bajarse_partido(text),
+  public.crear_partido(timestamptz, int, int, text, text), public.anotarse_partido(text, int), public.bajarse_partido(text),
   public.calificar_jugadores(text, jsonb), public.cargar_resultado(text, jsonb, uuid[]),
-  public.admin_partidos(date, date), public.admin_crear_partido(timestamptz, int, int, text),
+  public.admin_partidos(date, date), public.admin_crear_partido(timestamptz, int, int, text, text),
   public.admin_partido_agregar(uuid, uuid, int), public.admin_partido_quitar(uuid, uuid),
   public.admin_borrar_resultado(uuid), public.admin_jugadores(text), public.admin_cambiar_nivel(uuid, int)
   from public, anon;
 revoke execute on function public.partido_json(uuid, boolean), public.sincronizar_partido(uuid),
-  public.crear_partido_interno(timestamptz, int, int, text, uuid, text),
+  public.crear_partido_interno(timestamptz, int, int, text, uuid, text, text),
   public.agregar_jugador_interno(uuid, uuid, int, boolean, text), public.quitar_jugador_interno(uuid, uuid, text),
   public.nivel_verificado(uuid)
   from public, anon, authenticated;

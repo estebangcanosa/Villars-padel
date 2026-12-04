@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 
 // Tarjeta resumida de un partido (listas). Lleva al detalle.
 export default function TarjetaPartido({ p, extra }: { p: Partido; extra?: React.ReactNode }) {
@@ -17,7 +17,7 @@ export default function TarjetaPartido({ p, extra }: { p: Partido; extra?: React
           <div className="turno-hora" style={{ fontSize: 19 }}>
             {fechaCortaDeInstante(p.inicio)} <small>{horaDeInstante(p.inicio)} a {horaDeInstante(p.fin)}</small>
           </div>
-          <div className="mini" style={{ marginTop: 4 }}>{rangoNiveles(p.nivel_min, p.nivel_max)} · {pesos(Math.round(p.precio / 4))} c/u</div>
+          <div className="mini" style={{ marginTop: 4 }}>{rangoNiveles(p.nivel_min, p.nivel_max)} · {generoTexto(p.genero)} · {pesos(Math.round(p.precio / 4))} c/u</div>
         </div>
         {p.estado === "abierto" || (p.estado === "confirmado" && f > 0)
           ? <span className="insignia pendiente">Falta{f === 1 ? "" : "n"} {f}</span>

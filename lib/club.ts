@@ -20,6 +20,11 @@ export const CLUB = {
   bajada: "Elegí día y horario, dejá tu nombre y celular, y listo. Sin crear cuenta.",
   chips: ["Turnos de 1 h 30", "Cancha al aire libre", "Seña por transferencia"],
 
+  // Dirección y mapa (van en el mensaje de los partidos para el grupo Falta 1).
+  // Para usar el link exacto: Google Maps → buscar el club → Compartir → Copiar vínculo, y pegarlo acá.
+  direccion: "Independencia y Circunvalacion, Villars.",
+  mapa: "https://maps.app.goo.gl/hivf5nqawnznNhAA6",
+
   // Pie
   textoPie: "Villars Padel, un club de amigos.",
 };
