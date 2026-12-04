@@ -2327,9 +2327,12 @@ create table if not exists public.partidos (
   check (nivel_min is null or nivel_max is null or nivel_min <= nivel_max)
 );
 create index if not exists partidos_creado_por_idx on public.partidos (creado_por);
--- Mixto, masculino o femenino (lo elige quien arma el partido; va en el mensaje del grupo).
-alter table public.partidos add column if not exists genero text not null default 'mixto'
-  check (genero in ('mixto', 'masculino', 'femenino'));
+-- Indistinto, mixto, masculino o femenino (lo elige quien arma el partido; va en el mensaje del grupo).
+alter table public.partidos add column if not exists genero text not null default 'indistinto';
+alter table public.partidos alter column genero set default 'indistinto';
+alter table public.partidos drop constraint if exists partidos_genero_check;
+alter table public.partidos add constraint partidos_genero_check
+  check (genero in ('indistinto', 'mixto', 'masculino', 'femenino'));
 
 -- Anotados. equipo: 1 = pareja 1 (lugares 1 y 2), 2 = pareja 2 (lugares 3 y 4).
 create table if not exists public.partido_jugadores (
@@ -2431,7 +2434,7 @@ language sql stable security definer set search_path = public as $$
                'verificado', nivel_verificado(j.user_id) is not null,
                'equipo', pj.equipo,
                'creador', pj.user_id = p.creado_por)
-             order by pj.equipo, pj.anotado_at)
+             order by pj.anotado_at)
         from public.partido_jugadores pj join public.jugadores j on j.user_id = pj.user_id
        where pj.partido_id = p.id), '[]'::jsonb))
   from public.partidos p join public.reservas r on r.id = p.reserva_id
@@ -2472,7 +2475,7 @@ end $$;
 drop function if exists public.crear_partido_interno(timestamptz, int, int, text, uuid, text);
 create or replace function public.crear_partido_interno(p_inicio timestamptz, p_nivel_min int, p_nivel_max int,
                                                         p_nota text, p_creador uuid, p_quien text,
-                                                        p_genero text default 'mixto') returns text
+                                                        p_genero text default 'indistinto') returns text
 language plpgsql security definer set search_path = public as $$
 declare
   cfg      public.configuracion;
@@ -2498,8 +2501,8 @@ begin
     raise exception 'Las categorías van de 1ra a 9na.';
   end if;
   if length(coalesce(p_nota, '')) > 200 then raise exception 'La nota es muy larga (máximo 200 letras).'; end if;
-  if coalesce(p_genero, 'mixto') not in ('mixto', 'masculino', 'femenino') then
-    raise exception 'Elegí si el partido es mixto, masculino o femenino.';
+  if coalesce(p_genero, 'indistinto') not in ('indistinto', 'mixto', 'masculino', 'femenino') then
+    raise exception 'Elegí si el partido es indistinto, mixto, masculino o femenino.';
   end if;
 
   if p_creador is not null then
@@ -2532,7 +2535,7 @@ begin
   returning id into v_res;
 
   insert into public.partidos (reserva_id, creado_por, creado_por_email, nivel_min, nivel_max, nota, genero)
-  values (v_res, p_creador, coalesce(p_quien, ''), v_min, v_max, trim(coalesce(p_nota, '')), coalesce(p_genero, 'mixto'))
+  values (v_res, p_creador, coalesce(p_quien, ''), v_min, v_max, trim(coalesce(p_nota, '')), coalesce(p_genero, 'indistinto'))
   returning id, codigo into v_id, v_codigo;
 
   if p_creador is not null then
@@ -2743,7 +2746,7 @@ $$;
 drop function if exists public.crear_partido(timestamptz, int, int, text);
 create or replace function public.crear_partido(p_inicio timestamptz, p_nivel_min int default null,
                                                 p_nivel_max int default null, p_nota text default '',
-                                                p_genero text default 'mixto') returns text
+                                                p_genero text default 'indistinto') returns text
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then raise exception 'Ingresá con tu cuenta para armar un partido.'; end if;
@@ -2943,7 +2946,7 @@ end $$;
 drop function if exists public.admin_crear_partido(timestamptz, int, int, text);
 create or replace function public.admin_crear_partido(p_inicio timestamptz, p_nivel_min int default null,
                                                       p_nivel_max int default null, p_nota text default '',
-                                                      p_genero text default 'mixto') returns text
+                                                      p_genero text default 'indistinto') returns text
 language plpgsql security definer set search_path = public as $$
 declare v_email text := exigir_admin();
 begin

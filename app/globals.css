@@ -327,9 +327,7 @@ main { flex: 1; }
 .lugar-mini { font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px dashed rgba(255,255,255,.25); color: var(--texto-suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lugar-mini.ocupado { border-style: solid; border-color: var(--linea); background: var(--profundo); color: var(--blanco); }
 .lugar-mini small { color: var(--texto-suave); }
-.cancha { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; margin-top: 14px; padding: 14px; border-radius: var(--radio); background: linear-gradient(180deg, rgba(0,96,208,.25), rgba(0,96,208,.08)); border: 1px solid rgba(0,96,208,.5); }
-.pareja { display: grid; gap: 8px; }
-.vs { font-family: var(--titulos); font-style: italic; font-weight: 800; color: var(--lima); }
+.cancha { display: grid; gap: 10px; margin-top: 14px; padding: 14px; border-radius: var(--radio); background: linear-gradient(180deg, rgba(0,96,208,.25), rgba(0,96,208,.08)); border: 1px solid rgba(0,96,208,.5); }
 .lugar { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px; border-radius: 10px; border: 1px dashed rgba(255,255,255,.3); font-size: 14px; }
 .lugar.ocupado { border-style: solid; border-color: var(--linea); background: var(--noche); }
 .lugar.gano { border-color: var(--lima); }
@@ -346,8 +344,9 @@ main { flex: 1; }
 .turno-admin.partido { border-left-color: #25d366; }
 .insignia.partido { background: rgba(37,211,102,.18); color: #5be38f; }
 .pildora.partido { background: #1d8a4a; border-color: #1d8a4a; color: #fff; }
-@media (max-width: 420px) { .cancha { grid-template-columns: 1fr; } .vs { text-align: center; } }
 .fila-horario { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
 .fila-horario select { width: 100%; padding: 12px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2); background: var(--profundo); color: var(--blanco); font-size: 16px; min-height: 46px; }
 .mi-caja { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: -6px 0 12px; font-size: 14px; color: var(--texto-suave); }
 .campo .opcion input { width: auto; min-height: 0; padding: 0; flex: none; }
+.lugares { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 420px) { .lugares { grid-template-columns: 1fr; } }

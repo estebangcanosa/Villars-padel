@@ -74,7 +74,7 @@ function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
   const [desde, setDesde] = useState<number | "">(Math.min(9, miNivel + 1));
   const [hasta, setHasta] = useState<number | "">(Math.max(1, miNivel - 1));
   const [nota, setNota] = useState("");
-  const [genero, setGenero] = useState<Genero>("mixto");
+  const [genero, setGenero] = useState<Genero>("indistinto");
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
 
