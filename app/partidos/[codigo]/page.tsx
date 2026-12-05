@@ -10,7 +10,7 @@ import FormResultado from "@/components/partidos/FormResultado";
 import PerfilJugador, { SelectorNivel } from "@/components/partidos/PerfilJugador";
 import { usePerfil } from "@/lib/sesion";
 import { fechaLarga, fechaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
-import { ESTADOS_PARTIDO, faltan, ganadores, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import { ESTADOS_PARTIDO, faltan, ganadores, generoTexto, hayLugarPara, lugaresLibres, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 
 export default function PaginaPartido() {
   return <Suspense fallback={null}><VerPartido /></Suspense>;
@@ -98,7 +98,20 @@ function VerPartido() {
                   <PerfilJugador perfil={null} titulo="Completá tu perfil para anotarte" onGuardado={setPerfil} />
                 </div>
               ) : null}
-              {p.yo?.puede_anotarse && perfil ? (
+              {p.yo?.puede_anotarse && perfil && p.genero !== "indistinto" && !perfil.sexo ? (
+                <div style={{ marginTop: 14 }}>
+                  <PerfilJugador perfil={perfil} titulo="Completá tu perfil para anotarte"
+                    bajada={`Este partido es ${generoTexto(p.genero).toLowerCase()}: contanos si sos hombre o mujer.`} onGuardado={setPerfil} />
+                </div>
+              ) : null}
+              {p.yo?.puede_anotarse && perfil && perfil.sexo && !hayLugarPara(p, perfil.sexo) ? (
+                <p className="mini" style={{ marginTop: 14 }}>
+                  {p.genero === "mixto"
+                    ? `Es mixto (2 hombres y 2 mujeres) y ya están los 2 lugares para ${perfil.sexo === "hombre" ? "hombres" : "mujeres"}.`
+                    : `Este partido es ${generoTexto(p.genero).toLowerCase()}.`}
+                </p>
+              ) : null}
+              {p.yo?.puede_anotarse && perfil && hayLugarPara(p, perfil.sexo) ? (
                 <button className="btn btn-bloque" style={{ marginTop: 14 }} disabled={haciendo}
                   onClick={() => hacer("anotarse_partido", { p_codigo: p.codigo })}>Anotarme</button>
               ) : null}
@@ -194,6 +207,7 @@ function Cancha({ p }: { p: Partido }) {
       <div className="lugares">
         {[0, 1, 2, 3].map((i) => {
           const j = p.jugadores[i];
+          const libre = lugaresLibres(p)[i - p.jugadores.length];
           return j ? (
             <div key={j.user_id} className={"lugar ocupado" + (p.ganador && p.ganador === j.equipo ? " gano" : "")}>
               <span className="avatar" aria-hidden="true">{j.nombre.charAt(0).toUpperCase()}</span>
@@ -205,7 +219,7 @@ function Cancha({ p }: { p: Partido }) {
               </span>
             </div>
           ) : (
-            <div key={`libre-${i}`} className="lugar"><span className="mini">⚪ ¿Vos?</span></div>
+            <div key={`libre-${i}`} className="lugar"><span className="mini">⚪ ¿Vos?{p.genero === "mixto" && libre ? ` (${libre})` : ""}</span></div>
           );
         })}
       </div>
