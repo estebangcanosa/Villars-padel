@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { rpc, waCliente } from "@/lib/admin";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 import { ESTADOS_PARTIDO, faltan, ganadores, Genero, generoTexto, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
+import Compartir from "@/components/partidos/Compartir";
 import FormResultado from "@/components/partidos/FormResultado";
 import { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
 
@@ -42,9 +43,10 @@ function ListaPartidos() {
   const [lista, setLista] = useState<Partido[] | null>(null);
   const [error, setError] = useState("");
   const [creando, setCreando] = useState(false);
+  const [grupo, setGrupo] = useState("");
 
   useEffect(() => {
-    rpc<{ hoy: string }>("info_publica").then((i) => { setHoy(i.hoy); setDesde(param || i.hoy); });
+    rpc<{ hoy: string; grupo_whatsapp?: string }>("info_publica").then((i) => { setHoy(i.hoy); setDesde(param || i.hoy); setGrupo(i.grupo_whatsapp ?? ""); });
   }, [param]);
 
   const cargar = useCallback(async () => {
@@ -86,15 +88,16 @@ function ListaPartidos() {
       {lista === null && !error ? <div className="esqueleto" style={{ height: 200 }} /> : null}
       {lista && !lista.length ? <div className="vacio">No hay partidos esta semana.</div> : null}
       <div style={{ display: "grid", gap: 10 }}>
-        {(lista ?? []).map((p) => <TarjetaAdmin key={p.id} p={p} hacer={hacer} />)}
+        {(lista ?? []).map((p) => <TarjetaAdmin key={p.id} p={p} grupo={grupo} hacer={hacer} />)}
       </div>
-      {creando ? <HojaCrear hoy={hoy} onCerrar={() => setCreando(false)} onListo={() => { setCreando(false); cargar(); }} /> : null}
+      {creando ? <HojaCrear hoy={hoy} grupo={grupo} onCerrar={() => { setCreando(false); cargar(); }} /> : null}
     </>
   );
 }
 
-function TarjetaAdmin({ p, hacer }: { p: Partido; hacer: (fn: () => Promise<unknown>) => void }) {
+function TarjetaAdmin({ p, grupo, hacer }: { p: Partido; grupo: string; hacer: (fn: () => Promise<unknown>) => void }) {
   const [agregando, setAgregando] = useState(false);
+  const [compartiendo, setCompartiendo] = useState(false);
   const [resultado, setResultado] = useState(false);
   const e = ESTADOS_PARTIDO[p.estado];
   const activo = ["abierto", "confirmado"].includes(p.estado);
@@ -140,6 +143,9 @@ function TarjetaAdmin({ p, hacer }: { p: Partido; hacer: (fn: () => Promise<unkn
       {p.sets ? <div className="mini" style={{ marginTop: 6 }}>Ganaron {ganadores(p)}: <b>{textoResultado(p)}</b>{p.resultado_por ? ` · cargó ${p.resultado_por.split("@")[0]}` : ""}</div> : null}
 
       <div className="acciones">
+        {p.estado === "abierto" && !empezo && faltan(p) > 0 ? (
+          <button className="btn btn-chico btn-whatsapp" onClick={() => setCompartiendo(true)}>Compartir en Falta 1</button>
+        ) : null}
         {activo && !empezo && p.jugadores.length < 4 ? <button className="btn btn-chico" onClick={() => setAgregando(true)}>+ Anotar jugador</button> : null}
         {p.estado === "abierto" && p.jugadores.length >= 2 ? (
           <button className="btn btn-chico btn-secundario" onClick={() => {
@@ -167,6 +173,7 @@ function TarjetaAdmin({ p, hacer }: { p: Partido; hacer: (fn: () => Promise<unkn
           <FormResultado p={p} onListo={() => { setResultado(false); hacer(async () => {}); }} />
         </div>
       ) : null}
+      {compartiendo ? <HojaCompartir p={p} grupo={grupo} onCerrar={() => setCompartiendo(false)} /> : null}
       {agregando ? <HojaAgregar p={p} onCerrar={() => setAgregando(false)} onListo={() => { setAgregando(false); hacer(async () => {}); }} /> : null}
     </div>
   );
@@ -221,7 +228,27 @@ function HojaAgregar({ p, onCerrar, onListo }: { p: Partido; onCerrar: () => voi
   );
 }
 
-function HojaCrear({ hoy, onCerrar, onListo }: { hoy: string; onCerrar: () => void; onListo: () => void }) {
+// Mensaje armado para el grupo Falta 1 (el mismo que ven los jugadores)
+function HojaCompartir({ p, grupo, titulo, onCerrar }: { p: Partido; grupo: string; titulo?: string; onCerrar: () => void }) {
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="t-compartir">
+        <div className="hoja-cabeza">
+          <div>
+            <h2 id="t-compartir" style={{ fontSize: 22 }}>{titulo ?? "Compartir partido"}</h2>
+            <div className="ayuda">{fechaCortaDeInstante(p.inicio)} {horaDeInstante(p.inicio)} · {generoTexto(p.genero)}</div>
+          </div>
+          <button className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <Compartir p={p} grupo={grupo} />
+        <button className="btn btn-bloque btn-secundario" style={{ marginTop: 12 }} onClick={onCerrar}>Listo</button>
+      </div>
+    </div>
+  );
+}
+
+function HojaCrear({ hoy, grupo, onCerrar }: { hoy: string; grupo: string; onCerrar: () => void }) {
+  const [creado, setCreado] = useState<Partido | null>(null);
   const [fecha, setFecha] = useState(hoy);
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [inicio, setInicio] = useState("");
@@ -241,10 +268,12 @@ function HojaCrear({ hoy, onCerrar, onListo }: { hoy: string; onCerrar: () => vo
     setError("");
     if (!inicio) return setError("Elegí un horario libre.");
     try {
-      await rpc("admin_crear_partido", { p_inicio: inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota, p_genero: genero });
-      onListo();
+      const codigo = await rpc<string>("admin_crear_partido", { p_inicio: inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota, p_genero: genero });
+      setCreado(await rpc<Partido>("ver_partido", { p_codigo: codigo }));
     } catch (err) { setError((err as Error).message); }
   }
+
+  if (creado) return <HojaCompartir p={creado} grupo={grupo} titulo="¡Partido creado! Compartilo" onCerrar={onCerrar} />;
 
   return (
     <div className="fondo-modal" onClick={onCerrar}>
