@@ -54,10 +54,10 @@ async function como(quien, sql, params = [], metadata = {}) {
 const socio = { email: SOCIO };
 const empleado = { email: EMPLEADO };
 
-async function nuevoJugador(nombre, nivel) {
+async function nuevoJugador(nombre, nivel, sexo = "hombre") {
   const j = { id: randomUUID(), email: `${nombre.toLowerCase()}@mail.com` };
   J[nombre] = j;
-  await como(j, "select guardar_perfil($1, $2, $3)", [`${nombre} Prueba`, "11 4000-" + String(1000 + Object.keys(J).length), nivel]);
+  await como(j, "select guardar_perfil($1, $2, $3, $4)", [`${nombre} Prueba`, "11 4000-" + String(1000 + Object.keys(J).length), nivel, sexo]);
   return j;
 }
 
@@ -272,9 +272,37 @@ test("estadísticas: el turno de un partido cuenta como alquilado", async () => 
 });
 
 test("tipo de partido: indistinto, mixto, masculino o femenino", async () => {
-  const codigo = await como(J.Nico, "select crear_partido($1, null, null, '', 'femenino')", [await turnoLibre(6)]);
+  for (const n of ["Sofi", "Lu", "Caro"]) await nuevoJugador(n, 5, "mujer");
+  await assert.rejects(como(J.Nico, "select crear_partido($1, null, null, '', 'femenino')", [await turnoLibre(6)]), /femenino/);
+  const codigo = await como(J.Sofi, "select crear_partido($1, null, null, '', 'femenino')", [await turnoLibre(6)]);
   assert.equal((await como(null, "select ver_partido($1)", [codigo])).genero, "femenino");
+  await assert.rejects(como(J.Nico, "select anotarse_partido($1)", [codigo]), /femenino/);
+  await como(J.Lu, "select anotarse_partido($1)", [codigo]);
   await assert.rejects(como(J.Nico, "select crear_partido($1, null, null, '', 'otro')", [await turnoLibre(7)]), /indistinto, mixto, masculino o femenino/);
   const c2 = await como(J.Nico, "select crear_partido($1)", [await turnoLibre(7)]);
   assert.equal((await como(null, "select ver_partido($1)", [c2])).genero, "indistinto");
+
+  // mixto: 2 hombres y 2 mujeres, nunca 3 y 1
+  const mx = await como(J.Juan, "select crear_partido($1, null, null, '', 'mixto')", [await turnoLibre(0, 3)]);
+  await como(J.Pedro, "select anotarse_partido($1)", [mx]);
+  await assert.rejects(como(J.Lucas, "select anotarse_partido($1)", [mx]), /mixto y ya están los 2 lugares para hombres/);
+  await assert.rejects(como(socio, "select admin_partido_agregar($1, $2)", [(await db.query("select id from partidos where codigo = $1", [mx])).rows[0].id, J.Lucas.id]), /2 lugares para hombres/);
+  await como(J.Sofi, "select anotarse_partido($1)", [mx]);
+  await como(J.Caro, "select anotarse_partido($1)", [mx]);
+  const v = await como(null, "select ver_partido($1)", [mx]);
+  assert.equal(v.estado, "confirmado");
+  assert.deepEqual(v.jugadores.map((x) => x.sexo).sort(), ["hombre", "hombre", "mujer", "mujer"]);
+
+  // sin sexo cargado no puede entrar a uno mixto; en indistinto sí
+  const sin = { id: randomUUID(), email: "sin@mail.com" };
+  await como(sin, "select guardar_perfil('Sin Dato', '1144440000', 5)");
+  const mx2 = await como(J.Juan, "select crear_partido($1, null, null, '', 'mixto')", [await turnoLibre(1, 3)]);
+  await assert.rejects(como(sin, "select anotarse_partido($1)", [mx2]), /hombre o mujer/);
+  await como(sin, "select anotarse_partido($1)", [c2]);
+  // guardar el perfil sin sexo no borra el que ya tenía; el club lo puede corregir
+  await como(J.Sofi, "select guardar_perfil('Sofi Prueba', '1144449999', 5)");
+  assert.equal((await como(J.Sofi, "select mi_perfil()")).sexo, "mujer");
+  await como(socio, "select admin_cambiar_sexo($1, 'mujer')", [sin.id]);
+  await como(sin, "select anotarse_partido($1)", [mx2]);
+  await assert.rejects(como(J.Nico, "select admin_cambiar_sexo($1, 'hombre')", [sin.id]));
 });

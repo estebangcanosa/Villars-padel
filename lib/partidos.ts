@@ -14,7 +14,10 @@ export type JugadorPartido = {
   verificado: boolean;
   equipo: 1 | 2;
   creador: boolean;
+  sexo?: Sexo | null;
 };
+
+export type Sexo = "hombre" | "mujer";
 
 export type Genero = "indistinto" | "mixto" | "masculino" | "femenino";
 export const GENEROS: { id: Genero; texto: string }[] = [
@@ -69,9 +72,29 @@ export type Perfil = {
   nombre: string;
   celular: string;
   nivel: number;
+  sexo: Sexo | null;
   nivel_verificado: number | null;
   calificaciones: number;
 };
+
+// Lugares libres: en un partido mixto dice si falta un hombre o una mujer (siempre 2 y 2);
+// en masculino y femenino, todos los lugares son de ese sexo.
+export function lugaresLibres(p: Pick<Partido, "genero" | "jugadores">): (Sexo | null)[] {
+  const libres = Math.max(0, 4 - p.jugadores.length);
+  if (p.genero === "masculino") return Array(libres).fill("hombre");
+  if (p.genero === "femenino") return Array(libres).fill("mujer");
+  if (p.genero !== "mixto") return Array(libres).fill(null);
+  const cuantos = (s: Sexo) => p.jugadores.filter((j) => j.sexo === s).length;
+  const h = Math.max(0, 2 - cuantos("hombre"));
+  const m = Math.max(0, 2 - cuantos("mujer"));
+  return [...Array(h).fill("hombre"), ...Array(m).fill("mujer")].slice(0, libres);
+}
+
+// ¿Puede entrar alguien de este sexo? (el servidor lo controla igual)
+export function hayLugarPara(p: Pick<Partido, "genero" | "jugadores">, sexo: Sexo | null | undefined) {
+  if (p.genero === "indistinto") return true;
+  return !!sexo && lugaresLibres(p).includes(sexo);
+}
 
 export const ESTADOS_PARTIDO: Record<EstadoPartido, { texto: string; clase: string }> = {
   abierto: { texto: "Buscando jugadores", clase: "pendiente" },
@@ -125,7 +148,7 @@ export function mensajeFalta(p: Partido) {
     ...(p.nota ? [`📝 ${p.nota}`] : []),
     "",
     ...p.jugadores.map((j) => `🟢 ${j.nombre}`),
-    ...Array.from({ length: f }, () => "⚪ ¿Vos?"),
+    ...lugaresLibres(p).map((s) => (p.genero === "mixto" && s ? `⚪ ¿Vos? (${s})` : "⚪ ¿Vos?")),
     "",
     "📍 *Villars Padel Club*",
     `${CLUB.direccion} ${CLUB.mapa}`,

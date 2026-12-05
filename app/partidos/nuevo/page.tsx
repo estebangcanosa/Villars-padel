@@ -6,10 +6,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Barra, Pie } from "@/components/Marco";
 import Calendario from "@/components/Calendario";
-import PerfilJugador, { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
+import PerfilJugador, { SelectorGenero, SelectorNivel, SelectorSexo } from "@/components/partidos/PerfilJugador";
 import { usePerfil } from "@/lib/sesion";
 import { fechaLarga, InfoPublica, pesos, Turno } from "@/lib/formato";
-import { Genero, nivelTexto } from "@/lib/partidos";
+import { Genero, nivelTexto, Perfil, Sexo } from "@/lib/partidos";
 
 type Eleccion = { turno: Turno; fecha: string; info: InfoPublica } | null;
 
@@ -59,17 +59,19 @@ function NuevoPartido() {
       </main>
       <Pie />
       {eleccion && perfil ? (
-        <FormularioPartido {...eleccion} miNivel={perfil.nivel_verificado ?? perfil.nivel}
+        <FormularioPartido {...eleccion} perfil={perfil} onPerfil={setPerfil}
           onCerrar={() => setEleccion(null)} onTurnoTomado={() => setRecargar((n) => n + 1)} />
       ) : null}
     </>
   );
 }
 
-function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
-  turno: Turno; fecha: string; info: InfoPublica; miNivel: number; onCerrar: () => void; onTurnoTomado: () => void;
+function FormularioPartido({ turno, fecha, perfil, onPerfil, onCerrar, onTurnoTomado }: {
+  turno: Turno; fecha: string; info: InfoPublica; perfil: Perfil; onPerfil: (p: Perfil) => void; onCerrar: () => void; onTurnoTomado: () => void;
 }) {
   const router = useRouter();
+  const miNivel = perfil.nivel_verificado ?? perfil.nivel;
+  const [sexo, setSexo] = useState<Sexo | "">(perfil.sexo ?? "");
   // Por defecto: una categoría arriba y una abajo de la propia
   const [desde, setDesde] = useState<number | "">(Math.min(9, miNivel + 1));
   const [hasta, setHasta] = useState<number | "">(Math.max(1, miNivel - 1));
@@ -80,7 +82,14 @@ function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
 
   async function crear(e: React.FormEvent) {
     e.preventDefault();
+    const faltaSexo = genero !== "indistinto" && !perfil.sexo;
+    if (faltaSexo && !sexo) return setError("Elegí si sos hombre o mujer.");
     setError(""); setEnviando(true);
+    if (faltaSexo) {
+      const r = await supabase.rpc("guardar_perfil", { p_nombre: perfil.nombre, p_celular: perfil.celular, p_nivel: perfil.nivel, p_sexo: sexo });
+      if (r.error) { setEnviando(false); return setError(r.error.message); }
+      onPerfil(r.data as Perfil);
+    }
     const { data, error } = await supabase.rpc("crear_partido", {
       p_inicio: turno.inicio, p_nivel_min: hasta || null, p_nivel_max: desde || null, p_nota: nota, p_genero: genero,
     });
@@ -122,7 +131,14 @@ function FormularioPartido({ turno, fecha, miNivel, onCerrar, onTurnoTomado }: {
           <div className="campo">
             <label>¿Quiénes juegan?</label>
             <div><SelectorGenero valor={genero} onCambio={setGenero} /></div>
+            {genero === "mixto" ? <span className="ayuda">2 hombres y 2 mujeres.</span> : null}
           </div>
+          {genero !== "indistinto" && !perfil.sexo ? (
+            <div className="campo">
+              <label>¿Vos sos hombre o mujer?</label>
+              <div><SelectorSexo valor={sexo} onCambio={setSexo} /></div>
+            </div>
+          ) : null}
           <div className="campo">
             <label htmlFor="np-nota">Nota (opcional)</label>
             <input id="np-nota" maxLength={200} value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej. Partido tranqui, traigo pelotas" />

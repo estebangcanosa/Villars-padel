@@ -9,7 +9,7 @@ import FormResultado from "@/components/partidos/FormResultado";
 import { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
 
 type JugadorAdmin = {
-  user_id: string; nombre: string; email: string; celular: string; nivel: number;
+  user_id: string; nombre: string; email: string; celular: string; nivel: number; sexo: "hombre" | "mujer" | null;
   nivel_verificado: number | null; calificaciones: number; partidos: number; creado_at: string;
 };
 
@@ -311,6 +311,12 @@ function Jugadores() {
     cargar();
   }
 
+  async function cambiarSexo(j: JugadorAdmin, sexo: string) {
+    if (!sexo || sexo === j.sexo) return;
+    try { await rpc("admin_cambiar_sexo", { p_user: j.user_id, p_sexo: sexo }); } catch (e) { alert((e as Error).message); }
+    cargar();
+  }
+
   return (
     <>
       <div className="campo">
@@ -326,12 +332,19 @@ function Jugadores() {
       {lista?.length ? (
         <div className="tabla-scroll">
           <table className="tabla">
-            <thead><tr><th>Jugador</th><th>Celular</th><th>Declarada</th><th>Compañeros</th><th className="num-col">Partidos</th></tr></thead>
+            <thead><tr><th>Jugador</th><th>Celular</th><th>Sexo</th><th>Declarada</th><th>Compañeros</th><th className="num-col">Partidos</th></tr></thead>
             <tbody>
               {lista.map((j) => (
                 <tr key={j.user_id}>
                   <td><b>{j.nombre}</b><div className="mini">{j.email}</div></td>
                   <td>{waCliente(j.celular) ? <a href={waCliente(j.celular)} target="_blank" rel="noopener">{celularLindo(j.celular)}</a> : j.celular}</td>
+                  <td className="campo" style={{ marginBottom: 0 }}>
+                    <select aria-label={`Sexo de ${j.nombre}`} value={j.sexo ?? ""} onChange={(e) => cambiarSexo(j, e.target.value)}>
+                      {j.sexo ? null : <option value="">Sin cargar</option>}
+                      <option value="hombre">Hombre</option>
+                      <option value="mujer">Mujer</option>
+                    </select>
+                  </td>
                   <td className="campo" style={{ marginBottom: 0 }}><SelectorNivel id={`n-${j.user_id}`} valor={j.nivel} onCambio={(n) => cambiar(j, n)} /></td>
                   <td>{j.nivel_verificado ? `${nivelTexto(j.nivel_verificado)} ✓` : "—"} <span className="mini">({j.calificaciones})</span></td>
                   <td className="num-col">{j.partidos}</td>

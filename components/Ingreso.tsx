@@ -11,6 +11,7 @@ export default function Ingreso({ titulo, bajada, volverA, datosJugador = false 
   const [nombre, setNombre] = useState("");
   const [celular, setCelular] = useState("");
   const [nivel, setNivel] = useState("");
+  const [sexo, setSexo] = useState("");
   const [email, setEmail] = useState("");
   const [clave, setClave] = useState("");
   const [clave2, setClave2] = useState("");
@@ -48,7 +49,7 @@ export default function Ingreso({ titulo, bajada, volverA, datosJugador = false 
         if (clave !== clave2) throw new Error("Las contraseñas no coinciden.");
         const { data, error } = await supabase.auth.signUp({
           email, password: clave,
-          options: { emailRedirectTo: urlVuelta(), data: datosJugador ? { nombre: nombre.trim(), celular: celular.trim(), nivel: Number(nivel) } : { nombre: nombre.trim() } },
+          options: { emailRedirectTo: urlVuelta(), data: datosJugador ? { nombre: nombre.trim(), celular: celular.trim(), nivel: Number(nivel), sexo } : { nombre: nombre.trim() } },
         });
         if (error) throw new Error(/rate limit/i.test(error.message) ? "Hay muchos registros en este momento. Probá en un rato o entrá con Google." : error.message);
         if (!data.session) setMsj("¡Listo! Te mandamos un mail para confirmar tu email (fijate en Spam). Tocá el link y ya podés entrar.");
@@ -104,6 +105,15 @@ export default function Ingreso({ titulo, bajada, volverA, datosJugador = false 
                 {NIVELES.map((n) => <option key={n} value={n}>{nivelTexto(n)} categoría</option>)}
               </select>
               <span className="ayuda">De 9na (recién empezás) a 1ra. Sirve para anotarte en partidos; después la verifican tus compañeros.</span>
+            </div>
+            <div className="campo">
+              <label htmlFor="in-sexo">¿Hombre o mujer?</label>
+              <select id="in-sexo" required value={sexo} onChange={(e) => setSexo(e.target.value)}>
+                <option value="">Elegí</option>
+                <option value="hombre">Hombre</option>
+                <option value="mujer">Mujer</option>
+              </select>
+              <span className="ayuda">Para los partidos mixtos (2 hombres y 2 mujeres), masculinos y femeninos.</span>
             </div>
           </>
         ) : null}

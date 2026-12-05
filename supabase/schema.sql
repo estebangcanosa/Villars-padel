@@ -2309,6 +2309,9 @@ create table if not exists public.jugadores (
   actualizado_at timestamptz not null default now()
 );
 
+-- Hombre o mujer: hace falta para los partidos mixtos (2 y 2), masculinos y femeninos.
+alter table public.jugadores add column if not exists sexo text check (sexo in ('hombre', 'mujer'));
+
 create table if not exists public.partidos (
   id               uuid primary key default gen_random_uuid(),
   codigo           text not null unique default substr(md5(gen_random_uuid()::text), 1, 8),  -- va en el link
@@ -2432,6 +2435,7 @@ language sql stable security definer set search_path = public as $$
                'celular', case when p_staff then j.celular end,
                'nivel', coalesce(nivel_verificado(j.user_id), j.nivel),
                'verificado', nivel_verificado(j.user_id) is not null,
+               'sexo', j.sexo,
                'equipo', pj.equipo,
                'creador', pj.user_id = p.creado_por)
              order by pj.anotado_at)
@@ -2468,6 +2472,30 @@ begin
     update public.reservas set estado = 'pendiente', confirmada_at = null, confirmada_por = null,
                                vence_at = case when v_vence > now() then v_vence else r.inicio end
      where id = r.id;
+  end if;
+end $$;
+
+-- Controla que un jugador pueda entrar según el tipo de partido:
+-- masculino = sólo hombres, femenino = sólo mujeres, mixto = 2 hombres y 2 mujeres, indistinto = cualquiera.
+-- p_quien: 'vos' (el que se anota o arma) o el nombre del jugador (cuando lo anota el club).
+create or replace function public.controlar_genero(p_genero text, p_partido uuid, p_sexo text, p_quien text) returns void
+language plpgsql stable security definer set search_path = public as $$
+declare n int;
+begin
+  if coalesce(p_genero, 'indistinto') = 'indistinto' then return; end if;
+  if p_sexo is null then
+    raise exception '%', case when p_quien = 'vos'
+      then 'Para este partido hace falta saber si sos hombre o mujer: completalo en tu perfil de jugador.'
+      else p_quien || ' no tiene cargado si es hombre o mujer: cargalo en Partidos → Jugadores.' end;
+  end if;
+  if p_genero = 'masculino' and p_sexo <> 'hombre' then raise exception 'Este partido es masculino.'; end if;
+  if p_genero = 'femenino' and p_sexo <> 'mujer' then raise exception 'Este partido es femenino.'; end if;
+  if p_genero = 'mixto' and p_partido is not null then
+    select count(*) into n from public.partido_jugadores pj join public.jugadores j on j.user_id = pj.user_id
+     where pj.partido_id = p_partido and j.sexo = p_sexo;
+    if n >= 2 then
+      raise exception 'Este partido es mixto y ya están los 2 lugares para %.', case p_sexo when 'hombre' then 'hombres' else 'mujeres' end;
+    end if;
   end if;
 end $$;
 
@@ -2515,6 +2543,7 @@ begin
     if (v_min is not null and v_nivel < v_min) or (v_max is not null and v_nivel > v_max) then
       raise exception 'Tu categoría (%) tiene que estar dentro de las categorías del partido.', nivel_texto(v_nivel);
     end if;
+    perform controlar_genero(coalesce(p_genero, 'indistinto'), null, yo.sexo, 'vos');
     if (select count(*) from public.partidos p join public.reservas r on r.id = p.reserva_id
          where p.creado_por = p_creador and r.estado = 'pendiente' and r.vence_at > now()) >= 2 then
       raise exception 'Ya tenés 2 partidos buscando jugadores. Esperá a que se completen antes de armar otro.';
@@ -2573,6 +2602,7 @@ begin
   end if;
   select count(*) into n from public.partido_jugadores where partido_id = p.id;
   if n >= 4 then raise exception 'El partido ya está completo.'; end if;
+  perform controlar_genero(p.genero, p.id, j.sexo, case when p_forzar then j.nombre else 'vos' end);
 
   if not p_forzar then
     v_nivel := coalesce(nivel_verificado(p_user), j.nivel);
@@ -2639,19 +2669,22 @@ begin
     v_nombre := trim(regexp_replace(coalesce(m ->> 'nombre', m ->> 'full_name', m ->> 'name', ''), '\s+', ' ', 'g'));
     v_cel := normalizar_celular(m ->> 'celular');
     if length(v_nombre) between 2 and 60 and length(v_cel) = 10 and coalesce(m ->> 'nivel', '') ~ '^[1-9]$' then
-      insert into public.jugadores (user_id, email, nombre, celular, nivel)
-      values (v_uid, lower(coalesce(auth.jwt() ->> 'email', '')), v_nombre, v_cel, (m ->> 'nivel')::smallint)
+      insert into public.jugadores (user_id, email, nombre, celular, nivel, sexo)
+      values (v_uid, lower(coalesce(auth.jwt() ->> 'email', '')), v_nombre, v_cel, (m ->> 'nivel')::smallint,
+              case when m ->> 'sexo' in ('hombre', 'mujer') then m ->> 'sexo' end)
       on conflict (user_id) do nothing;
     end if;
   end if;
   return (select jsonb_build_object(
-            'user_id', j.user_id, 'nombre', j.nombre, 'celular', j.celular, 'nivel', j.nivel,
+            'user_id', j.user_id, 'nombre', j.nombre, 'celular', j.celular, 'nivel', j.nivel, 'sexo', j.sexo,
             'nivel_verificado', nivel_verificado(j.user_id),
             'calificaciones', (select count(*) from public.calificaciones c where c.a_user = j.user_id))
             from public.jugadores j where j.user_id = v_uid);
 end $$;
 
-create or replace function public.guardar_perfil(p_nombre text, p_celular text, p_nivel int) returns jsonb
+drop function if exists public.guardar_perfil(text, text, int);
+-- p_sexo: 'hombre' o 'mujer'; vacío = deja el que tenía.
+create or replace function public.guardar_perfil(p_nombre text, p_celular text, p_nivel int, p_sexo text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_uid uuid := auth.uid();
@@ -2662,13 +2695,14 @@ begin
   if length(v_nombre) < 2 or length(v_nombre) > 60 then raise exception 'Poné tu nombre y apellido.'; end if;
   if length(v_cel) <> 10 then raise exception 'Revisá el celular: tiene que tener característica y número, ej. 11 7658-5684.'; end if;
   if p_nivel is null or p_nivel not between 1 and 9 then raise exception 'Elegí tu categoría (de 9na a 1ra).'; end if;
-  insert into public.jugadores (user_id, email, nombre, celular, nivel)
-  values (v_uid, lower(coalesce(auth.jwt() ->> 'email', '')), v_nombre, v_cel, p_nivel)
+  if p_sexo is not null and p_sexo not in ('hombre', 'mujer') then raise exception 'Elegí hombre o mujer.'; end if;
+  insert into public.jugadores (user_id, email, nombre, celular, nivel, sexo)
+  values (v_uid, lower(coalesce(auth.jwt() ->> 'email', '')), v_nombre, v_cel, p_nivel, p_sexo)
   on conflict (user_id) do update
     set email = excluded.email, nombre = excluded.nombre, celular = excluded.celular,
-        nivel = excluded.nivel, actualizado_at = now()
-    where (jugadores.email, jugadores.nombre, jugadores.celular, jugadores.nivel)
-          is distinct from (excluded.email, excluded.nombre, excluded.celular, excluded.nivel);
+        nivel = excluded.nivel, sexo = coalesce(excluded.sexo, jugadores.sexo), actualizado_at = now()
+    where (jugadores.email, jugadores.nombre, jugadores.celular, jugadores.nivel, jugadores.sexo)
+          is distinct from (excluded.email, excluded.nombre, excluded.celular, excluded.nivel, coalesce(excluded.sexo, jugadores.sexo));
   return mi_perfil();
 end $$;
 
@@ -2985,7 +3019,7 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
              'user_id', j.user_id, 'nombre', j.nombre, 'email', j.email, 'celular', j.celular,
-             'nivel', j.nivel, 'nivel_verificado', nivel_verificado(j.user_id),
+             'nivel', j.nivel, 'sexo', j.sexo, 'nivel_verificado', nivel_verificado(j.user_id),
              'calificaciones', (select count(*) from public.calificaciones c where c.a_user = j.user_id),
              'partidos', (select count(*) from public.partido_jugadores pj
                             join public.partidos p on p.id = pj.partido_id
@@ -2995,6 +3029,16 @@ begin
            order by j.nombre)
       from public.jugadores j
      where lower(j.nombre) like q or lower(j.email) like q or j.celular like q), '[]');
+end $$;
+
+-- Cargar o corregir si un jugador es hombre o mujer.
+create or replace function public.admin_cambiar_sexo(p_user uuid, p_sexo text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  if p_sexo not in ('hombre', 'mujer') then raise exception 'Elegí hombre o mujer.'; end if;
+  update public.jugadores set sexo = p_sexo, actualizado_at = now() where user_id = p_user;
+  if not found then raise exception 'No encontramos ese jugador.'; end if;
 end $$;
 
 -- Corregir la categoría declarada de un jugador.
@@ -3010,21 +3054,24 @@ end $$;
 -- Permisos: lo público se puede ver sin cuenta; lo interno no se llama desde afuera.
 grant execute on function public.ver_partido(text), public.partidos_abiertos(), public.ranking(int, date)
   to anon, authenticated;
-grant execute on function public.mi_perfil(), public.guardar_perfil(text, text, int), public.mis_partidos(),
+grant execute on function public.mi_perfil(), public.guardar_perfil(text, text, int, text), public.mis_partidos(),
   public.crear_partido(timestamptz, int, int, text, text), public.anotarse_partido(text, int), public.bajarse_partido(text),
   public.calificar_jugadores(text, jsonb), public.cargar_resultado(text, jsonb, uuid[]),
   public.admin_partidos(date, date), public.admin_crear_partido(timestamptz, int, int, text, text),
   public.admin_partido_agregar(uuid, uuid, int), public.admin_partido_quitar(uuid, uuid),
-  public.admin_borrar_resultado(uuid), public.admin_jugadores(text), public.admin_cambiar_nivel(uuid, int)
+  public.admin_borrar_resultado(uuid), public.admin_jugadores(text), public.admin_cambiar_nivel(uuid, int),
+  public.admin_cambiar_sexo(uuid, text)
   to authenticated;
-revoke execute on function public.mi_perfil(), public.guardar_perfil(text, text, int), public.mis_partidos(),
+revoke execute on function public.mi_perfil(), public.guardar_perfil(text, text, int, text), public.mis_partidos(),
   public.crear_partido(timestamptz, int, int, text, text), public.anotarse_partido(text, int), public.bajarse_partido(text),
   public.calificar_jugadores(text, jsonb), public.cargar_resultado(text, jsonb, uuid[]),
   public.admin_partidos(date, date), public.admin_crear_partido(timestamptz, int, int, text, text),
   public.admin_partido_agregar(uuid, uuid, int), public.admin_partido_quitar(uuid, uuid),
-  public.admin_borrar_resultado(uuid), public.admin_jugadores(text), public.admin_cambiar_nivel(uuid, int)
+  public.admin_borrar_resultado(uuid), public.admin_jugadores(text), public.admin_cambiar_nivel(uuid, int),
+  public.admin_cambiar_sexo(uuid, text)
   from public, anon;
 revoke execute on function public.partido_json(uuid, boolean), public.sincronizar_partido(uuid),
+  public.controlar_genero(text, uuid, text, text),
   public.crear_partido_interno(timestamptz, int, int, text, uuid, text, text),
   public.agregar_jugador_interno(uuid, uuid, int, boolean, text), public.quitar_jugador_interno(uuid, uuid, text),
   public.nivel_verificado(uuid)
