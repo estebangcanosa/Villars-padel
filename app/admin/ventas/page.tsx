@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
@@ -258,6 +258,11 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
   const [form, setForm] = useState<typeof vacio | null>(null);
   const [stockDe, setStockDe] = useState<Producto | null>(null);
   const [error, setError] = useState("");
+  const refForm = useRef<HTMLFormElement>(null);
+  const abierto = form ? form.id || "nuevo" : "";
+  useEffect(() => {
+    if (abierto) refForm.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [abierto]);
 
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
@@ -269,12 +274,9 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
     } catch (err) { setError((err as Error).message); }
   }
 
-  return (
-    <>
-      {!form ? <button className="btn btn-chico" style={{ marginBottom: 14 }} onClick={() => setForm({ ...vacio })}>+ Nuevo producto</button> : null}
-
-      {form ? (
-        <form className="caja" onSubmit={guardar} style={{ marginBottom: 16 }}>
+  // Se abre en el lugar del producto que se edita (o arriba si es nuevo) y se desplaza hasta él.
+  const formulario = form ? (
+        <form ref={refForm} className="caja" onSubmit={guardar} style={{ marginBottom: 16, borderColor: "var(--lima)", scrollMarginTop: 130 }}>
           <h2 style={{ fontSize: 20, marginBottom: 12 }}>{form.id ? "Editar producto" : "Nuevo producto"}</h2>
           <div className="campo"><label htmlFor="p-n">Nombre</label><input id="p-n" required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Ej. Gatorade 500ml" /></div>
           <div className="rejilla-2">
@@ -316,12 +318,19 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
             <button type="button" className="btn btn-chico btn-secundario" onClick={() => setForm(null)}>Cancelar</button>
           </div>
         </form>
-      ) : null}
+  ) : null;
+
+  return (
+    <>
+      {!form ? <button className="btn btn-chico" style={{ marginBottom: 14 }} onClick={() => setForm({ ...vacio })}>+ Nuevo producto</button> : null}
+
+      {form && !form.id ? formulario : null}
 
       {!productos.length && !form ? <div className="vacio">Todavía no hay productos.</div> : null}
       <div style={{ display: "grid", gap: 8 }}>
         {productos.map((p) => {
           const bajo = p.controla_stock && p.stock <= p.stock_minimo;
+          if (form?.id === p.id) return <div key={p.id}>{formulario}</div>;
           return (
             <div key={p.id} className="caja" style={{ opacity: p.activo ? 1 : 0.5 }}>
               <div className="fila">
@@ -341,10 +350,10 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
                 </span>
                 <span style={{ display: "flex", gap: 6 }}>
                   {p.controla_stock ? <button className="btn btn-chico btn-azul" onClick={() => setStockDe(p)}>Stock</button> : null}
-                  <button className="btn btn-chico btn-secundario" onClick={() => setForm({
+                  <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setForm({
                     id: p.id, nombre: p.nombre, categoria: p.categoria, precio: String(p.precio), costo: p.costo == null ? "" : String(p.costo), controla_stock: p.controla_stock,
                     stock_minimo: String(p.stock_minimo), activo: p.activo, stock_inicial: "",
-                  })}>Editar</button>
+                  }); }}>Editar</button>
                 </span>
               </div>
             </div>
