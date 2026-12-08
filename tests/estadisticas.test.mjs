@@ -291,7 +291,7 @@ test("precio de costo: ganancia del buffet y los empleados no lo ven", async () 
 test("seña en garantía de turnos fijos: no se descuenta del turno, se usa si no vino, pasa por la caja", async () => {
   const dia = (await db.query("select extract(dow from hoy_ar() + 3)::int d")).rows[0].d;
   const { rows: [f] } = await db.query(
-    "insert into turnos_fijos (dia, hora, nombre, celular, desde, sena) values ($1, '19:30', 'Fijo Seña', '9999999999', hoy_ar(), 10000) returning id", [dia]);
+    "insert into turnos_fijos (dia, hora, nombre, celular, desde, sena) values ($1, '10:30', 'Fijo Seña', '9999999999', hoy_ar(), 10000) returning id", [dia]);
   await db.query("select generar_fijos(10)");
   const cajaAntes = (await comoSocio("select est_caja()")).find((c) => c.persona === SOCIO_A).saldo;
 
@@ -335,6 +335,7 @@ test("seña en garantía de turnos fijos: no se descuenta del turno, se usa si n
 });
 
 test("turno fijo con varios días (martes y jueves 19:30) y una sola seña", async () => {
+  // (Ningún otro test usa martes/jueves 19:30, así que no hay conflictos sea cual sea el día en que se corra.)
   const r = await comoSocio(`select admin_guardar_fijo('{"nombre":"Mauro","celular":"1123456789","sena":10000,
     "horarios":[{"dia":2,"hora":"19:30"},{"dia":4,"hora":"19:30"}]}')`);
   assert.equal(r.conflictos.length, 0);
