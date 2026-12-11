@@ -350,3 +350,11 @@ main { flex: 1; }
 .campo .opcion input { width: auto; min-height: 0; padding: 0; flex: none; }
 .lugares { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 @media (max-width: 420px) { .lugares { grid-template-columns: 1fr; } }
+
+/* ===== App instalada (iPhone con notch) y notificaciones ===== */
+.barra { padding-top: env(safe-area-inset-top); }
+.pestanas { top: calc(60px + env(safe-area-inset-top)); }
+.subpestanas { top: calc(108px + env(safe-area-inset-top)); }
+.aviso-notif { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: -6px 0 12px; padding: 10px 12px; border: 1px solid var(--azul); border-radius: var(--radio); background: rgba(0, 96, 208, 0.15); font-size: 14px; }
+.aviso-notif.ok { border-color: transparent; background: none; padding: 0; color: var(--texto-suave); font-size: 13px; }
+.turno-admin.resaltada, .caja.resaltada { outline: 3px solid var(--lima); outline-offset: 2px; scroll-margin-top: 140px; }

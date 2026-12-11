@@ -38,6 +38,10 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Colores | `app/globals.css`, arriba de todo (`--azul`, `--noche`, `--profundo`, `--lima`) | Sí, 1 línea |
 | Tipografías | `app/layout.tsx` (link de Google Fonts) y `app/globals.css` (`--titulos`, `--cuerpo`) | Sí |
 | Ícono / logo | `public/pelota.svg` (reemplazar el archivo, mismo nombre) | No |
+| Ícono de la app instalada en el teléfono | `public/iconos/` (PNG de 192, 512, 180 y maskable; mismos nombres) | No |
+| Nombre y colores de la app instalada | `app/manifest.ts` | Sí, textos |
+| Texto de las notificaciones ("Nueva reserva", "Reserva cancelada") | `supabase/schema.sql`, función `push_tomar_evento` (+ migración nueva) | Sí, textos |
+| Dirección de la web que usan las notificaciones | Supabase → Table Editor → `configuracion` → `sitio_url` | No |
 | Mensajes de error al reservar ("ese turno ya no está libre"…) | `supabase/schema.sql`, función `crear_reserva` | Sí, textos |
 
 **Cómo editar un archivo de código sin programar:** en GitHub abrís el archivo → ícono del lápiz ✏️ → cambiás el texto (sólo lo que está entre comillas) → *Commit changes*. Vercel publica la web actualizada sola en 1–2 minutos.
@@ -236,6 +240,25 @@ Un Google Sheet que baja solo (todas las mañanas o con un botón) los números 
 
 ---
 
+## 3 sexies. App en el teléfono y notificaciones
+
+La web se puede **instalar como app** (PWA): ícono en la pantalla de inicio, se abre a pantalla completa con los colores del club.
+
+**Notificaciones (socios y empleados):** cada vez que se **crea** una reserva (desde la web) o se **cancela** cualquier reserva (de cliente, turno fijo o partido), llega un aviso a todos los dispositivos activados: *"Nueva reserva — Juan Pérez · sáb 13/12 · 19:30 a 21:00 · falta la seña"*. Al tocarlo se abre el panel en ese día con la reserva resaltada.
+
+**Activarlas en cada dispositivo** (cada socio/empleado en el suyo; se pueden tener varios):
+- **iPhone / iPad** (iOS 16.4 o más nuevo): abrir la web en **Safari** → botón **Compartir** → **Agregar a pantalla de inicio** → abrir la app desde ese ícono → entrar a `/admin` → **Activar notificaciones** → *Permitir*. En Safari sin instalar no funciona (Apple no lo permite); el panel muestra estas instrucciones.
+- **Android / computadora** (Chrome, Edge, Firefox): entrar a `/admin` → **Activar notificaciones** → *Permitir*. (Opcional en Android: menú ⋮ → *Instalar app*.)
+- Para dejar de recibirlas en ese dispositivo: **Desactivar**, en el mismo cartel.
+
+**Cómo funciona:** al guardarse la reserva, la base anota un evento y le avisa a la web (`/api/push/evento`, con la extensión `pg_net` de Supabase); la web manda los avisos. Si algo falla (sin internet, sin configurar, teléfono apagado), **la reserva se guarda igual**: el aviso sale después y cualquier error se ignora. Cada evento se avisa una sola vez. Si un teléfono dio de baja la suscripción (desinstaló la app, borró datos), se borra sola de la base.
+
+**Configuración necesaria (una sola vez):** en Vercel, la variable `SUPABASE_SERVICE_ROLE_KEY` (ver *Puesta en marcha*). Las claves VAPID (las "firmas" de las notificaciones) **no hay que cargarlas**: la web las genera sola la primera vez y las guarda en la tabla privada `push_claves`; la privada nunca sale del servidor. Si alguna vez cambia la dirección de la web, actualizar `configuracion` → `sitio_url`.
+
+**Si no llegan:** revisar que la variable esté en Vercel (y que se haya hecho *Redeploy*); en Vercel → *Logs* buscar `push:`; en Supabase → Table Editor → `push_suscripciones` tiene que haber una fila por dispositivo; en el iPhone, *Ajustes → Notificaciones → Villars Padel* tiene que estar permitido. No se avisan los partidos nuevos ni los turnos fijos que se generan solos (sí sus cancelaciones).
+
+---
+
 ## 4. Archivos del proyecto
 
 ```
@@ -267,6 +290,12 @@ lib/partidos.ts                ← categorías, estados y mensaje para el grupo 
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono
+public/iconos/                 ← íconos de la app instalada (PWA)
+app/manifest.ts                ← nombre, colores e íconos de la app instalada
+public/sw.js                   ← service worker: muestra las notificaciones y abre la reserva al tocarlas
+components/admin/Notificaciones.tsx ← botón "Activar notificaciones" del panel
+lib/push-servidor.ts           ← envío de notificaciones (sólo servidor)
+app/api/push/                  ← evento (lo llama la base) y clave (clave pública VAPID)
 supabase/schema.sql            ← TODA la base de datos (tablas, reglas, funciones)
 .env.example                   ← modelo de las variables de entorno
 ```
@@ -327,6 +356,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
    - Authentication → URL Configuration → **Site URL** = `https://villars-padel.vercel.app` y en **Redirect URLs** agregar `https://villars-padel.vercel.app/**`. Si no se hace, los mails de confirmación llevan a "localhost" y no funcionan.
 3. Crear cuenta en **Vercel** con GitHub → importar el proyecto → cargar las variables de entorno:
    - `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` (Supabase → Project Settings → API).
+   - `SUPABASE_SERVICE_ROLE_KEY` (para las notificaciones): Supabase → Project Settings → **API Keys** → clave **`service_role`** (o **secret**) → *Reveal* → copiar. En Vercel → proyecto → Settings → **Environment Variables** → Key `SUPABASE_SERVICE_ROLE_KEY`, Value la clave, entorno **Production** (y Preview si querés), marcar **Sensitive** → Save. Después: Deployments → último → ⋯ → **Redeploy**. **Es secreta**: no lleva `NEXT_PUBLIC_`, no se comparte por chat ni se sube a GitHub.
 4. Deploy → queda en `https://<nombre>.vercel.app`.
 
 
@@ -358,7 +388,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ### Tests
 
-Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
+Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
 
 ```bash
 npm install
@@ -372,6 +402,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 11/12/2026 | **App instalable (PWA) y notificaciones Web Push** para socios y empleados: aviso al crear una reserva de cliente y al cancelar cualquier reserva (cliente, fijo o partido), con nombre, día y horario; al tocarlo abre el día con la reserva resaltada. Un dispositivo por persona o varios. La base avisa a la web con `pg_net` después de guardar (un error nunca frena la reserva); cada evento se avisa una vez y sólo si tiene menos de 15 minutos; suscripciones vencidas (404/410) se borran. Claves VAPID generadas y guardadas por la web (tabla privada), así la única variable nueva en Vercel es `SUPABASE_SERVICE_ROLE_KEY`. En iPhone requiere instalarla en la pantalla de inicio (iOS 16.4+). Migración `20261211120000_notificaciones_push.sql`. |
 | 04/12/2026 | **Mensaje del grupo Falta 1** con formato propio (día, hora, duración, nivel, mixto/masculino/femenino, anotados y lugares libres, dirección con mapa y link). Quien arma el partido elige indistinto (por defecto), mixto, masculino o femenino. Sin parejas a la vista: se arman en la cancha. Se abre una ventana para compartir apenas se crea el partido o alguien se suma. Dirección y link del mapa en `lib/club.ts`. |
 | 05/12/2026 | **Hombre o mujer en el perfil** (se pide al crear la cuenta; a los que ya tenían cuenta se les pide la primera vez que entran a un partido que no es indistinto). **Mixto = 2 hombres y 2 mujeres**, nunca 3 y 1; masculino = sólo hombres; femenino = sólo mujeres. Lo controla la base (`controlar_genero`), también cuando el club anota a alguien. En los lugares libres de un mixto se ve si falta hombre o mujer (en la página y en el mensaje del grupo). El club puede cargar o corregir el dato en Partidos → Jugadores. |
 | 04/12/2026 | **Partidos "Falta 1"**: cuenta obligatoria con categoría 9na–1ra; el partido reserva el turno mientras se completa (se libera solo 2 h antes si no llegan a 4); se confirma con 4; bajarse libre si falta gente y hasta 4 h antes si está completo; sin seña (se paga en el club); calificación secreta de nivel entre compañeros (categoría verificada = mediana con mínimo 3); resultado por los jugadores o el club; ranking 3/1 puntos. Socios y empleados administran y cancelan. Compartir por WhatsApp con mensaje armado. Base para la futura cancha abierta. |

@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { Barra } from "@/components/Marco";
 import Ingreso, { NuevaClave } from "@/components/Ingreso";
 import MiCaja from "@/components/admin/Rendir";
+import ActivarNotificaciones from "@/components/admin/Notificaciones";
 
 export type Rol = "socio" | "empleado";
 const SocioCtx = createContext<{ email: string; rol: Rol; esSocio: boolean }>({ email: "", rol: "empleado", esSocio: false });
@@ -79,6 +80,7 @@ export default function Panel({ children }: { children: React.ReactNode }) {
               </div>
             </nav>
             <div className="contenedor-admin" style={{ paddingTop: 20 }}>
+              <ActivarNotificaciones />
               <MiCaja key={ruta} esSocio={rol === "socio"} />
               <SocioCtx.Provider value={{ email, rol, esSocio: rol === "socio" }}>
                 {rol === "empleado" && SECCIONES.some((x) => x.soloSocio && x.href === ruta) ? (

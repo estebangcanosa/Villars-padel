@@ -14,9 +14,14 @@ export default function Agenda() {
   const [fecha, setFecha] = useState("");
   const [vista, setVista] = useState<"dia" | "semana">("dia");
   const [sena, setSena] = useState(0);
+  const [resaltar, setResaltar] = useState("");
 
   useEffect(() => {
-    rpc<{ hoy: string; sena: number }>("info_publica").then((i) => { setHoy(i.hoy); setFecha(i.hoy); setSena(i.sena); });
+    // Link de una notificación: /admin?fecha=AAAA-MM-DD&reserva=<id> → abre ese día y resalta la reserva.
+    const q = new URLSearchParams(window.location.search);
+    const fechaLink = /^\d{4}-\d{2}-\d{2}$/.test(q.get("fecha") ?? "") ? q.get("fecha")! : "";
+    setResaltar(q.get("reserva") ?? "");
+    rpc<{ hoy: string; sena: number }>("info_publica").then((i) => { setHoy(i.hoy); setFecha(fechaLink || i.hoy); setSena(i.sena); });
   }, []);
 
   if (!fecha) return <div className="esqueleto" style={{ height: 300 }} />;
@@ -41,14 +46,14 @@ export default function Agenda() {
         </div>
         <button className="btn-icono" aria-label="Siguiente" onClick={() => setFecha(sumarDias(fecha, paso))}>›</button>
       </div>
-      {vista === "dia" ? <VistaDia fecha={fecha} sena={sena} /> : <VistaSemana desde={fecha} onElegir={(f) => { setFecha(f); setVista("dia"); }} />}
+      {vista === "dia" ? <VistaDia fecha={fecha} sena={sena} resaltar={resaltar} /> : <VistaSemana desde={fecha} onElegir={(f) => { setFecha(f); setVista("dia"); }} />}
     </>
   );
 }
 
 /* ------------------------------ DÍA ------------------------------ */
 
-function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
+function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number; resaltar?: string }) {
   const [dia, setDia] = useState<Dia | null>(null);
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cargarEn, setCargarEn] = useState<TurnoAdmin | null>(null);
@@ -77,6 +82,14 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
   const [aBloquear, setABloquear] = useState<string[] | null>(null);
   const [lluvia, setLluvia] = useState(false);
   const bloquear = (inicios: string[]) => setABloquear(inicios);
+
+  // Si vino desde una notificación, ir hasta la reserva.
+  const [yaDesplazado, setYaDesplazado] = useState(false);
+  useEffect(() => {
+    if (!resaltar || !dia || yaDesplazado) return;
+    const el = document.getElementById(`reserva-${resaltar}`);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); setYaDesplazado(true); }
+  }, [dia, resaltar, yaDesplazado]);
 
   if (error) return <div className="vacio">{error}</div>;
   if (!dia) return <div className="esqueleto" style={{ height: 400 }} />;
@@ -113,16 +126,17 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
             onElegir={() => setElegidos((e) => (e.includes(t.inicio) ? e.filter((x) => x !== t.inicio) : [...e, t.inicio]))}
             onCargar={() => setCargarEn(t)}
             hacer={hacer}
+            resaltada={!!resaltar && t.reserva?.id === resaltar}
           />
         ))}
       </div>
 
       {dia.historial.length ? (
-        <details style={{ marginTop: 20 }}>
+        <details style={{ marginTop: 20 }} open={!!resaltar && dia.historial.some((h) => h.id === resaltar)}>
           <summary className="mini" style={{ cursor: "pointer" }}>Canceladas, vencidas y ausentes de este día ({dia.historial.length})</summary>
           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
             {dia.historial.map((h) => (
-              <div key={h.id} className="caja" style={{ padding: 12 }}>
+              <div key={h.id} id={`reserva-${h.id}`} className={`caja ${h.id === resaltar ? "resaltada" : ""}`} style={{ padding: 12 }}>
                 <span className={`insignia ${h.estado === "ausente" ? "debe" : ""}`}>
                   {h.estado === "vencida" ? "Venció sin pagar" : h.estado === "ausente" ? "No vino" : "Cancelada"}
                 </span>
@@ -201,8 +215,9 @@ function VistaDia({ fecha, sena }: { fecha: string; sena: number }) {
   );
 }
 
-function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer }: {
+function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer, resaltada = false }: {
   t: TurnoAdmin; elegido: boolean; onElegir: () => void; onCargar: () => void; hacer: (fn: () => Promise<unknown>) => void;
+  resaltada?: boolean;
 }) {
   const r = t.reserva;
   const clase = r ? (r.tipo === "bloqueo" ? "bloqueo" : r.estado === "pendiente" ? "pendiente" : r.tipo) : t.estado;
@@ -223,7 +238,7 @@ function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer }: {
   }
 
   return (
-    <div className={`turno-admin ${clase}`}>
+    <div id={r ? `reserva-${r.id}` : undefined} className={`turno-admin ${clase} ${resaltada ? "resaltada" : ""}`}>
       <div className="turno-admin-cabeza">
         <span className="hora">{t.hora} <span className="mini" style={{ fontStyle: "normal", fontFamily: "var(--cuerpo)", fontWeight: 500 }}>a {t.hora_fin}</span></span>
         <span className="mini">{pesos(r?.tipo === "bloqueo" ? t.precio : r?.precio ?? t.precio)}</span>
