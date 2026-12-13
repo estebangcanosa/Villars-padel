@@ -76,7 +76,7 @@ export default function ActivarNotificaciones() {
         (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: aBytes(publica) }));
       await guardar(sub);
       await reg.showNotification("🔔 Notificaciones activadas", {
-        body: "Te vamos a avisar en este dispositivo cada vez que se cree o se cancele una reserva.",
+        body: "Te vamos a avisar en este dispositivo de cada novedad de las reservas: altas, cambios y cancelaciones.",
         icon: "/iconos/icono-192.png", badge: "/iconos/badge-96.png", data: { url: "/admin" },
       });
       setEstado("activas");
@@ -120,7 +120,7 @@ export default function ActivarNotificaciones() {
         <span>🔕 Las notificaciones están bloqueadas para esta página. Habilitalas en los ajustes del navegador (o del teléfono) y volvé a entrar.</span>
       ) : (
         <>
-          <span>🔔 Recibí un aviso en este dispositivo cada vez que se cree o se cancele una reserva.</span>
+          <span>🔔 Recibí en este dispositivo un aviso de cada novedad de las reservas: altas, cambios y cancelaciones.</span>
           <button className="btn btn-chico" disabled={ocupado} onClick={activar}>{ocupado ? "Activando…" : "Activar notificaciones"}</button>
         </>
       )}

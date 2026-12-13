@@ -364,7 +364,8 @@ begin
     insert into public.eventos (tipo, reserva_id, datos)
     values (t, new.id, json_build_object(
       'tipo', new.tipo, 'nombre', new.nombre, 'celular', new.celular,
-      'inicio', new.inicio, 'fin', new.fin, 'codigo', new.codigo)::jsonb);
+      'inicio', new.inicio, 'fin', new.fin, 'codigo', new.codigo,
+      'inicio_anterior', case when tg_op = 'UPDATE' and new.inicio is distinct from old.inicio then old.inicio end)::jsonb);
   end if;
   return new;
 end $$;
@@ -3234,7 +3235,7 @@ revoke execute on function public.rendir_efectivo(int, text, text, text), public
 -- ---------------------------------------------------------------------
 -- 19. NOTIFICACIONES (Web Push) PARA SOCIOS Y EMPLEADOS
 --     Cada dispositivo que activa las notificaciones queda en push_suscripciones.
---     Cuando se crea o se cancela una reserva, la base le avisa a la web (pg_net) y la web
+--     Cuando hay una novedad en una reserva (alta, cambio de horario, seña, cancelación o vencimiento), la base le avisa a la web (pg_net) y la web
 --     manda la notificación a todos los dispositivos. Si el envío falla, la reserva no se entera:
 --     el aviso sale después de guardarla y cualquier error se ignora.
 -- ---------------------------------------------------------------------
@@ -3328,18 +3329,28 @@ begin
 end $$;
 
 -- Toma un evento para avisar (una sola vez, y sólo si es reciente) y devuelve el texto y los dispositivos.
+-- "sáb 13/12 19:30" en hora argentina.
+create or replace function public.push_dia_hora(p timestamptz) returns text
+language sql immutable set search_path = public as $$
+  select (array['dom','lun','mar','mié','jue','vie','sáb'])[extract(dow from p at time zone 'America/Argentina/Buenos_Aires')::int + 1]
+         || ' ' || to_char(p at time zone 'America/Argentina/Buenos_Aires', 'DD/MM')
+         || ' · ' || to_char(p at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI')
+$$;
+
 create or replace function public.push_tomar_evento(p_evento bigint) returns json
 language plpgsql security definer set search_path = public as $$
 declare
   e public.eventos;
   r public.reservas;
-  v_dia text;
+  v_titulo text;
   v_cuerpo text;
+  v_ant timestamptz;
 begin
   update public.eventos set push_enviado_at = now()
    where id = p_evento and push_enviado_at is null
      and creado_at > now() - interval '15 minutes'
-     and tipo in ('reserva_creada', 'reserva_cancelada')
+     and tipo in ('reserva_creada', 'partido_creado', 'reserva_reprogramada', 'reserva_confirmada',
+                  'reserva_cancelada', 'reserva_vencida')
      and coalesce(datos ->> 'tipo', '') in ('cliente', 'fijo', 'partido')
   returning * into e;
   if not found then return null; end if;
@@ -3347,23 +3358,42 @@ begin
   select * into r from public.reservas where id = e.reserva_id;
   if not found then return null; end if;
 
-  v_dia := (array['dom','lun','mar','mié','jue','vie','sáb'])[extract(dow from r.inicio at time zone 'America/Argentina/Buenos_Aires')::int + 1]
-           || ' ' || to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'DD/MM');
-  v_cuerpo := r.nombre || ' · ' || v_dia || ' · '
-              || to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI') || ' a '
+  v_cuerpo := r.nombre || ' · ' || public.push_dia_hora(r.inicio) || ' a '
               || to_char(r.fin at time zone 'America/Argentina/Buenos_Aires', 'HH24:MI');
-  if e.tipo = 'reserva_creada' and r.estado = 'pendiente' then v_cuerpo := v_cuerpo || ' · falta la seña'; end if;
-  if e.tipo = 'reserva_cancelada' then
-    v_cuerpo := v_cuerpo || case r.motivo when 'lluvia' then ' · por lluvia' when 'cliente' then ' · la canceló el cliente'
-                                          when 'club' then ' · la canceló el club' else '' end;
+
+  case e.tipo
+    when 'reserva_creada' then
+      v_titulo := 'Nueva reserva';
+      if r.estado = 'pendiente' then v_cuerpo := v_cuerpo || ' · falta la seña'; end if;
+    when 'partido_creado' then
+      v_titulo := 'Nuevo partido';
+      v_cuerpo := v_cuerpo || ' · buscando jugadores';
+    when 'reserva_reprogramada' then
+      v_titulo := 'Reserva cambiada de horario';
+      v_ant := nullif(e.datos ->> 'inicio_anterior', '')::timestamptz;
+      v_cuerpo := r.nombre || ' · ahora ' || public.push_dia_hora(r.inicio)
+                  || coalesce(' (antes ' || public.push_dia_hora(v_ant) || ')', '');
+    when 'reserva_confirmada' then
+      v_titulo := 'Reserva confirmada';
+      v_cuerpo := v_cuerpo || case when r.tipo = 'partido' then ' · partido completo' else ' · seña recibida' end;
+    when 'reserva_vencida' then
+      v_titulo := 'Reserva vencida';
+      v_cuerpo := v_cuerpo || ' · no pagó la seña, el turno quedó libre';
+    else
+      v_titulo := 'Reserva cancelada';
+      v_cuerpo := v_cuerpo || case r.motivo when 'lluvia' then ' · por lluvia' when 'cliente' then ' · la canceló el cliente'
+                                            when 'club' then ' · la canceló el club' else '' end;
+  end case;
+
+  if e.tipo <> 'partido_creado' then
+    v_titulo := v_titulo || case r.tipo when 'fijo' then ' (turno fijo)' when 'partido' then ' (partido)' else '' end;
   end if;
 
   return json_build_object(
-    'titulo', case e.tipo when 'reserva_creada' then 'Nueva reserva' else 'Reserva cancelada' end
-              || case r.tipo when 'fijo' then ' (turno fijo)' when 'partido' then ' (partido)' else '' end,
+    'titulo', v_titulo,
     'cuerpo', v_cuerpo,
     'url', '/admin?fecha=' || to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD') || '&reserva=' || r.id,
-    'tag', 'reserva-' || r.id,
+    'tag', 'reserva-' || r.id || '-' || e.id,
     'suscripciones', coalesce((select json_agg(json_build_object('endpoint', endpoint, 'p256dh', p256dh, 'auth', auth))
                                  from public.push_suscripciones), '[]'));
 end $$;
@@ -3376,7 +3406,7 @@ begin
   update public.push_suscripciones set ultimo_envio_at = now() where endpoint = any (coalesce(p_ok, '{}'));
 end $$;
 
--- Cuando se crea o se cancela una reserva: pedirle a la web que mande la notificación.
+-- Cuando hay una novedad en una reserva: pedirle a la web que mande la notificación.
 -- Va por pg_net (asincrónico, después de guardar). Si algo falla, se ignora: la reserva se guarda igual.
 create or replace function public.avisar_push() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -3399,7 +3429,8 @@ end $$;
 
 drop trigger if exists avisar_push on public.eventos;
 create trigger avisar_push after insert on public.eventos
-  for each row when (new.tipo in ('reserva_creada', 'reserva_cancelada'))
+  for each row when (new.tipo in ('reserva_creada', 'partido_creado', 'reserva_reprogramada', 'reserva_confirmada',
+                                  'reserva_cancelada', 'reserva_vencida'))
   execute function public.avisar_push();
 
 do $$

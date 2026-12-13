@@ -244,7 +244,18 @@ Un Google Sheet que baja solo (todas las mañanas o con un botón) los números 
 
 La web se puede **instalar como app** (PWA): ícono en la pantalla de inicio, se abre a pantalla completa con los colores del club.
 
-**Notificaciones (socios y empleados):** cada vez que se **crea** una reserva (desde la web) o se **cancela** cualquier reserva (de cliente, turno fijo o partido), llega un aviso a todos los dispositivos activados: *"Nueva reserva — Juan Pérez · sáb 13/12 · 19:30 a 21:00 · falta la seña"*. Al tocarlo se abre el panel en ese día con la reserva resaltada.
+**Notificaciones (socios y empleados, los dos perfiles reciben lo mismo):** llega un aviso a todos los dispositivos activados con cada novedad de una reserva (de cliente, turno fijo o partido), con nombre, día y horario. Al tocarlo se abre el panel en ese día con la reserva resaltada.
+
+| Novedad | Aviso (ejemplo) |
+|---|---|
+| Alta de reserva | *Nueva reserva* — Juan Pérez · sáb 13/12 · 19:30 a 21:00 · falta la seña |
+| Partido nuevo | *Nuevo partido* — Partido de Nico · vie 18/12 · 19:30 a 21:00 · buscando jugadores |
+| Cambio de fecha u horario | *Reserva cambiada de horario* — Lucía · ahora jue 17/12 · 21:00 (antes mié 16/12 · 18:00) |
+| Seña recibida / partido completo | *Reserva confirmada* — Lucía · mié 16/12 · 18:00 a 19:30 · seña recibida |
+| Cancelación | *Reserva cancelada (turno fijo)* — Mauro · mar 15/12 · 19:30 a 21:00 · por lluvia |
+| Vencida sin pagar | *Reserva vencida* — … · no pagó la seña, el turno quedó libre |
+
+No se avisan: los bloqueos, los turnos fijos que se generan solos cada semana, los "no vino" ni los cambios de precio o cobros.
 
 **Activarlas en cada dispositivo** (cada socio/empleado en el suyo; se pueden tener varios):
 - **iPhone / iPad** (iOS 16.4 o más nuevo): abrir la web en **Safari** → botón **Compartir** → **Agregar a pantalla de inicio** → abrir la app desde ese ícono → entrar a `/admin` → **Activar notificaciones** → *Permitir*. En Safari sin instalar no funciona (Apple no lo permite); el panel muestra estas instrucciones.
@@ -255,7 +266,7 @@ La web se puede **instalar como app** (PWA): ícono en la pantalla de inicio, se
 
 **Configuración necesaria (una sola vez):** en Vercel, la variable `SUPABASE_SERVICE_ROLE_KEY` (ver *Puesta en marcha*). Las claves VAPID (las "firmas" de las notificaciones) **no hay que cargarlas**: la web las genera sola la primera vez y las guarda en la tabla privada `push_claves`; la privada nunca sale del servidor. Si alguna vez cambia la dirección de la web, actualizar `configuracion` → `sitio_url`.
 
-**Si no llegan:** revisar que la variable esté en Vercel (y que se haya hecho *Redeploy*); en Vercel → *Logs* buscar `push:`; en Supabase → Table Editor → `push_suscripciones` tiene que haber una fila por dispositivo; en el iPhone, *Ajustes → Notificaciones → Villars Padel* tiene que estar permitido. No se avisan los partidos nuevos ni los turnos fijos que se generan solos (sí sus cancelaciones).
+**Si no llegan:** revisar que la variable esté en Vercel (y que se haya hecho *Redeploy*); en Vercel → *Logs* buscar `push:`; en Supabase → Table Editor → `push_suscripciones` tiene que haber una fila por dispositivo; en el iPhone, *Ajustes → Notificaciones → Villars Padel* tiene que estar permitido. Para cambiar qué se avisa o los textos: función `push_tomar_evento` y trigger `avisar_push` en `supabase/schema.sql` (+ migración nueva).
 
 ---
 
@@ -402,6 +413,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 13/12/2026 | **Notificaciones de todas las novedades** para socios y empleados: además de altas y cancelaciones, partidos nuevos, cambios de fecha/hora (con el horario anterior), seña recibida/partido completo y reservas vencidas sin pagar. Cada novedad es un aviso aparte en el teléfono. Migración `20261213120000_push_novedades.sql`. |
 | 11/12/2026 | **App instalable (PWA) y notificaciones Web Push** para socios y empleados: aviso al crear una reserva de cliente y al cancelar cualquier reserva (cliente, fijo o partido), con nombre, día y horario; al tocarlo abre el día con la reserva resaltada. Un dispositivo por persona o varios. La base avisa a la web con `pg_net` después de guardar (un error nunca frena la reserva); cada evento se avisa una vez y sólo si tiene menos de 15 minutos; suscripciones vencidas (404/410) se borran. Claves VAPID generadas y guardadas por la web (tabla privada), así la única variable nueva en Vercel es `SUPABASE_SERVICE_ROLE_KEY`. En iPhone requiere instalarla en la pantalla de inicio (iOS 16.4+). Migración `20261211120000_notificaciones_push.sql`. |
 | 04/12/2026 | **Mensaje del grupo Falta 1** con formato propio (día, hora, duración, nivel, mixto/masculino/femenino, anotados y lugares libres, dirección con mapa y link). Quien arma el partido elige indistinto (por defecto), mixto, masculino o femenino. Sin parejas a la vista: se arman en la cancha. Se abre una ventana para compartir apenas se crea el partido o alguien se suma. Dirección y link del mapa en `lib/club.ts`. |
 | 05/12/2026 | **Hombre o mujer en el perfil** (se pide al crear la cuenta; a los que ya tenían cuenta se les pide la primera vez que entran a un partido que no es indistinto). **Mixto = 2 hombres y 2 mujeres**, nunca 3 y 1; masculino = sólo hombres; femenino = sólo mujeres. Lo controla la base (`controlar_genero`), también cuando el club anota a alguien. En los lugares libres de un mixto se ve si falta hombre o mujer (en la página y en el mensaje del grupo). El club puede cargar o corregir el dato en Partidos → Jugadores. |

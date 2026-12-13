@@ -123,12 +123,39 @@ test("cancelación: avisa con el motivo; turnos fijos y partidos también", asyn
 });
 
 test("otros eventos o eventos viejos no se notifican", async () => {
-  const id = await nuevaReserva("Viejo", "2026-12-13", "10:30");
+  const id = await nuevaReserva("Viejo", "2026-12-13", "10:30", "cliente", "confirmada");
   const ev = await eventoDe(id, "reserva_creada");
   await db.query("update eventos set creado_at = now() - interval '1 hour' where id = $1", [ev]);
   assert.equal(await como("service_role", null, "select push_tomar_evento($1)", [ev]), null);
+  await db.query("update reservas set estado = 'ausente' where id = $1", [id]);
+  assert.equal(await como("service_role", null, "select push_tomar_evento($1)", [await eventoDe(id, "reserva_ausente")]), null);
+});
+
+test("novedades: cambio de horario, seña recibida, vencida y partido nuevo", async () => {
+  const id = await nuevaReserva("Lucía", "2026-12-16", "18:00");
   await db.query("update reservas set estado = 'confirmada' where id = $1", [id]);
-  assert.equal(await como("service_role", null, "select push_tomar_evento($1)", [await eventoDe(id, "reserva_confirmada")]), null);
+  let aviso = await como("service_role", null, "select push_tomar_evento($1)", [await eventoDe(id, "reserva_confirmada")]);
+  assert.equal(aviso.titulo, "Reserva confirmada");
+  assert.equal(aviso.cuerpo, "Lucía · mié 16/12 · 18:00 a 19:30 · seña recibida");
+
+  await db.query("update reservas set inicio = instante_ar('2026-12-17', '21:00'), fin = instante_ar('2026-12-17', '22:30') where id = $1", [id]);
+  aviso = await como("service_role", null, "select push_tomar_evento($1)", [await eventoDe(id, "reserva_reprogramada")]);
+  assert.equal(aviso.titulo, "Reserva cambiada de horario");
+  assert.equal(aviso.cuerpo, "Lucía · ahora jue 17/12 · 21:00 (antes mié 16/12 · 18:00)");
+  assert.equal(aviso.url, `/admin?fecha=2026-12-17&reserva=${id}`);
+
+  const v = await nuevaReserva("Sin pagar", "2026-12-16", "21:00");
+  await db.query("update reservas set estado = 'vencida' where id = $1", [v]);
+  aviso = await como("service_role", null, "select push_tomar_evento($1)", [await eventoDe(v, "reserva_vencida")]);
+  assert.equal(aviso.titulo, "Reserva vencida");
+  assert.equal(aviso.cuerpo, "Sin pagar · mié 16/12 · 21:00 a 22:30 · no pagó la seña, el turno quedó libre");
+
+  const p = await nuevaReserva("Partido de Nico", "2026-12-18", "19:30", "partido");
+  aviso = await como("service_role", null, "select push_tomar_evento($1)", [await eventoDe(p, "partido_creado")]);
+  assert.equal(aviso.titulo, "Nuevo partido");
+  assert.equal(aviso.cuerpo, "Partido de Nico · vie 18/12 · 19:30 a 21:00 · buscando jugadores");
+  // Cada novedad es un aviso aparte (no pisa a la anterior en el teléfono).
+  assert.notEqual(aviso.tag, `reserva-${p}`);
 });
 
 test("suscripciones vencidas se borran; las que funcionaron quedan anotadas", async () => {
