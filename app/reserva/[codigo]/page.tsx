@@ -17,6 +17,8 @@ type Reserva = {
   precio: number;
   sena: number;
   cobrado: number;
+  descuento: number;
+  cupon: string | null;
   vence_at: string | null;
   puede_cancelar: boolean;
   horas_cancelacion: number;
@@ -149,6 +151,12 @@ function DetalleReserva({ r, reloj, link, cancelando, onCancelar }: {
         </div>
         <div style={{ marginTop: 6 }}>{fecha}</div>
         <div className="ayuda" style={{ marginTop: 2 }}>A nombre de {r.nombre}</div>
+        {r.cupon && r.descuento > 0 ? (
+          <div className="ayuda" style={{ marginTop: 6 }}>
+            <span className="insignia ok">Cupón {r.cupon}</span>
+            {r.precio === 0 ? "Turno gratis 🎉" : <>Descuento de {pesos(r.descuento)} · turno {pesos(r.precio)}</>}
+          </div>
+        ) : null}
       </div>
 
       {r.estado === "pendiente" ? (
@@ -184,7 +192,7 @@ function DetalleReserva({ r, reloj, link, cancelando, onCancelar }: {
         </>
       ) : null}
 
-      {r.estado === "confirmada" ? (
+      {r.estado === "confirmada" && r.precio > 0 ? (
         <div className="caja">
           <div className="fila"><span>Turno</span><b>{pesos(r.precio)}</b></div>
           <div className="fila"><span>Ya pagaste</span><b>{pesos(r.cobrado)}</b></div>

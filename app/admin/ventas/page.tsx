@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
+import CampoCupon from "@/components/admin/Cupon";
 
 type Producto = {
   id: string; nombre: string; categoria: string; precio: number; controla_stock: boolean;
@@ -15,7 +16,7 @@ const margen = (precio: number, costo?: number | null) =>
   costo == null || !precio ? null : Math.round(((precio - costo) / precio) * 100);
 type Venta = {
   id: string; creado_at: string; vendido_por: string; metodo: string; total: number; nota: string;
-  anulada_at: string | null; anulada_por: string | null;
+  anulada_at: string | null; anulada_por: string | null; descuento: number; cupon: string | null;
   items: { nombre: string; cantidad: number; precio_unit: number; subtotal: number }[];
 };
 type Movimiento = { id: string; cantidad: number; motivo: string; quien: string; nota: string; creado_at: string };
@@ -70,6 +71,11 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [abierto, setAbierto] = useState(false);
+  // Cupón de descuento
+  const [cupon, setCupon] = useState<{ codigo: string; nombre: string; descuento: number; para: string; limite_persona: number | null } | null>(null);
+  const [verCupon, setVerCupon] = useState(false);
+  const [errorCupon, setErrorCupon] = useState("");
+  const [celCupon, setCelCupon] = useState("");
 
   const activos = productos.filter((p) => p.activo);
   const porCategoria = useMemo(() => {
@@ -85,6 +91,25 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
     return { p, cantidad: c, precio, subtotal: c * precio };
   });
   const total = lineas.reduce((a, l) => a + l.subtotal, 0);
+  const items = lineas.map((l) => ({ producto_id: l.p.id, cantidad: l.cantidad, precio_unit: l.precio }));
+  const claveItems = JSON.stringify(items);
+  const descuento = cupon?.descuento ?? 0;
+  const aCobrar = total - descuento;
+
+  async function probarCupon(codigo: string) {
+    setErrorCupon("");
+    try {
+      const r = await rpc<{ nombre: string; descuento: number; para: string; limite_persona: number | null }>(
+        "admin_ver_cupon", { p_codigo: codigo, p_celular: celCupon, p_items: items });
+      setCupon({ codigo, ...r }); setVerCupon(false);
+    } catch (e) { setCupon(null); setVerCupon(true); setErrorCupon((e as Error).message); }
+  }
+  // Si cambia el carrito, se recalcula el descuento.
+  useEffect(() => {
+    if (cupon && items.length) probarCupon(cupon.codigo);
+    if (!items.length) { setCupon(null); setErrorCupon(""); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveItems]);
 
   const sumar = (p: Producto, n: number) => {
     setMsj(""); setError("");
@@ -99,11 +124,11 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
     setEnviando(true); setError("");
     try {
       await rpc("admin_vender", {
-        p_items: lineas.map((l) => ({ producto_id: l.p.id, cantidad: l.cantidad, precio_unit: l.precio })),
-        p_metodo: metodo, p_nota: nota,
+        p_items: items, p_metodo: metodo, p_nota: nota, p_cupon: cupon?.codigo ?? null, p_celular: celCupon || null,
       });
-      setMsj(`✓ Venta de ${pesos(total)} registrada (${metodo}).`);
+      setMsj(`✓ Venta de ${pesos(aCobrar)} registrada (${metodo})${cupon ? ` con el cupón ${cupon.codigo}` : ""}.`);
       setCarrito({}); setPrecios({}); setNota(""); setAbierto(false);
+      setCupon(null); setVerCupon(false); setCelCupon(""); setErrorCupon("");
       onVenta();
     } catch (e) { setError((e as Error).message); }
     setEnviando(false);
@@ -152,7 +177,7 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
       {lineas.length ? <div style={{ height: 90 }} /> : null}
       {lineas.length && !abierto ? (
         <button className="ticket ticket-cerrado" onClick={() => setAbierto(true)}>
-          <span>{lineas.reduce((a, l) => a + l.cantidad, 0)} productos · <b>{pesos(total)}</b></span>
+          <span>{lineas.reduce((a, l) => a + l.cantidad, 0)} productos · <b>{pesos(aCobrar)}</b>{cupon ? " (con cupón)" : ""}</span>
           <span className="btn btn-chico">Ver y cobrar ▴</span>
         </button>
       ) : null}
@@ -173,6 +198,25 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
               </span>
             </div>
           ))}
+          {cupon ? (
+            <>
+              <div className="fila" style={{ alignItems: "center" }}>
+                <span>
+                  <span className="insignia ok">Cupón {cupon.codigo}</span>{cupon.nombre}
+                  <button className="link" style={{ fontSize: 12, marginLeft: 6 }} onClick={() => { setCupon(null); setErrorCupon(""); }}>quitar</button>
+                </span>
+                <b style={{ color: "var(--lima)", whiteSpace: "nowrap" }}>−{pesos(cupon.descuento)}</b>
+              </div>
+              {cupon.para === "clientes" && cupon.limite_persona ? (
+                <input className="input-simple" type="tel" style={{ marginBottom: 6 }} placeholder="Celular del cliente (el cupón tiene límite por persona)"
+                  value={celCupon} onChange={(e) => setCelCupon(e.target.value)} />
+              ) : null}
+            </>
+          ) : verCupon ? (
+            <div style={{ margin: "8px 0" }}><CampoCupon ambito="ventas" onAplicar={probarCupon} error={errorCupon} /></div>
+          ) : (
+            <button className="link" style={{ fontSize: 13, margin: "4px 0" }} onClick={() => setVerCupon(true)}>+ Aplicar cupón o descuento de empleado</button>
+          )}
           <div className="separador" />
           <div className="segmentado" role="group" aria-label="Método de pago" style={{ margin: "6px 0 10px" }}>
             <button aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
@@ -181,9 +225,9 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
           <input className="input-simple" placeholder="Nota (opcional), ej. cancha 19:30" value={nota} onChange={(e) => setNota(e.target.value)} />
           {error ? <p className="error" style={{ margin: "8px 0 0" }}>{error}</p> : null}
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <button className="btn btn-chico btn-secundario" onClick={() => { setCarrito({}); setPrecios({}); }}>Vaciar</button>
+            <button className="btn btn-chico btn-secundario" onClick={() => { setCarrito({}); setPrecios({}); setCupon(null); }}>Vaciar</button>
             <button className="btn" style={{ flex: 1 }} disabled={enviando} onClick={cobrar}>
-              {enviando ? "Guardando…" : `Cobrar ${pesos(total)}`}
+              {enviando ? "Guardando…" : `Cobrar ${pesos(aCobrar)}`}
             </button>
           </div>
         </div>
@@ -238,6 +282,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
               <b style={{ textDecoration: v.anulada_at ? "line-through" : undefined }}>{pesos(v.total)}</b>
             </div>
             <div className="mini">{v.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}{v.nota ? ` · ${v.nota}` : ""}</div>
+            {v.cupon ? <div className="mini"><span className="insignia ok">Cupón {v.cupon}</span>descuento {pesos(v.descuento)}</div> : null}
             {v.anulada_at ? (
               <div className="mini" style={{ color: "var(--peligro)", marginTop: 4 }}>Anulada por {v.anulada_por?.split("@")[0]}</div>
             ) : esSocio ? (
