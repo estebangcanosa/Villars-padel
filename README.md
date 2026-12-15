@@ -29,6 +29,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Bloquear turnos (lluvia, torneo, socios) | Panel → Agenda | No |
 | Turnos fijos semanales | Panel → Turnos fijos | No |
 | Socios y empleados que entran al panel | Panel → Equipo | No |
+| Cupones de descuento (clientes y empleados): códigos, tipo, límites y vencimiento | Panel → Cupones | No |
 | Partidos: horas antes para bajarse (4) y para liberar el turno si no se completó (2) | Panel → Precios y horarios → Partidos · `configuracion` → `partido_horas_baja`, `partido_horas_limite` | No |
 | Dirección y link de Google Maps del mensaje de partidos | `lib/club.ts` → `direccion`, `mapa` | Sí, 1 línea |
 | Link del grupo de WhatsApp "Falta 1" | Panel → Precios y horarios → Partidos · `configuracion` → `grupo_whatsapp` | No |
@@ -270,6 +271,27 @@ No se avisan: los bloqueos, los turnos fijos que se generan solos cada semana, l
 
 ---
 
+## 3 septies. Cupones de descuento (`/admin/cupones`, sólo socios)
+
+Los socios crean los cupones; los usan los **clientes** (al reservar por la web, o se los aplican en la agenda o en Ventas) y el **equipo** (cada empleado para sí mismo).
+
+**Tipos:** porcentaje (con tope opcional en $) · monto fijo · turno gratis · artículo gratis (un producto puntual, ej. *Tubo de pelotas*, o cualquiera de una categoría, ej. *una bebida*; se regala la unidad más barata de la venta). Porcentaje y monto pueden valer para turnos, para el buffet o para los dos; en el buffet se pueden limitar a una categoría.
+
+**Códigos:** *un código para todos* (ej. `VERANO20`) o *códigos únicos* generados (ej. `SORTEO-K7M2QX`, cada uno se usa una vez; cantidad y prefijo a elección, se pueden agregar más). No distinguen mayúsculas.
+
+**Límites (todos opcionales):** usos en total · veces por persona **por día, por semana, por mes o en total** · válido desde / vence (último día). La persona es el **celular** del cliente o el **usuario del panel** en los cupones del equipo. Un uso deja de contar si la reserva se cancela o vence, o si la venta se anula. Un cupón usado no se borra: se desactiva (queda el historial en *Códigos y usos*).
+
+**Descuento de empleados (ejemplo pedido):** Cupones → *+ Nuevo cupón* → plantilla **"Empleados: 15 %, 2 veces por día"** → Guardar. En Ventas (y en la agenda) cada empleado ve el botón *Descuento empleados · 15 % — te quedan 2 hoy*; al tercero del día la base lo rechaza. El porcentaje, las veces y el período se cambian con *Editar*.
+
+**Dónde se aplican:**
+- **Web:** en el formulario de reserva, *¿Tenés un cupón de descuento?* → muestra el descuento antes de reservar. Baja el precio y la seña; si el turno queda gratis se confirma solo.
+- **Agenda:** en cada reserva, **Aplicar cupón** / **Quitar cupón** (socios y empleados); también al cargar una reserva a mano. Si ya había pagado de más, un socio registra la devolución con **Devolver $…**.
+- **Ventas:** en el ticket, *+ Aplicar cupón o descuento de empleado*. Si el cupón de cliente tiene límite por persona, pide el celular. El descuento se reparte entre las líneas, así las ventas por categoría y la ganancia quedan bien.
+
+Todas las reglas las controla la base (`cupon_controlar` en `supabase/schema.sql`), así no se pueden saltear desde el navegador. Tests en `tests/cupones.test.mjs`.
+
+---
+
 ## 4. Archivos del proyecto
 
 ```
@@ -296,6 +318,8 @@ integraciones/google-sheets/   ← programa de la planilla de Google (Apps Scrip
 app/partidos/                  ← partidos: lista, armar (nuevo) y cada partido ([codigo])
 app/ranking/page.tsx           ← ranking de jugadores
 app/admin/partidos/page.tsx    ← panel: partidos y jugadores
+app/admin/cupones/page.tsx     ← panel: cupones de descuento (alta, códigos y usos)
+components/admin/Cupon.tsx     ← campo para aplicar un cupón (y botones del descuento del equipo)
 components/partidos/           ← perfil de jugador, tarjeta, compartir por WhatsApp, cargar resultado
 lib/partidos.ts                ← categorías, estados y mensaje para el grupo Falta 1
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
@@ -335,6 +359,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, **costo**, stock, stock mínimo, si controla stock, activo. |
 | `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
+| `cupones` / `cupon_codigos` / `cupon_usos` | Cupones de descuento (tipo, valor, para clientes o equipo, límites, fechas), sus códigos y cada uso (persona, descuento, reserva o venta, quién lo aplicó). Las reservas y ventas guardan `cupon` y `descuento`. |
 | `senas_fijos` | Seña en garantía de cada turno fijo: cobro, devolución o uso (para pagar un turno al que no vino), con monto, método y quién. |
 | `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo); método `sena_fijo` = pagado con la seña en garantía de un fijo: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
@@ -350,7 +375,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `partido_jugadores` | Anotados de cada partido y su pareja (1 o 2). |
 | `calificaciones` | Categoría que cada jugador le puso a cada compañero. **Secreta**: sin acceso directo; sólo se usa para calcular la categoría verificada. |
 
-**Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`. Los socios logueados (tabla `admins`) ven y editan todo, siempre a través de funciones `admin_*` que primero verifican que seas socio.
+**Seguridad:** el público no puede leer las tablas (no ve nombres ni celulares de otros). Sólo usa funciones que devuelven lo necesario: `turnos_del_dia`, `info_publica`, `crear_reserva`, `ver_reserva`, `cancelar_reserva`, `ver_cupon`. Los socios logueados (tabla `admins`) ven y editan todo, siempre a través de funciones `admin_*` que primero verifican que seas socio.
 
 **Liberación automática:** la función `vencer_pendientes` corre cada minuto con `pg_cron` (incluido en Supabase). Aunque no corriera, los turnos vencidos igual aparecen libres y se pueden reservar.
 
@@ -399,7 +424,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ### Tests
 
-Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
+Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`; los cupones (tipos, límites por persona y por día, vencimiento, códigos únicos, equipo, turnos, ventas y permisos), en `tests/cupones.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
 
 ```bash
 npm install
@@ -413,6 +438,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 15/12/2026 | **Cupones de descuento** para clientes y equipo: porcentaje (con tope), monto fijo, turno gratis o artículo gratis; un código para todos o códigos únicos; límites de usos en total y por persona por día/semana/mes/total; fechas de validez. Se usan en la web al reservar, en la agenda y en Ventas. Persona = celular (clientes) o usuario del panel (equipo). Turno gratis por cupón en la web = confirmado sin seña. Un uso se libera si la reserva se cancela/vence o la venta se anula. El precio guardado ya es con descuento (`reservas.descuento`, `ventas.descuento`, `venta_items.descuento`). Migración `20261215120000_cupones.sql`. |
 | 13/12/2026 | **Notificaciones de todas las novedades** para socios y empleados: además de altas y cancelaciones, partidos nuevos, cambios de fecha/hora (con el horario anterior), seña recibida/partido completo y reservas vencidas sin pagar. Cada novedad es un aviso aparte en el teléfono. Migración `20261213120000_push_novedades.sql`. |
 | 11/12/2026 | **App instalable (PWA) y notificaciones Web Push** para socios y empleados: aviso al crear una reserva de cliente y al cancelar cualquier reserva (cliente, fijo o partido), con nombre, día y horario; al tocarlo abre el día con la reserva resaltada. Un dispositivo por persona o varios. La base avisa a la web con `pg_net` después de guardar (un error nunca frena la reserva); cada evento se avisa una vez y sólo si tiene menos de 15 minutos; suscripciones vencidas (404/410) se borran. Claves VAPID generadas y guardadas por la web (tabla privada), así la única variable nueva en Vercel es `SUPABASE_SERVICE_ROLE_KEY`. En iPhone requiere instalarla en la pantalla de inicio (iOS 16.4+). Migración `20261211120000_notificaciones_push.sql`. |
 | 04/12/2026 | **Mensaje del grupo Falta 1** con formato propio (día, hora, duración, nivel, mixto/masculino/femenino, anotados y lugares libres, dirección con mapa y link). Quien arma el partido elige indistinto (por defecto), mixto, masculino o femenino. Sin parejas a la vista: se arman en la cancha. Se abre una ventana para compartir apenas se crea el partido o alguien se suma. Dirección y link del mapa en `lib/club.ts`. |

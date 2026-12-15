@@ -22,6 +22,12 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState("");
   const { user } = useSesion();
+  // Cupón de descuento (opcional)
+  const [verCupon, setVerCupon] = useState(false);
+  const [codigo, setCodigo] = useState("");
+  const [cupon, setCupon] = useState<{ codigo: string; nombre: string; descuento: number; precio_final: number } | null>(null);
+  const [errorCupon, setErrorCupon] = useState("");
+  const [probando, setProbando] = useState(false);
 
   // Si tiene cuenta, completa nombre y celular solos
   useEffect(() => {
@@ -31,7 +37,17 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
     setCelular((c) => c || d.celular);
   }, [user]);
 
-  const sena = Math.min(info.sena, turno.precio);
+  const precio = cupon ? cupon.precio_final : turno.precio;
+  const sena = Math.min(info.sena, precio);
+
+  async function aplicarCupon() {
+    setErrorCupon("");
+    setProbando(true);
+    const { data, error } = await supabase.rpc("ver_cupon", { p_codigo: codigo, p_inicio: turno.inicio, p_celular: celular });
+    setProbando(false);
+    if (error) { setCupon(null); setErrorCupon(error.message); return; }
+    setCupon(data);
+  }
 
   async function reservar(e: React.FormEvent) {
     e.preventDefault();
@@ -41,11 +57,12 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
       p_inicio: turno.inicio,
       p_nombre: nombre,
       p_celular: celular,
+      p_cupon: cupon?.codigo ?? null,
     });
     if (error || !data) {
       setEnviando(false);
       setError(error?.message ?? "No se pudo reservar. Probá de nuevo.");
-      if (error?.message?.includes("turno")) onTurnoTomado();
+      if (error?.message?.includes("turno") && !error.message.includes("cupón")) onTurnoTomado();
       return;
     }
     guardarReservaLocal(String(data));
@@ -71,11 +88,17 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
         </div>
 
         <div className="caja" style={{ marginBottom: 16 }}>
-          <div className="fila"><span>Turno</span><b>{pesos(turno.precio)}</b></div>
-          {sena < turno.precio ? (
+          <div className="fila"><span>Turno</span><b style={cupon ? { textDecoration: "line-through", opacity: 0.6 } : undefined}>{pesos(turno.precio)}</b></div>
+          {cupon ? (
+            <>
+              <div className="fila"><span>Cupón {cupon.codigo}</span><b style={{ color: "var(--lima)" }}>−{pesos(cupon.descuento)}</b></div>
+              <div className="fila"><span>Total</span><b>{precio === 0 ? "Gratis" : pesos(precio)}</b></div>
+            </>
+          ) : null}
+          {sena > 0 && sena < precio ? (
             <>
               <div className="fila"><span>Seña ahora (transferencia)</span><b>{pesos(sena)}</b></div>
-              <div className="fila"><span>Resto en la cancha</span><b>{pesos(turno.precio - sena)}</b></div>
+              <div className="fila"><span>Resto en la cancha</span><b>{pesos(precio - sena)}</b></div>
             </>
           ) : null}
         </div>
@@ -92,6 +115,26 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
               value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 7658-5684" />
           </div>
 
+          {!verCupon && !cupon ? (
+            <button type="button" className="link" style={{ fontSize: 14, marginBottom: 12 }} onClick={() => setVerCupon(true)}>¿Tenés un cupón de descuento?</button>
+          ) : cupon ? (
+            <p className="ayuda" style={{ marginTop: -4 }}>
+              <span className="insignia ok">✓ {cupon.nombre}</span>
+              <button type="button" className="link" style={{ fontSize: 13 }} onClick={() => { setCupon(null); setCodigo(""); }}>Quitar</button>
+            </p>
+          ) : (
+            <div className="campo">
+              <label htmlFor="cupon">Cupón de descuento</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input id="cupon" autoCapitalize="characters" value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ej. VERANO20" />
+                <button type="button" className="btn btn-chico btn-secundario" disabled={!codigo.trim() || probando} onClick={aplicarCupon}>
+                  {probando ? "…" : "Aplicar"}
+                </button>
+              </div>
+              {errorCupon ? <span className="error" role="alert" style={{ display: "block", marginTop: 6 }}>{errorCupon}</span> : null}
+            </div>
+          )}
+
           {error ? <p className="error" role="alert">{error}</p> : null}
 
           {!user ? (
@@ -103,7 +146,7 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
           )}
 
           <button className="btn btn-bloque" disabled={enviando}>
-            {enviando ? "Reservando…" : "Reservar y ver datos de pago"}
+            {enviando ? "Reservando…" : precio === 0 ? "Reservar gratis" : "Reservar y ver datos de pago"}
           </button>
           <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>
             Te guardamos el turno {info.minutos_vencimiento} minutos para que mandes la seña.

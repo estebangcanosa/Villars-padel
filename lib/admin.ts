@@ -23,6 +23,8 @@ export type ReservaAdmin = {
   vence_at: string | null;
   nota: string;
   confirmada_por: string | null;
+  descuento: number;                  // descuento del cupón (precio ya lo tiene descontado)
+  cupon: string | null;               // código del cupón aplicado
   turno_fijo_id?: string | null;
   sena_fijo?: number | null;          // seña en garantía que tiene hoy el turno fijo (sólo turnos fijos)
   sena_fijo_acordada?: number | null; // monto de seña acordado para ese turno fijo

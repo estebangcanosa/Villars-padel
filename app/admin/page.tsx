@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSocio } from "@/components/admin/Panel";
 import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
+import CampoCupon from "@/components/admin/Cupon";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
 type Historial = { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
@@ -264,13 +265,15 @@ const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "
 
 function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
   const { esSocio } = useSocio();
-  const [hoja, setHoja] = useState<"confirmar" | "cobrar" | "sena" | null>(null);
+  const [hoja, setHoja] = useState<"confirmar" | "cobrar" | "sena" | "devolver" | null>(null);
   const [cancelando, setCancelando] = useState(false);
   const [moviendo, setMoviendo] = useState(false);
+  const [conCupon, setConCupon] = useState(false);
   const empezo = new Date(r.inicio).getTime() <= Date.now();
   const [verPagos, setVerPagos] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
   const falta = Math.max(0, r.precio - r.cobrado);
+  const sobra = Math.max(0, r.cobrado - r.precio); // pagó de más (ej. se aplicó un cupón después de cobrar)
   const gratis = r.precio === 0;
   const venceEn = r.vence_at ? Math.max(0, Math.round((new Date(r.vence_at).getTime() - Date.now()) / 60000)) : 0;
 
@@ -294,6 +297,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         {r.estado === "confirmada" && r.tipo === "fijo" ? <span className="insignia fijo">Fijo</span> : null}
         {r.estado === "confirmada" && r.tipo === "cliente" ? <span className="insignia cliente">Confirmada</span> : null}
         {gratis ? <span className="insignia ok">Gratis</span> : null}
+        {r.cupon ? <span className="insignia ok" title={`Descuento de ${pesos(r.descuento)}`}>Cupón {r.cupon} −{pesos(r.descuento)}</span> : null}
         <b>{r.nombre}</b>
         {r.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(r.celular)}</a> : celularLindo(r.celular)}</> : null}
       </div>
@@ -351,7 +355,16 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
       <div className="acciones">
         {r.estado === "pendiente" && r.tipo !== "partido" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
         {r.estado === "confirmada" && falta > 0 ? <button className="btn btn-chico" onClick={() => setHoja("cobrar")}>Registrar cobro</button> : null}
+        {esSocio && sobra > 0 ? <button className="btn btn-chico" onClick={() => setHoja("devolver")}>Devolver {pesos(sobra)}</button> : null}
         {esSocio ? <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button> : null}
+        {(r.tipo === "cliente" || r.tipo === "fijo") && !r.cupon && r.precio > 0 ? (
+          <button className="btn btn-chico btn-secundario" onClick={() => setConCupon(true)}>Aplicar cupón</button>
+        ) : null}
+        {r.cupon ? (
+          <button className="btn btn-chico btn-secundario" onClick={() => {
+            if (confirm(`¿Quitar el cupón ${r.cupon}? El turno vuelve a costar ${pesos(r.precio + r.descuento)}.`)) hacer(() => rpc("admin_quitar_cupon", { p_reserva: r.id }));
+          }}>Quitar cupón</button>
+        ) : null}
         {esSocio && !empezo ? <button className="btn btn-chico btn-secundario" onClick={() => setMoviendo(true)}>Cambiar fecha/hora</button> : null}
         {wa && r.estado === "confirmada" && r.tipo === "cliente" ? (
           <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
@@ -377,6 +390,8 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         }}>{r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar"}</button>
       </div>
 
+      {conCupon ? <HojaCupon r={r} onCerrar={() => setConCupon(false)} onListo={() => { setConCupon(false); hacer(async () => {}); }} /> : null}
+
       {moviendo ? <HojaReprogramar r={r} onCerrar={() => setMoviendo(false)} onListo={() => { setMoviendo(false); hacer(async () => {}); }} /> : null}
 
       {cancelando ? (
@@ -393,6 +408,20 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           onCerrar={() => setHoja(null)}
           onGuardar={async (monto, metodo, nota) => {
             await rpc("admin_sena_fijo", { p_fijo: r.turno_fijo_id, p_tipo: "cobro", p_monto: monto, p_metodo: metodo, p_nota: nota });
+            setHoja(null);
+            hacer(async () => {});
+          }}
+        />
+      ) : null}
+      {hoja === "devolver" ? (
+        <HojaCobro
+          titulo={`Devolución a ${r.nombre}`}
+          bajada={`Pagó ${pesos(r.cobrado)} y el turno cuesta ${pesos(r.precio)}`}
+          sugerido={sobra}
+          etiquetaMonto="Monto devuelto"
+          onCerrar={() => setHoja(null)}
+          onGuardar={async (monto, metodo, nota) => {
+            await rpc("admin_registrar_devolucion", { p_reserva: r.id, p_monto: monto, p_metodo: metodo, p_nota: nota });
             setHoja(null);
             hacer(async () => {});
           }}
@@ -419,6 +448,35 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
 }
 
 // Hoja para registrar un cobro: monto libre + efectivo/transferencia + nota.
+function HojaCupon({ r, onCerrar, onListo }: { r: ReservaAdmin; onCerrar: () => void; onListo: () => void }) {
+  const [error, setError] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  async function aplicar(codigo: string) {
+    setError(""); setOcupado(true);
+    try {
+      const res = await rpc<{ descuento: number; precio: number; a_devolver: number }>("admin_aplicar_cupon", { p_reserva: r.id, p_codigo: codigo });
+      alert(`✓ Descuento de ${pesos(res.descuento)}. El turno ahora cuesta ${pesos(res.precio)}.` +
+        (res.a_devolver > 0 ? `\n\nYa había pagado ${pesos(r.cobrado)}: hay que devolverle ${pesos(res.a_devolver)}. Un socio lo registra con "Devolver".` : ""));
+      onListo();
+    } catch (e) { setError((e as Error).message); setOcupado(false); }
+  }
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()}>
+        <div className="hoja-cabeza">
+          <div>
+            <h2 style={{ fontSize: 22 }}>Cupón para {r.nombre}</h2>
+            <div className="ayuda">Turno {pesos(r.precio)}{r.cobrado ? ` · pagó ${pesos(r.cobrado)}` : ""}</div>
+          </div>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        <CampoCupon ambito="turnos" onAplicar={aplicar} ocupado={ocupado} error={error} />
+        <p className="ayuda">Los límites del cupón (usos, por persona, vencimiento) se controlan solos. Los cupones de clientes cuentan por el celular de la reserva.</p>
+      </div>
+    </div>
+  );
+}
+
 function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", permitirCero = false, etiquetaMonto = "Monto cobrado", onCerrar, onGuardar }: {
   titulo: string; bajada?: string; sugerido: number; metodoInicial?: string; permitirCero?: boolean; etiquetaMonto?: string;
   onCerrar: () => void; onGuardar: (monto: number, metodo: string, nota: string) => Promise<void>;
@@ -742,14 +800,26 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
   const [metodo, setMetodo] = useState("efectivo");
   const [nota, setNota] = useState("");
   const [error, setError] = useState("");
-  const precioN = Number(precio.replace(/\D/g, "")) || 0;
+  const [cupon, setCupon] = useState<{ codigo: string; nombre: string; descuento: number } | null>(null);
+  const [verCupon, setVerCupon] = useState(false);
+  const [errorCupon, setErrorCupon] = useState("");
+  const precioLista = Number(precio.replace(/\D/g, "")) || 0;
+  const precioN = Math.max(0, precioLista - (cupon?.descuento ?? 0));
   const gratis = precioN === 0;
+
+  async function probarCupon(codigo: string) {
+    setErrorCupon("");
+    try {
+      const r = await rpc<{ nombre: string; descuento: number }>("admin_ver_cupon", { p_codigo: codigo, p_celular: celular, p_precio: precioLista });
+      setCupon({ codigo, ...r }); setVerCupon(false); setCobrado("0");
+    } catch (e) { setErrorCupon((e as Error).message); }
+  }
 
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
     try {
       await rpc("admin_reservar", {
-        p_inicio: t.inicio, p_nombre: nombre, p_celular: celular, p_precio: precioN,
+        p_inicio: t.inicio, p_nombre: nombre, p_celular: celular, p_precio: precioLista, p_cupon: cupon?.codigo ?? null,
         p_cobrado: gratis ? 0 : Number(cobrado.replace(/\D/g, "")) || 0, p_metodo: metodo, p_nota: nota,
       });
       onListo();
@@ -770,14 +840,25 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
         <div className="campo">
           <label htmlFor="cr-pr">Precio del turno</label>
           <div style={{ display: "flex", gap: 8 }}>
-            <input id="cr-pr" inputMode="numeric" value={precio} onChange={(e) => setPrecio(e.target.value)} />
-            <button type="button" className={`btn btn-chico ${gratis ? "" : "btn-secundario"}`} onClick={() => setPrecio(gratis ? String(t.precio) : "0")}>
-              {gratis ? "✓ Gratis" : "Gratis"}
+            <input id="cr-pr" inputMode="numeric" value={precio} onChange={(e) => { setPrecio(e.target.value); setCupon(null); }} />
+            <button type="button" className={`btn btn-chico ${precioLista === 0 ? "" : "btn-secundario"}`} onClick={() => { setPrecio(precioLista === 0 ? String(t.precio) : "0"); setCupon(null); }}>
+              {precioLista === 0 ? "✓ Gratis" : "Gratis"}
             </button>
           </div>
           <span className="ayuda">Precio normal: {pesos(t.precio)}. Podés poner otro monto.</span>
         </div>
         ) : <p className="ayuda">Precio del turno: <b>{pesos(t.precio)}</b></p>}
+        {cupon ? (
+          <p className="ayuda" style={{ marginTop: -4 }}>
+            <span className="insignia ok">Cupón {cupon.codigo} −{pesos(cupon.descuento)}</span>
+            queda en <b>{gratis ? "gratis" : pesos(precioN)}</b>
+            <button type="button" className="link" style={{ fontSize: 13, marginLeft: 8 }} onClick={() => setCupon(null)}>Quitar</button>
+          </p>
+        ) : verCupon ? (
+          <div className="campo"><label>Cupón de descuento</label><CampoCupon ambito="turnos" onAplicar={probarCupon} error={errorCupon} /></div>
+        ) : (
+          <button type="button" className="link" style={{ fontSize: 14, marginBottom: 12 }} onClick={() => setVerCupon(true)}>+ Aplicar cupón</button>
+        )}
         {!gratis ? (
           <>
             <div className="campo">
