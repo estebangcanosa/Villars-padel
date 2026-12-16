@@ -170,11 +170,41 @@ body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-in
 
 /* ===== Panel de socios ===== */
 .contenedor-admin { width: 100%; max-width: 820px; margin: 0 auto; padding: 0 16px; }
-.pestanas { background: var(--profundo); border-bottom: 1px solid var(--linea); position: sticky; top: 60px; z-index: 15; }
-.pestanas .contenedor-admin { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-.pestanas .contenedor-admin::-webkit-scrollbar { display: none; }
-.pestanas a { flex: none; padding: 12px 12px; font-size: 14px; font-weight: 600; color: var(--texto-suave); text-decoration: none; border-bottom: 3px solid transparent; }
-.pestanas a[aria-current="page"] { color: var(--blanco); border-bottom-color: var(--lima); }
+/* Navegación del panel: barra inferior en el celular, barra lateral en pantallas anchas */
+:root { --nav-inferior: calc(62px + env(safe-area-inset-bottom)); }
+.admin { padding-bottom: calc(var(--nav-inferior) + 16px); }
+.nav-inferior {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex;
+  background: var(--profundo); border-top: 1px solid var(--linea); padding-bottom: env(safe-area-inset-bottom);
+}
+.nav-inferior a, .nav-inferior button {
+  flex: 1; min-width: 0; min-height: 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  background: none; border: 0; border-top: 3px solid transparent; color: var(--texto-suave); font: inherit; font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer;
+}
+.nav-inferior [aria-current="page"] { color: var(--lima); border-top-color: var(--lima); }
+.nav-lateral { display: none; }
+/* Sobre la barra inferior: avisos, ticket de ventas y barras de acción */
+body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
+.admin .ticket, .admin .barra-accion { bottom: var(--nav-inferior); padding-bottom: 14px; }
+@media (min-width: 900px) {
+  .admin { padding-bottom: 32px; }
+  .nav-inferior { display: none; }
+  body:has(.nav-inferior) .avisos { bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .admin .ticket, .admin .barra-accion { bottom: 0; }
+  .admin-cuerpo { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+  .admin-cuerpo .contenedor-admin { padding: 0; margin: 0; }
+  .nav-lateral { display: block; position: sticky; top: calc(60px + env(safe-area-inset-top)); align-self: start; padding: 20px 0; max-height: calc(100dvh - 60px); overflow-y: auto; }
+  .nav-lateral a { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 10px; color: var(--texto-suave); text-decoration: none; font-weight: 600; font-size: 15px; }
+  .nav-lateral a:hover { color: var(--blanco); background: rgba(255,255,255,.05); }
+  .nav-lateral a[aria-current="page"] { color: var(--blanco); background: var(--tarjeta); box-shadow: inset 3px 0 0 var(--lima); }
+  .nav-grupo { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--linea); }
+  .nav-grupo h2 { display: flex; align-items: center; gap: 10px; padding: 0 12px 6px; font-family: var(--cuerpo); font-style: normal; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-suave); }
+  .nav-grupo a { padding-left: 44px; font-size: 14px; min-height: 36px; }
+}
+/* Ícono de pendientes (caja y notificaciones) en la barra superior */
+.icono-barra { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 999px; background: none; border: 1px solid rgba(255,255,255,.2); color: var(--blanco); cursor: pointer; }
+.contador { position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--alerta); color: var(--profundo); font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; }
+.menu-item[aria-current="page"] { color: var(--lima); }
 .link { background: none; border: 0; padding: 4px 0; color: var(--lima); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 
 .cabecera-admin { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
@@ -299,7 +329,7 @@ body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-in
 .periodos .chip { flex: none; }
 .rango { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
 .rango input { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: var(--profundo); color: var(--blanco); color-scheme: dark; }
-.subpestanas { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--linea); margin: 6px -16px 16px; padding: 0 16px; position: sticky; top: 108px; background: var(--noche); z-index: 12; }
+.subpestanas { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--linea); margin: 6px -16px 16px; padding: 0 16px; position: sticky; top: 60px; background: var(--noche); z-index: 12; }
 .subpestanas::-webkit-scrollbar { display: none; }
 .subpestanas button { flex: none; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--texto-suave); padding: 10px 10px; font-weight: 600; font-size: 14px; }
 .subpestanas button[aria-pressed="true"] { color: var(--blanco); border-bottom-color: var(--lima); }
@@ -381,15 +411,14 @@ body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-in
 .pildora.partido { background: #1d8a4a; border-color: #1d8a4a; color: #fff; }
 .fila-horario { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
 .fila-horario select { width: 100%; padding: 12px 10px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2); background: var(--profundo); color: var(--blanco); font-size: 16px; min-height: 46px; }
-.mi-caja { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: -6px 0 12px; font-size: 14px; color: var(--texto-suave); }
+.mi-caja { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 14px; color: var(--texto-suave); }
 .campo .opcion input { width: auto; min-height: 0; padding: 0; flex: none; }
 .lugares { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 @media (max-width: 420px) { .lugares { grid-template-columns: 1fr; } }
 
 /* ===== App instalada (iPhone con notch) y notificaciones ===== */
 .barra { padding-top: env(safe-area-inset-top); }
-.pestanas { top: calc(60px + env(safe-area-inset-top)); }
-.subpestanas { top: calc(108px + env(safe-area-inset-top)); }
-.aviso-notif { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: -6px 0 12px; padding: 10px 12px; border: 1px solid var(--azul); border-radius: var(--radio); background: rgba(0, 96, 208, 0.15); font-size: 14px; }
+.subpestanas { top: calc(60px + env(safe-area-inset-top)); }
+.aviso-notif { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--azul); border-radius: var(--radio); background: rgba(0, 96, 208, 0.15); font-size: 14px; }
 .aviso-notif.ok { border-color: transparent; background: none; padding: 0; color: var(--texto-suave); font-size: 13px; }
 .turno-admin.resaltada, .caja.resaltada { outline: 3px solid var(--lima); outline-offset: 2px; scroll-margin-top: 140px; }

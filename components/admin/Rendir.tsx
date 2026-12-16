@@ -9,14 +9,25 @@ import { avisar, avisarError, confirmar } from "@/components/Dialogos";
 type Pendiente = { id: string; monto: number; destino: "cuenta" | "socio"; recibido_por: string; nota: string; creado_at: string };
 type Detalle = { saldo: number; pendientes: Pendiente[]; por_confirmar: number; socios: { email: string; nombre: string }[] };
 
-// Arriba del panel: el efectivo que tiene quien está usando el panel y el botón para rendirlo.
-export default function MiCaja({ esSocio }: { esSocio: boolean }) {
+// Efectivo que tiene quien está usando el panel. Se recarga al cambiar de sección.
+export function useMiCaja(ruta: string, esSocio: boolean, activo = true) {
   const [d, setD] = useState<Detalle | null>(null);
-  const [abierto, setAbierto] = useState(false);
   const cargar = useCallback(() => { rpc<Detalle>("mi_caja_detalle").then(setD).catch(() => {}); }, []);
-  useEffect(cargar, [cargar]);
+  useEffect(() => { if (activo) cargar(); }, [cargar, ruta, activo]);
+  const rendido = d ? d.pendientes.reduce((a, p) => a + p.monto, 0) : 0;
+  const porRendir = d ? d.saldo - rendido > 0 : false;
+  const porConfirmar = esSocio && d ? d.por_confirmar : 0;
+  const hayAlgo = !!d && !!(d.saldo || d.pendientes.length || d.por_confirmar);
+  // Pendientes que cuentan para el número del ícono: efectivo por rendir y rendiciones por confirmar.
+  return { d, cargar, hayAlgo, pendientes: (porRendir ? 1 : 0) + porConfirmar };
+}
 
-  if (!d || (!d.saldo && !d.pendientes.length && !d.por_confirmar)) return null;
+export type Caja = ReturnType<typeof useMiCaja>;
+
+// El efectivo en tu caja y el botón para rendirlo (se muestra en la hoja de pendientes del panel).
+export default function MiCaja({ caja, esSocio, onRendir }: { caja: Caja; esSocio: boolean; onRendir: () => void }) {
+  const { d, hayAlgo } = caja;
+  if (!d || !hayAlgo) return null;
   const pendiente = d.pendientes.reduce((a, p) => a + p.monto, 0);
   return (
     <>
@@ -25,7 +36,7 @@ export default function MiCaja({ esSocio }: { esSocio: boolean }) {
           Efectivo en tu caja: <b style={{ color: "var(--lima)" }}>{pesos(d.saldo)}</b>
           {pendiente ? <span className="mini"> · {pesos(pendiente)} rendidos, falta que un socio confirme</span> : null}
         </span>
-        {d.saldo - pendiente > 0 ? <button className="btn btn-chico" onClick={() => setAbierto(true)}>Rendir</button> : null}
+        {d.saldo - pendiente > 0 ? <button className="btn btn-chico" onClick={onRendir}>Rendir</button> : null}
       </div>
       {esSocio && d.por_confirmar ? (
         <p className="mini" style={{ margin: "-4px 0 12px" }}>
@@ -34,12 +45,11 @@ export default function MiCaja({ esSocio }: { esSocio: boolean }) {
           </Link>
         </p>
       ) : null}
-      {abierto ? <HojaRendir d={d} onCerrar={() => setAbierto(false)} onListo={() => { setAbierto(false); cargar(); }} /> : null}
     </>
   );
 }
 
-function HojaRendir({ d, onCerrar, onListo }: { d: Detalle; onCerrar: () => void; onListo: () => void }) {
+export function HojaRendir({ d, onCerrar, onListo }: { d: Detalle; onCerrar: () => void; onListo: () => void }) {
   const pendiente = d.pendientes.reduce((a, p) => a + p.monto, 0);
   const [monto, setMonto] = useState(String(Math.max(d.saldo - pendiente, 0)));
   const [destino, setDestino] = useState<"cuenta" | "socio">("cuenta");

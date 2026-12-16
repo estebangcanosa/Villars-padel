@@ -5,10 +5,10 @@ import MenuUsuario from "@/components/MenuUsuario";
 const WHATSAPP = CLUB.whatsapp;
 const INSTAGRAM = CLUB.instagram;
 
-export function Barra({ derecha }: { derecha?: React.ReactNode }) {
+export function Barra({ derecha, ancha = false }: { derecha?: React.ReactNode; ancha?: boolean }) {
   return (
     <header className="barra">
-      <div className="contenedor">
+      <div className={ancha ? "contenedor-ancho" : "contenedor"}>
         <Link href="/" className="logo" aria-label="Villars Padel Club, inicio">
           <img src="/pelota.svg" alt="" className="logo-pelota" />
           <span className="logo-texto">

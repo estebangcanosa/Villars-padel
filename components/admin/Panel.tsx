@@ -7,28 +7,50 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { Barra } from "@/components/Marco";
 import Ingreso, { NuevaClave } from "@/components/Ingreso";
-import MiCaja from "@/components/admin/Rendir";
-import ActivarNotificaciones from "@/components/admin/Notificaciones";
+import MiCaja, { HojaRendir, useMiCaja } from "@/components/admin/Rendir";
+import ActivarNotificaciones, { useNotificaciones } from "@/components/admin/Notificaciones";
 
 export type Rol = "socio" | "empleado";
 const SocioCtx = createContext<{ email: string; rol: Rol; esSocio: boolean }>({ email: "", rol: "empleado", esSocio: false });
 // Datos de quien está usando el panel. esSocio = acceso total; los empleados ven menos opciones.
 export const useSocio = () => useContext(SocioCtx);
 
-// soloSocio: secciones que los empleados no ven (además, la base de datos se lo impide).
-const SECCIONES = [
-  { href: "/admin", texto: "Agenda", soloSocio: false },
-  { href: "/admin/ventas", texto: "Ventas", soloSocio: false },
-  { href: "/admin/partidos", texto: "Partidos", soloSocio: false },
-  { href: "/admin/fijos", texto: "Turnos fijos", soloSocio: true },
-  { href: "/admin/configuracion", texto: "Precios y horarios", soloSocio: true },
-  { href: "/admin/cupones", texto: "Cupones", soloSocio: true },
-  { href: "/admin/estadisticas", texto: "Estadísticas", soloSocio: true },
-  { href: "/admin/ingresos", texto: "Ingresos", soloSocio: true },
-  { href: "/admin/caja", texto: "Caja y gastos", soloSocio: true },
-  { href: "/admin/socios", texto: "Equipo", soloSocio: true },
-  { href: "/admin/cambios", texto: "Cambios", soloSocio: true },
+// Secciones del panel. Los grupos con soloSocio no los ven los empleados (además, la base de datos se lo impide).
+// En el celular: barra inferior con Agenda · Ventas · Partidos y, para socios, los menús "Club" y "Números".
+// En pantallas anchas (más de 900 px): barra lateral con los mismos grupos.
+type Seccion = { href: string; texto: string };
+type Grupo = { id: string; texto: string; soloSocio: boolean; icono: keyof typeof ICONOS; secciones: Seccion[] };
+const GRUPOS: Grupo[] = [
+  { id: "agenda", texto: "Agenda", soloSocio: false, icono: "agenda", secciones: [{ href: "/admin", texto: "Agenda" }] },
+  { id: "ventas", texto: "Ventas", soloSocio: false, icono: "ventas", secciones: [{ href: "/admin/ventas", texto: "Ventas" }] },
+  { id: "partidos", texto: "Partidos", soloSocio: false, icono: "partidos", secciones: [{ href: "/admin/partidos", texto: "Partidos" }] },
+  { id: "club", texto: "Club", soloSocio: true, icono: "club", secciones: [
+    { href: "/admin/fijos", texto: "Turnos fijos" },
+    { href: "/admin/configuracion", texto: "Precios y horarios" },
+    { href: "/admin/cupones", texto: "Cupones" },
+    { href: "/admin/socios", texto: "Equipo" },
+  ] },
+  { id: "numeros", texto: "Números", soloSocio: true, icono: "numeros", secciones: [
+    { href: "/admin/estadisticas", texto: "Estadísticas" },
+    { href: "/admin/ingresos", texto: "Ingresos" },
+    { href: "/admin/caja", texto: "Caja y gastos" },
+    { href: "/admin/cambios", texto: "Cambios" },
+  ] },
 ];
+const SOLO_SOCIO = GRUPOS.filter((g) => g.soloSocio).flatMap((g) => g.secciones.map((x) => x.href));
+
+// Íconos simples (trazo) para la barra inferior.
+const ICONOS = {
+  agenda: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>,
+  ventas: <><path d="M5 8h14l-1.5 12h-11z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></>,
+  partidos: <><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 5.5 2 5.5 5" /></>,
+  club: <><path d="M4 21V10l8-6 8 6v11" /><path d="M9 21v-6h6v6" /></>,
+  numeros: <><path d="M4 20V4M4 20h16" /><path d="M8 16v-4M12 16V8M16 16v-6" /></>,
+  campana: <><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 20a2 2 0 0 0 4 0" /></>,
+};
+const Icono = ({ n }: { n: keyof typeof ICONOS }) => (
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONOS[n]}</svg>
+);
 
 type Estado = "cargando" | "fuera" | "no-socio" | "dentro" | "nueva-clave";
 
@@ -58,13 +80,35 @@ export default function Panel({ children }: { children: React.ReactNode }) {
 
   const salir = () => supabase.auth.signOut();
   const email = session?.user.email ?? "";
+  const esSocio = rol === "socio";
+  const grupos = GRUPOS.filter((g) => esSocio || !g.soloSocio);
+  const grupoActual = GRUPOS.find((g) => g.secciones.some((x) => x.href === ruta));
+
+  // Pendientes (ícono de la barra superior): efectivo en tu caja y notificaciones de este dispositivo.
+  const caja = useMiCaja(ruta, esSocio, estado === "dentro");
+  const notif = useNotificaciones(estado === "dentro");
+  const cuenta = estado === "dentro" ? caja.pendientes + (notif.pendiente ? 1 : 0) : 0;
+  const [verPendientes, setVerPendientes] = useState(false);
+  const [rindiendo, setRindiendo] = useState(false);
+  const [menu, setMenu] = useState<Grupo | null>(null);
+  useEffect(() => { setMenu(null); setVerPendientes(false); }, [ruta]);
 
   return (
     <>
       <Barra
+        ancha={estado === "dentro"}
         derecha={
           estado === "dentro" || estado === "no-socio" ? (
-            <button className="btn btn-chico btn-secundario" onClick={salir}>Salir</button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {estado === "dentro" ? (
+                <button type="button" className="icono-barra" onClick={() => setVerPendientes(true)} aria-haspopup="dialog"
+                  aria-label={cuenta ? `Pendientes: ${cuenta}` : "Caja y notificaciones"}>
+                  <Icono n="campana" />
+                  {cuenta ? <span className="contador" aria-hidden="true">{cuenta > 9 ? "9+" : cuenta}</span> : null}
+                </button>
+              ) : null}
+              <button className="btn btn-chico btn-secundario" onClick={salir}>Salir</button>
+            </div>
           ) : (
             <Link href="/" className="barra-link">Ver la web</Link>
           )
@@ -73,22 +117,81 @@ export default function Panel({ children }: { children: React.ReactNode }) {
       <main className="admin">
         {estado === "dentro" ? (
           <>
-            <nav className="pestanas" aria-label="Secciones del panel">
-              <div className="contenedor-admin">
-                {SECCIONES.filter((s) => rol === "socio" || !s.soloSocio).map((s) => (
-                  <Link key={s.href} href={s.href} aria-current={ruta === s.href ? "page" : undefined}>{s.texto}</Link>
+            <div className="admin-cuerpo">
+              {/* Pantallas anchas: barra lateral */}
+              <nav className="nav-lateral" aria-label="Secciones del panel">
+                {grupos.map((g) => g.secciones.length === 1 ? (
+                  <Link key={g.id} href={g.secciones[0].href} aria-current={ruta === g.secciones[0].href ? "page" : undefined}>
+                    <Icono n={g.icono} />{g.texto}
+                  </Link>
+                ) : (
+                  <div key={g.id} className="nav-grupo">
+                    <h2><Icono n={g.icono} />{g.texto}</h2>
+                    {g.secciones.map((x) => (
+                      <Link key={x.href} href={x.href} aria-current={ruta === x.href ? "page" : undefined}>{x.texto}</Link>
+                    ))}
+                  </div>
                 ))}
+              </nav>
+
+              <div className="contenedor-admin" style={{ paddingTop: 20 }}>
+                <SocioCtx.Provider value={{ email, rol, esSocio }}>
+                  {!esSocio && SOLO_SOCIO.includes(ruta) ? (
+                    <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b> y <b>Partidos</b>.</div>
+                  ) : children}
+                </SocioCtx.Provider>
               </div>
-            </nav>
-            <div className="contenedor-admin" style={{ paddingTop: 20 }}>
-              <ActivarNotificaciones />
-              <MiCaja key={ruta} esSocio={rol === "socio"} />
-              <SocioCtx.Provider value={{ email, rol, esSocio: rol === "socio" }}>
-                {rol === "empleado" && SECCIONES.some((x) => x.soloSocio && x.href === ruta) ? (
-                  <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b> y <b>Partidos</b>.</div>
-                ) : children}
-              </SocioCtx.Provider>
             </div>
+
+            {/* Celular: barra inferior fija */}
+            <nav className="nav-inferior" aria-label="Secciones del panel">
+              {grupos.map((g) => g.secciones.length === 1 ? (
+                <Link key={g.id} href={g.secciones[0].href} aria-current={ruta === g.secciones[0].href ? "page" : undefined}>
+                  <Icono n={g.icono} /><span>{g.texto}</span>
+                </Link>
+              ) : (
+                <button key={g.id} type="button" onClick={() => setMenu(g)} aria-haspopup="dialog"
+                  aria-current={grupoActual?.id === g.id ? "page" : undefined}>
+                  <Icono n={g.icono} /><span>{g.texto}</span>
+                </button>
+              ))}
+            </nav>
+
+            {menu ? (
+              <HojaPanel titulo={menu.texto} onCerrar={() => setMenu(null)}>
+                <div className="menu-grupo">
+                  {menu.secciones.map((x) => (
+                    <Link key={x.href} href={x.href} className="menu-item" aria-current={ruta === x.href ? "page" : undefined} onClick={() => setMenu(null)}>
+                      {x.texto}<span aria-hidden="true">›</span>
+                    </Link>
+                  ))}
+                </div>
+              </HojaPanel>
+            ) : null}
+
+            {verPendientes ? (
+              <HojaPanel titulo="Caja y notificaciones" onCerrar={() => setVerPendientes(false)}>
+                {caja.hayAlgo ? (
+                  <section className="menu-grupo">
+                    <h3>Tu caja</h3>
+                    <MiCaja caja={caja} esSocio={esSocio} onRendir={() => { setVerPendientes(false); setRindiendo(true); }} />
+                  </section>
+                ) : null}
+                {notif.estado !== "cargando" && notif.estado !== "no-soportado" ? (
+                  <section className="menu-grupo">
+                    <h3>Notificaciones</h3>
+                    <ActivarNotificaciones n={notif} />
+                  </section>
+                ) : null}
+                {!caja.hayAlgo && (notif.estado === "cargando" || notif.estado === "no-soportado") ? (
+                  <p className="ayuda">No hay nada pendiente.</p>
+                ) : null}
+              </HojaPanel>
+            ) : null}
+
+            {rindiendo && caja.d ? (
+              <HojaRendir d={caja.d} onCerrar={() => setRindiendo(false)} onListo={() => { setRindiendo(false); caja.cargar(); }} />
+            ) : null}
           </>
         ) : (
           <div className="contenedor" style={{ paddingTop: 32, maxWidth: 420 }}>
@@ -106,5 +209,25 @@ export default function Panel({ children }: { children: React.ReactNode }) {
         )}
       </main>
     </>
+  );
+}
+
+// Hoja inferior simple del panel (menús "Club" / "Números" y pendientes).
+function HojaPanel({ titulo, onCerrar, children }: { titulo: string; onCerrar: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => { if (e.key === "Escape") onCerrar(); };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, [onCerrar]);
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="titulo-hoja-panel">
+        <div className="hoja-cabeza">
+          <h2 id="titulo-hoja-panel" style={{ fontSize: 22 }}>{titulo}</h2>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        {children}
+      </div>
+    </div>
   );
 }

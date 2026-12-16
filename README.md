@@ -170,7 +170,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Productos y stock (alta, edición, ingresos, ajustes) | ✅ | ❌ |
 | Turnos fijos, Precios y horarios, Ingresos, Cambios, Equipo | ✅ | ❌ |
 
-Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no sólo la pantalla: un empleado no puede saltearlas. Para cambiar qué puede hacer un empleado, en `supabase/schema.sql` se cambia `exigir_socio()` por `exigir_admin()` (o al revés) en la función correspondiente, y en `components/admin/Panel.tsx` la lista `SECCIONES` (`soloSocio`).
+Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no sólo la pantalla: un empleado no puede saltearlas. Para cambiar qué puede hacer un empleado, en `supabase/schema.sql` se cambia `exigir_socio()` por `exigir_admin()` (o al revés) en la función correspondiente, y en `components/admin/Panel.tsx` la lista `GRUPOS` (`soloSocio`: los grupos "Club" y "Números" sólo los ven los socios).
 
 ---
 
@@ -184,7 +184,7 @@ Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no s�
 
 ### Caja y gastos (`/admin/caja`)
 - **Caja**: cuánto efectivo tiene cada persona del equipo = cobros en efectivo (turnos, buffet y señas de fijos) + lo que recibió de otros − devoluciones en efectivo − gastos pagados con su caja − lo que ya **rindió**. Lo que entra por transferencia va directo a la cuenta del club.
-- **Rendir el efectivo**: cada uno (socio o empleado) ve arriba del panel *Efectivo en tu caja* y el botón **Rendir**: *La transferí a la cuenta del club* (con n° de comprobante) o *Se la di en mano a un socio*. Queda **pendiente** hasta que un socio confirma (*Llegó a la cuenta* / *Lo recibí*, o *No llegó*); recién ahí baja de su caja. Lo que se le da a un socio pasa a la caja de ese socio, que después lo rinde a la cuenta. La rendición de un socio a la cuenta queda confirmada directo. En *Caja y gastos → Caja* aparecen las rendiciones *Para confirmar* y el historial; *Me lo dio en mano* registra que un socio recibió efectivo de alguien.
+- **Rendir el efectivo**: cada uno (socio o empleado) toca el ícono 🔔 de la barra superior (muestra un número cuando hay algo pendiente) y ve *Efectivo en tu caja* y el botón **Rendir**: *La transferí a la cuenta del club* (con n° de comprobante) o *Se la di en mano a un socio*. Queda **pendiente** hasta que un socio confirma (*Llegó a la cuenta* / *Lo recibí*, o *No llegó*); recién ahí baja de su caja. Lo que se le da a un socio pasa a la caja de ese socio, que después lo rinde a la cuenta. La rendición de un socio a la cuenta queda confirmada directo. En *Caja y gastos → Caja* aparecen las rendiciones *Para confirmar* y el historial; *Me lo dio en mano* registra que un socio recibió efectivo de alguien.
 - **Gastos**: fecha, concepto, categoría (alquiler, luz, mantenimiento, insumos, otros), monto y con qué se pagó (cuenta del club, efectivo de la caja de alguien, otro). Se anulan, no se borran.
 - **Costos fijos**: lo que cuesta mantener el club por mes, **por tramos**. Cuando el alquiler aumenta, se carga un tramo nuevo "desde" ese mes; los meses anteriores quedan con el valor viejo. Sólo se usan para el punto de equilibrio (si se paga el alquiler, cargalo también como gasto).
 
@@ -302,7 +302,7 @@ app/layout.tsx                 ← tipografías y título de la pestaña
 app/page.tsx                   ← portada
 app/reserva/[codigo]/page.tsx  ← pantalla de la reserva (pago / cancelar)
 app/admin/                     ← pantallas del panel de socios (app/admin/ventas = buffet y tienda)
-components/admin/Panel.tsx     ← login del panel y pestañas
+components/admin/Panel.tsx     ← login del panel, barra inferior (celular) / lateral (pantalla ancha) y el ícono de caja y notificaciones
 lib/admin.ts                   ← funciones comunes del panel
 app/ingresar/page.tsx          ← ingreso de clientes
 app/mis-reservas/page.tsx      ← historial del cliente
@@ -329,7 +329,7 @@ public/pelota.svg              ← ícono
 public/iconos/                 ← íconos de la app instalada (PWA)
 app/manifest.ts                ← nombre, colores e íconos de la app instalada
 public/sw.js                   ← service worker: muestra las notificaciones y abre la reserva al tocarlas
-components/admin/Notificaciones.tsx ← botón "Activar notificaciones" del panel
+components/admin/Notificaciones.tsx ← "Activar notificaciones" (dentro del ícono 🔔 de la barra superior)
 lib/push-servidor.ts           ← envío de notificaciones (sólo servidor)
 app/api/push/                  ← evento (lo llama la base) y clave (clave pública VAPID)
 supabase/schema.sql            ← TODA la base de datos (tablas, reglas, funciones)
