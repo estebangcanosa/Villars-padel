@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import RegistrarSW from "@/components/RegistrarSW";
 import Dialogos from "@/components/Dialogos";
+import BarraApp from "@/components/BarraApp";
 
 export const metadata: Metadata = {
   title: "Villars Padel Club · Reservá tu turno",
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         {children}
         <RegistrarSW />
+        <BarraApp />
         <Dialogos />
       </body>
     </html>

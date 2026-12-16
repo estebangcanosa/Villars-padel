@@ -408,7 +408,23 @@ create policy socios_leen on public.cambios for select to authenticated using (p
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 revoke all on all tables in schema public from anon;
-grant execute on function public.turnos_del_dia(date), public.info_publica(), public.hoy_ar() to anon, authenticated;
+-- Turnos libres de hoy y de los próximos días que se pueden reservar, en una sola llamada
+-- (tira de días de la portada). total = turnos que todavía no pasaron (0 = cerrado o ya terminó el día).
+create or replace function public.libres_por_dia()
+returns table (fecha date, libres int, total int)
+language sql stable security definer set search_path = public as $$
+  select d::date,
+         count(*) filter (where t.estado = 'libre')::int,
+         count(t.inicio) filter (where t.estado <> 'pasado')::int
+    from public.configuracion c,
+         generate_series(hoy_ar(), hoy_ar() + c.dias_anticipacion, interval '1 day') d
+    left join lateral turnos_del_dia(d::date) t on true
+   where c.id = 1
+   group by d
+   order by d
+$$;
+
+grant execute on function public.turnos_del_dia(date), public.info_publica(), public.hoy_ar(), public.libres_por_dia() to anon, authenticated;
 
 
 -- ---------------------------------------------------------------------

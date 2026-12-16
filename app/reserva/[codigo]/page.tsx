@@ -181,11 +181,17 @@ function DetalleReserva({ r, reloj, link, cancelando, onCancelar }: {
 
           <h2 style={{ fontSize: 20, marginTop: 24 }}>1. Transferí la seña</h2>
           <div className="caja" style={{ marginTop: 10 }}>
-            <div className="fila"><span>Monto</span><b>{pesos(aPagar)}</b></div>
             <div className="fila" style={{ alignItems: "center" }}>
               <span>Alias</span>
+              <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                <b>{r.alias}</b><BotonCopiar texto={r.alias} etiqueta="Copiar alias" />
+              </span>
+            </div>
+            <div className="fila" style={{ alignItems: "center" }}>
+              <span>Monto</span>
               <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <b>{r.alias}</b><BotonCopiar texto={r.alias} etiqueta="Copiar" />
+                {/* Sólo números: es lo que piden las apps del banco */}
+                <b>{pesos(aPagar)}</b><BotonCopiar texto={String(aPagar)} etiqueta="Copiar monto" />
               </span>
             </div>
             <div className="fila"><span>Titular</span><b>{r.titular}</b></div>
@@ -205,8 +211,14 @@ function DetalleReserva({ r, reloj, link, cancelando, onCancelar }: {
         </>
       ) : null}
 
+      {r.estado === "confirmada" ? (
+        <a className="btn btn-secundario btn-bloque" style={{ marginTop: 16 }} href={`/api/reserva/${r.codigo}/calendario`} download="turno-villars-padel.ics">
+          📅 Agregar al calendario
+        </a>
+      ) : null}
+
       {r.estado === "confirmada" && r.precio > 0 ? (
-        <div className="caja">
+        <div className="caja" style={{ marginTop: 16 }}>
           <div className="fila"><span>Turno</span><b>{pesos(r.precio)}</b></div>
           <div className="fila"><span>Ya pagaste</span><b>{pesos(r.cobrado)}</b></div>
           {r.precio > r.cobrado ? (

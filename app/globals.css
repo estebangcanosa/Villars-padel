@@ -77,6 +77,10 @@ main { flex: 1; }
 .dia b { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 22px; }
 .dia[aria-pressed="true"] { background: var(--lima); color: var(--profundo); border-color: var(--lima); }
 .dia[aria-pressed="true"] small { color: var(--profundo); }
+.dia-libres { display: block; margin-top: 2px; font-size: 11px; font-weight: 600; line-height: 14px; color: var(--lima); }
+.dia-completo { display: block; width: 7px; height: 7px; margin: 5px auto 2px; border-radius: 50%; background: rgba(255,255,255,.3); }
+.dia[aria-pressed="true"] .dia-libres { color: var(--profundo); }
+.dia[aria-pressed="true"] .dia-completo { background: rgba(3,16,46,.45); }
 
 .fecha-titulo { margin: 18px 0 10px; font-size: 15px; color: var(--texto-suave); font-family: var(--cuerpo); font-style: normal; font-weight: 600; }
 
@@ -201,6 +205,22 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
   .nav-grupo h2 { display: flex; align-items: center; gap: 10px; padding: 0 12px 6px; font-family: var(--cuerpo); font-style: normal; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-suave); }
   .nav-grupo a { padding-left: 44px; font-size: 14px; min-height: 36px; }
 }
+/* Barra inferior del público: sólo con la web instalada como app (components/BarraApp.tsx) */
+.barra-app { display: none; }
+@media (display-mode: standalone) {
+  .barra-app {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex;
+    background: var(--profundo); border-top: 1px solid var(--linea); padding-bottom: env(safe-area-inset-bottom);
+  }
+  .barra-app a {
+    flex: 1; min-width: 0; min-height: 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    border-top: 3px solid transparent; color: var(--texto-suave); font-size: 12px; font-weight: 600; text-decoration: none;
+  }
+  .barra-app [aria-current="page"] { color: var(--lima); border-top-color: var(--lima); }
+  body:has(.barra-app) { padding-bottom: var(--nav-inferior); }
+  body:has(.barra-app) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
+}
+
 /* Ícono de pendientes (caja y notificaciones) en la barra superior */
 .icono-barra { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 999px; background: none; border: 1px solid rgba(255,255,255,.2); color: var(--blanco); cursor: pointer; }
 .contador { position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--alerta); color: var(--profundo); font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; }
@@ -421,4 +441,11 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .subpestanas { top: calc(60px + env(safe-area-inset-top)); }
 .aviso-notif { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--azul); border-radius: var(--radio); background: rgba(0, 96, 208, 0.15); font-size: 14px; }
 .aviso-notif.ok { border-color: transparent; background: none; padding: 0; color: var(--texto-suave); font-size: 13px; }
+/* Resumen del día (Agenda) */
+.resumen-dia { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.chip-resumen { flex: none; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: var(--tarjeta); color: var(--blanco); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.chip-resumen b { font-weight: 800; }
+.chip-resumen.alerta { border-color: var(--alerta); color: #ffe2b3; background: rgba(255,181,71,.12); }
+.chip-resumen.debe { border-color: var(--peligro); background: rgba(255,107,107,.1); }
+.chip-resumen.debe b { color: var(--peligro); }
 .turno-admin.resaltada, .caja.resaltada { outline: 3px solid var(--lima); outline-offset: 2px; scroll-margin-top: 140px; }
