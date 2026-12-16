@@ -275,6 +275,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   const [conCupon, setConCupon] = useState(false);
   const empezo = new Date(r.inicio).getTime() <= Date.now();
   const [verPagos, setVerPagos] = useState(false);
+  const [verMas, setVerMas] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
   const falta = Math.max(0, r.precio - r.cobrado);
   const sobra = Math.max(0, r.cobrado - r.precio); // pagó de más (ej. se aplicó un cupón después de cobrar)
@@ -295,10 +296,31 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
     hacer(() => rpc("admin_cambiar_precio", { p_id: r.id, p_precio: n }));
   }
 
+  const puedeNoVino = r.estado === "confirmada" && empezo;
+  async function noVino() {
+    const garantia = r.tipo === "fijo" ? Math.min(r.sena_fijo ?? 0, Math.max(r.precio - r.cobrado, 0)) : 0;
+    const cobrado = r.cobrado > 0 ? `Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.` : "No se le reclama nada.";
+    let usar = false;
+    if (garantia > 0) {
+      // Una sola hoja: los dos botones marcan "no vino"; la × no hace nada.
+      const eleccion = await confirmar({
+        titulo: `Marcar que ${r.nombre} no vino`,
+        texto: `Tiene una seña en garantía de ${pesos(garantia)}.\n• Usar la seña: este turno queda cobrado con ella y el fijo va a tener que reponerla.\n• No tocar la seña: sigue guardada. ${cobrado}\n\nSi vino, cerrá con la ×.`,
+        si: "Usar la seña", no: "No tocar la seña",
+      });
+      if (eleccion === null) return;
+      usar = eleccion;
+    } else if (!(await confirmar({ titulo: `¿${r.nombre} no vino?`, texto: cobrado, si: "Marcar que no vino", no: "Vino, dejar como está" }))) return;
+    hacer(async () => {
+      if (usar) await rpc("admin_usar_sena_fijo", { p_reserva: r.id });
+      await rpc("admin_marcar_ausente", { p_id: r.id });
+    });
+  }
+
   return (
     <>
       <div className="detalle">
-        {r.estado === "pendiente" && r.tipo !== "partido" ? <span className="insignia pendiente">Esperando seña · vence en {venceEn} min</span> : null}
+        {r.estado === "pendiente" && r.tipo !== "partido" ? <span className="insignia pendiente">Esperando seña</span> : null}
         {r.tipo === "partido" ? (
           <span className={`insignia ${r.estado === "pendiente" ? "pendiente" : "partido"}`}>
             {r.estado === "pendiente" ? "Partido · buscando jugadores" : "Partido"}
@@ -326,10 +348,8 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           {falta > 0
             ? <><span className="insignia debe">Falta {pesos(falta)}</span>Cobrado {pesos(r.cobrado)} de {pesos(r.precio)}</>
             : <><span className="insignia ok">Pagado</span>{pesos(r.cobrado)}</>}
-          {r.pagos?.length ? (
-            <button className="link" style={{ marginLeft: 8, fontSize: 13 }} onClick={() => setVerPagos(!verPagos)}>
-              {verPagos ? "Ocultar cobros" : `Ver cobros (${r.pagos.length})`}
-            </button>
+          {verPagos && r.pagos?.length ? (
+            <button className="link" style={{ marginLeft: 8, fontSize: 13 }} onClick={() => setVerPagos(false)}>Ocultar cobros</button>
           ) : null}
         </div>
       ) : null}
@@ -367,49 +387,51 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         </div>
       ) : null}
 
-      <div className="acciones">
-        {r.estado === "pendiente" && r.tipo !== "partido" ? <button className="btn btn-chico" onClick={() => setHoja("confirmar")}>Confirmar pago</button> : null}
-        {r.estado === "confirmada" && falta > 0 ? <button className="btn btn-chico" onClick={() => setHoja("cobrar")}>Registrar cobro</button> : null}
-        {esSocio && sobra > 0 ? <button className="btn btn-chico" onClick={() => setHoja("devolver")}>Devolver {pesos(sobra)}</button> : null}
-        {esSocio ? <button className="btn btn-chico btn-secundario" onClick={cambiarPrecio}>Cambiar precio</button> : null}
-        {(r.tipo === "cliente" || r.tipo === "fijo") && !r.cupon && r.precio > 0 ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => setConCupon(true)}>Aplicar cupón</button>
-        ) : null}
-        {r.cupon ? (
-          <button className="btn btn-chico btn-secundario" onClick={async () => {
-            if (await confirmar({ titulo: `¿Quitar el cupón ${r.cupon}?`, texto: `El turno vuelve a costar ${pesos(r.precio + r.descuento)}.`, si: "Quitar cupón", no: "Dejar el cupón" }))
-              hacer(() => rpc("admin_quitar_cupon", { p_reserva: r.id }));
-          }}>Quitar cupón</button>
-        ) : null}
-        {esSocio && !empezo ? <button className="btn btn-chico btn-secundario" onClick={() => setMoviendo(true)}>Cambiar fecha/hora</button> : null}
-        {wa && r.estado === "confirmada" && r.tipo === "cliente" ? (
-          <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
-        ) : null}
-        {r.estado === "confirmada" && empezo ? (
-          <button className="btn btn-chico btn-secundario" onClick={async () => {
-            const garantia = r.tipo === "fijo" ? Math.min(r.sena_fijo ?? 0, Math.max(r.precio - r.cobrado, 0)) : 0;
-            const cobrado = r.cobrado > 0 ? `Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.` : "No se le reclama nada.";
-            let usar = false;
-            if (garantia > 0) {
-              // Una sola hoja: los dos botones marcan "no vino"; la × no hace nada.
-              const eleccion = await confirmar({
-                titulo: `Marcar que ${r.nombre} no vino`,
-                texto: `Tiene una seña en garantía de ${pesos(garantia)}.\n• Usar la seña: este turno queda cobrado con ella y el fijo va a tener que reponerla.\n• No tocar la seña: sigue guardada. ${cobrado}\n\nSi vino, cerrá con la ×.`,
-                si: "Usar la seña", no: "No tocar la seña",
-              });
-              if (eleccion === null) return;
-              usar = eleccion;
-            } else if (!(await confirmar({ titulo: `¿${r.nombre} no vino?`, texto: cobrado, si: "Marcar que no vino", no: "Vino, dejar como está" }))) return;
-            hacer(async () => {
-              if (usar) await rpc("admin_usar_sena_fijo", { p_reserva: r.id });
-              await rpc("admin_marcar_ausente", { p_id: r.id });
-            });
-          }}>No vino</button>
-        ) : null}
-        <button className="btn btn-chico btn-peligro" onClick={() => {
-          setCancelando(true);
-        }}>{r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar"}</button>
-      </div>
+      {(() => {
+        // Una sola acción principal según el estado; el resto va en la hoja "Más".
+        const principal =
+          r.estado === "pendiente" && r.tipo !== "partido" ? { texto: "Confirmar pago", accion: () => setHoja("confirmar") }
+          : r.estado === "confirmada" && falta > 0 ? { texto: "Registrar cobro", accion: () => setHoja("cobrar") }
+          : puedeNoVino ? { texto: "No vino", accion: noVino }
+          : null;
+        return (
+          <div className="acciones acciones-turno">
+            {principal ? <button className="btn principal" onClick={principal.accion}>{principal.texto}</button> : null}
+            <button className="btn btn-secundario btn-mas" onClick={() => setVerMas(true)} aria-haspopup="dialog">⋯ Más</button>
+            {r.estado === "pendiente" && r.tipo !== "partido" ? (
+              <span className="libera" role="timer">⏱ Se libera en {venceEn} min si no se confirma</span>
+            ) : null}
+          </div>
+        );
+      })()}
+
+      {verMas ? (
+        <HojaMas
+          titulo={`${horaDeInstante(r.inicio)} · ${r.nombre}`}
+          onCerrar={() => setVerMas(false)}
+          grupos={[
+            { titulo: "Cobros", items: [
+              r.pagos?.length ? { texto: verPagos ? "Ocultar cobros" : `Ver cobros (${r.pagos.length})`, accion: () => setVerPagos(!verPagos) } : null,
+              esSocio && sobra > 0 ? { texto: `Devolver ${pesos(sobra)}`, accion: () => setHoja("devolver") } : null,
+            ] },
+            { titulo: "Turno", items: [
+              // "No vino" sólo aparece acá cuando no es la acción principal (ej. falta cobrar)
+              puedeNoVino && r.estado === "confirmada" && falta > 0 ? { texto: "No vino", accion: noVino } : null,
+              esSocio ? { texto: "Cambiar precio", accion: cambiarPrecio } : null,
+              (r.tipo === "cliente" || r.tipo === "fijo") && !r.cupon && r.precio > 0 ? { texto: "Aplicar cupón", accion: () => setConCupon(true) } : null,
+              r.cupon ? { texto: `Quitar cupón ${r.cupon}`, accion: async () => {
+                if (await confirmar({ titulo: `¿Quitar el cupón ${r.cupon}?`, texto: `El turno vuelve a costar ${pesos(r.precio + r.descuento)}.`, si: "Quitar cupón", no: "Dejar el cupón" }))
+                  hacer(() => rpc("admin_quitar_cupon", { p_reserva: r.id }));
+              } } : null,
+              esSocio && !empezo ? { texto: "Cambiar fecha/hora", accion: () => setMoviendo(true) } : null,
+            ] },
+            { titulo: "Contacto", items: [
+              wa && r.estado === "confirmada" && r.tipo === "cliente" ? { texto: "Avisar por WhatsApp", href: wa } : null,
+            ] },
+          ]}
+          peligro={{ texto: r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar turno", accion: () => setCancelando(true) }}
+        />
+      ) : null}
 
       {conCupon ? <HojaCupon r={r} onCerrar={() => setConCupon(false)} onListo={() => { setConCupon(false); hacer(async () => {}); }} /> : null}
 
@@ -465,6 +487,44 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         />
       ) : null}
     </>
+  );
+}
+
+// Hoja "⋯ Más" de una tarjeta de turno: acciones agrupadas y, al final, la de cancelar.
+type ItemMas = { texto: string; accion?: () => void; href?: string };
+function HojaMas({ titulo, grupos, peligro, onCerrar }: {
+  titulo: string; grupos: { titulo: string; items: (ItemMas | null)[] }[]; peligro: ItemMas; onCerrar: () => void;
+}) {
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => { if (e.key === "Escape") onCerrar(); };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, [onCerrar]);
+  const elegir = (i: ItemMas) => { onCerrar(); i.accion?.(); };
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="titulo-mas">
+        <div className="hoja-cabeza">
+          <h2 id="titulo-mas" style={{ fontSize: 22 }}>{titulo}</h2>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        {grupos.map((g) => {
+          const items = g.items.filter((i): i is ItemMas => !!i);
+          if (!items.length) return null;
+          return (
+            <section key={g.titulo} className="menu-grupo" aria-label={g.titulo}>
+              <h3>{g.titulo}</h3>
+              {items.map((i) => i.href
+                ? <a key={i.texto} className="menu-item" href={i.href} target="_blank" rel="noopener" onClick={onCerrar}>{i.texto}<span aria-hidden="true">›</span></a>
+                : <button key={i.texto} type="button" className="menu-item" onClick={() => elegir(i)}>{i.texto}<span aria-hidden="true">›</span></button>)}
+            </section>
+          );
+        })}
+        <div className="menu-grupo menu-peligro">
+          <button type="button" className="menu-item" onClick={() => elegir(peligro)}>{peligro.texto}</button>
+        </div>
+      </div>
+    </div>
   );
 }
 

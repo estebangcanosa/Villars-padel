@@ -198,6 +198,17 @@ body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-in
 .turno-admin .hora { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 19px; }
 .turno-admin .detalle { margin-top: 6px; font-size: 15px; }
 .turno-admin .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.acciones-turno { align-items: center; }
+.acciones-turno .principal { flex: 1; min-height: 48px; }
+.acciones-turno .btn-mas { min-height: 48px; padding: 12px 18px; }
+.acciones-turno .libera { flex-basis: 100%; font-size: 13px; font-weight: 600; color: var(--alerta); }
+/* Hoja "⋯ Más" del panel */
+.menu-grupo { border-top: 1px solid var(--linea); padding: 10px 0 4px; }
+.menu-grupo h3 { font-family: var(--cuerpo); font-style: normal; font-weight: 700; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-suave); margin: 0 0 4px; }
+.menu-item { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 48px; padding: 0 4px; background: none; border: 0; color: var(--blanco); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.menu-item span { color: var(--texto-suave); font-size: 20px; }
+.menu-peligro { margin-top: 8px; border-top-width: 2px; }
+.menu-peligro .menu-item { color: var(--peligro); }
 .mini { font-size: 13px; color: var(--texto-suave); }
 .insignia { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); margin-right: 6px; vertical-align: 1px; }
 .insignia.pendiente { background: rgba(255,181,71,.18); color: var(--alerta); }
