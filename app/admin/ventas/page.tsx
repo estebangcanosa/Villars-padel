@@ -18,6 +18,7 @@ const margen = (precio: number, costo?: number | null) =>
 type Venta = {
   id: string; creado_at: string; vendido_por: string; metodo: string; total: number; nota: string;
   anulada_at: string | null; anulada_por: string | null; descuento: number; cupon: string | null;
+  por_confirmar?: boolean; // sólo llega en true a los socios: transferencia de un empleado sin confirmar
   items: { nombre: string; cantidad: number; precio_unit: number; subtotal: number }[];
 };
 type Movimiento = { id: string; cantidad: number; motivo: string; quien: string; nota: string; creado_at: string };
@@ -284,6 +285,12 @@ function Historial({ onCambio }: { onCambio: () => void }) {
             </div>
             <div className="mini">{v.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}{v.nota ? ` · ${v.nota}` : ""}</div>
             {v.cupon ? <div className="mini"><span className="insignia ok">Cupón {v.cupon}</span>descuento {pesos(v.descuento)}</div> : null}
+            {v.por_confirmar && !v.anulada_at ? (
+              <div className="mini" style={{ marginTop: 4 }}>
+                <span className="insignia pendiente">Transferencia por confirmar</span>
+                <a href="/admin/caja" style={{ color: "var(--alerta)" }}>Confirmar en Caja y gastos</a>
+              </div>
+            ) : null}
             {v.anulada_at ? (
               <div className="mini" style={{ color: "var(--peligro)", marginTop: 4 }}>Anulada por {v.anulada_por?.split("@")[0]}</div>
             ) : esSocio ? (

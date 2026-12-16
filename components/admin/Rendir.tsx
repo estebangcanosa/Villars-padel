@@ -7,19 +7,27 @@ import { fechaCortaDeInstante, pesos } from "@/lib/formato";
 import { avisar, avisarError, confirmar } from "@/components/Dialogos";
 
 type Pendiente = { id: string; monto: number; destino: "cuenta" | "socio"; recibido_por: string; nota: string; creado_at: string };
-type Detalle = { saldo: number; pendientes: Pendiente[]; por_confirmar: number; socios: { email: string; nombre: string }[] };
+type Detalle = { saldo: number; pendientes: Pendiente[]; por_confirmar: number; transferencias_por_confirmar?: number; socios: { email: string; nombre: string }[] };
 
 // Efectivo que tiene quien está usando el panel. Se recarga al cambiar de sección.
 export function useMiCaja(ruta: string, esSocio: boolean, activo = true) {
   const [d, setD] = useState<Detalle | null>(null);
   const cargar = useCallback(() => { rpc<Detalle>("mi_caja_detalle").then(setD).catch(() => {}); }, []);
   useEffect(() => { if (activo) cargar(); }, [cargar, ruta, activo]);
+  // Otras pantallas avisan cuando cambia algo de la caja (ej. Caja y gastos al confirmar una transferencia).
+  useEffect(() => {
+    if (!activo) return;
+    window.addEventListener("caja-cambio", cargar);
+    return () => window.removeEventListener("caja-cambio", cargar);
+  }, [cargar, activo]);
   const rendido = d ? d.pendientes.reduce((a, p) => a + p.monto, 0) : 0;
   const porRendir = d ? d.saldo - rendido > 0 : false;
   const porConfirmar = esSocio && d ? d.por_confirmar : 0;
-  const hayAlgo = !!d && !!(d.saldo || d.pendientes.length || d.por_confirmar);
+  const transferencias = esSocio && d ? d.transferencias_por_confirmar ?? 0 : 0;
+  const hayAlgo = !!d && !!(d.saldo || d.pendientes.length || d.por_confirmar || transferencias);
   // Pendientes que cuentan para el número del ícono: efectivo por rendir y rendiciones por confirmar.
-  return { d, cargar, hayAlgo, pendientes: (porRendir ? 1 : 0) + porConfirmar };
+  // + transferencias cargadas por empleados que un socio tiene que confirmar.
+  return { d, cargar, hayAlgo, pendientes: (porRendir ? 1 : 0) + porConfirmar + transferencias };
 }
 
 export type Caja = ReturnType<typeof useMiCaja>;
@@ -42,6 +50,13 @@ export default function MiCaja({ caja, esSocio, onRendir }: { caja: Caja; esSoci
         <p className="mini" style={{ margin: "-4px 0 12px" }}>
           <Link href="/admin/caja" style={{ color: "var(--alerta)" }}>
             {d.por_confirmar} {d.por_confirmar === 1 ? "rendición para confirmar" : "rendiciones para confirmar"} →
+          </Link>
+        </p>
+      ) : null}
+      {esSocio && d.transferencias_por_confirmar ? (
+        <p className="mini" style={{ margin: "-4px 0 12px" }}>
+          <Link href="/admin/caja" style={{ color: "var(--alerta)" }}>
+            {d.transferencias_por_confirmar} {d.transferencias_por_confirmar === 1 ? "transferencia de un empleado para confirmar" : "transferencias de empleados para confirmar"} →
           </Link>
         </p>
       ) : null}

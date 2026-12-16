@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
-import { avisarError, confirmar } from "@/components/Dialogos";
+import { avisar, avisarError, confirmar } from "@/components/Dialogos";
 
 type Caja = {
   persona: string; nombre: string; rol: string; cobros_turnos: number; ventas: number; devoluciones: number;
@@ -18,6 +18,10 @@ type Liquidacion = {
 type Gasto = { id: string; fecha: string; concepto: string; categoria: string; monto: number; medio: string; pagado_por: string; pagado_por_nombre: string; nota: string; anulado_at: string | null };
 type Tramo = { id: string; concepto: string; categoria: string; monto: number; vigente_desde: string };
 type Miembro = { email: string; nombre: string; rol: string };
+type Transferencia = {
+  tipo: "turno" | "venta" | "sena_fijo"; id: string; monto: number; registro: string; registro_nombre: string;
+  creado_at: string; nota: string; detalle: string;
+};
 
 const CATEGORIAS: Record<string, string> = { alquiler: "Alquiler", luz: "Luz", mantenimiento: "Mantenimiento", insumos: "Insumos", otros: "Otros" };
 const MEDIOS: Record<string, string> = { cuenta: "Cuenta del club", caja: "Efectivo de una caja", otro: "Otro" };
@@ -46,6 +50,67 @@ export default function CajaYGastos() {
   );
 }
 
+/* ------------------------- TRANSFERENCIAS ------------------------- */
+
+// Transferencias que cargó un empleado: un socio mira la cuenta del club y confirma si llegaron.
+// (Para el empleado no cambia nada; las que carga un socio no aparecen acá.)
+const SI_NO_LLEGO: Record<Transferencia["tipo"], string> = {
+  turno: "Se anula este cobro y el turno vuelve a deber esa plata. Queda registrado en Cambios.",
+  venta: "Se anula la venta y vuelve el stock. Queda registrado en Cambios.",
+  sena_fijo: "La seña deja de contar como cobrada: el turno fijo queda con la seña pendiente. Queda registrado en Cambios.",
+};
+
+function TransferenciasPorConfirmar() {
+  const [lista, setLista] = useState<Transferencia[] | null>(null);
+  const [ocupado, setOcupado] = useState("");
+  const cargar = useCallback(() => { rpc<Transferencia[]>("admin_transferencias_por_confirmar").then(setLista).catch(avisarError); }, []);
+  useEffect(cargar, [cargar]);
+  if (!lista?.length) return null;
+  const total = lista.reduce((a, t) => a + t.monto, 0);
+
+  async function verificar(t: Transferencia, llego: boolean) {
+    if (!llego && !(await confirmar({
+      titulo: `¿No llegó la transferencia de ${pesos(t.monto)}?`,
+      texto: `${t.detalle} · cargó ${t.registro_nombre}.\n\n${SI_NO_LLEGO[t.tipo]}`,
+      si: "No llegó, anularla", no: "Volver", peligro: true,
+    }))) return;
+    setOcupado(t.id);
+    try {
+      await rpc("admin_verificar_transferencia", { p_tipo: t.tipo, p_id: t.id, p_llego: llego });
+      avisar(llego ? `✓ Transferencia de ${pesos(t.monto)} confirmada.` : `Transferencia de ${pesos(t.monto)} anulada.`);
+    } catch (e) { avisarError(e); }
+    setOcupado("");
+    cargar();
+    window.dispatchEvent(new Event("caja-cambio")); // actualiza el número de la campana
+  }
+
+  return (
+    <section className="seccion" style={{ marginBottom: 20 }} aria-labelledby="titulo-transf">
+      <h2 id="titulo-transf">Transferencias por confirmar</h2>
+      <p className="ayuda" style={{ marginTop: -4 }}>
+        Las cargó un empleado. Fijate en la cuenta del club si llegaron: {lista.length} por {pesos(total)}.
+      </p>
+      <div style={{ display: "grid", gap: 8 }}>
+        {lista.map((t) => (
+          <div key={t.id} className="caja" style={{ borderColor: "var(--alerta)" }}>
+            <div className="fila" style={{ alignItems: "baseline" }}>
+              <span>{t.detalle}</span>
+              <b style={{ fontSize: 18 }}>{pesos(t.monto)}</b>
+            </div>
+            <div className="mini">
+              Cargó {t.registro_nombre} · {fechaCortaDeInstante(t.creado_at)} {horaDeInstante(t.creado_at)}{t.nota ? ` · ${t.nota}` : ""}
+            </div>
+            <div className="acciones">
+              <button className="btn btn-chico" disabled={ocupado === t.id} onClick={() => verificar(t, true)}>Llegó</button>
+              <button className="btn btn-chico btn-peligro" disabled={ocupado === t.id} onClick={() => verificar(t, false)}>No llegó</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /* ------------------------------ CAJA ------------------------------ */
 
 function VistaCaja() {
@@ -67,6 +132,7 @@ function VistaCaja() {
 
   return (
     <>
+      <TransferenciasPorConfirmar />
       <p className="ayuda" style={{ marginTop: -8 }}>
         Efectivo que tiene cada uno: cobros en efectivo (turnos, buffet y señas de fijos) + lo que recibió de otros − devoluciones en efectivo − gastos pagados con su caja − lo que ya rindió.
         Cada uno lo rinde con el botón <b>Rendir</b> de arriba del panel: transfiriéndolo a la cuenta del club o dándoselo a un socio.
