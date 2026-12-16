@@ -31,7 +31,7 @@ export type ReservaAdmin = {
   pagos: Pago[];
 };
 
-export type Pago = { id: string; monto: number; metodo: string; cobrado_por: string; nota: string; creado_at: string };
+export type Pago = { id: string; monto: number; metodo: string; cobrado_por: string; nota: string; creado_at: string; por_confirmar?: boolean };
 
 export type TurnoAdmin = {
   inicio: string;
