@@ -106,7 +106,7 @@ main { flex: 1; }
 .btn-secundario { background: transparent; color: var(--blanco); border: 1px solid rgba(255,255,255,.35); }
 .btn-azul { background: var(--azul); color: var(--blanco); }
 .btn-peligro { background: transparent; color: var(--peligro); border: 1px solid var(--peligro); }
-.btn-chico { padding: 7px 14px; min-height: 34px; font-size: 14px; }
+.btn-chico { padding: 7px 14px; min-height: 44px; min-width: 44px; font-size: 14px; } /* área tocable mínima 44×44 */
 .btn-whatsapp { background: #25d366; color: #05301a; }
 
 /* ===== Estados vacíos / carga ===== */
@@ -137,7 +137,11 @@ main { flex: 1; }
 @media (min-width: 600px) { .fondo-modal { align-items: center; } .hoja { border-radius: 22px; } }
 @keyframes subir { from { transform: translateY(30px); opacity: 0; } }
 .hoja-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
-.cerrar { background: none; border: 0; color: var(--texto-suave); font-size: 26px; line-height: 1; padding: 0 4px; }
+.cerrar {
+  background: none; border: 0; color: var(--texto-suave); font-size: 26px; line-height: 1; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 44px; min-height: 44px; margin: -10px -12px 0 0; /* área tocable 44×44 sin mover la × */
+}
 
 /* ===== Caja de info ===== */
 .caja { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 16px; }
@@ -320,6 +324,11 @@ main { flex: 1; }
 /* ---------- Partidos ("Falta 1") ---------- */
 .banner-partidos { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; padding: 12px 14px; border-radius: var(--radio); background: rgba(180,248,10,.1); border: 1px solid rgba(180,248,10,.45); color: var(--blanco); text-decoration: none; font-size: 15px; }
 .banner-partidos b { color: var(--lima); }
+
+/* ===== Cómo llegar (portada) ===== */
+.como-llegar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
+.como-llegar h2 { font-size: 20px; }
+.como-llegar p { color: var(--texto-suave); margin: 4px 0 0; font-size: 14px; }
 .tarjeta-partido { display: block; background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 14px; color: var(--blanco); text-decoration: none; }
 .tarjeta-partido:hover { border-color: rgba(255,255,255,.3); }
 .tarjeta-partido-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
