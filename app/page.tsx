@@ -38,6 +38,14 @@ export default function Inicio() {
           </section>
 
           <Calendario recargar={recargar} onReservar={(turno, fecha, info) => setEleccion({ turno, fecha, info })} />
+
+          <section className="caja como-llegar" aria-labelledby="titulo-como-llegar">
+            <div>
+              <h2 id="titulo-como-llegar">Cómo llegar</h2>
+              <p>{CLUB.direccion}</p>
+            </div>
+            <a href={CLUB.mapa} target="_blank" rel="noopener noreferrer" className="btn btn-chico btn-secundario">Ver en el mapa</a>
+          </section>
         </div>
       </main>
       <Pie />

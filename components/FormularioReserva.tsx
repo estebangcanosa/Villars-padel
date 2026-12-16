@@ -112,7 +112,7 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
           <div className="campo">
             <label htmlFor="celular">Tu celular (WhatsApp)</label>
             <input id="celular" type="tel" inputMode="tel" autoComplete="tel" required
-              value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 7658-5684" />
+              value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 1234-5678" />
           </div>
 
           {!verCupon && !cupon ? (
@@ -145,16 +145,24 @@ export default function FormularioReserva({ turno, fecha, info, onCerrar, onTurn
             <p className="ayuda" style={{ marginTop: -4 }}>La reserva queda guardada en tu cuenta ({user.email}).</p>
           )}
 
+          <p className="ayuda" style={{ textAlign: "center" }}>
+            {info.horas_cancelacion > 0
+              ? `Cancelación gratis hasta ${info.horas_cancelacion} h antes del turno.`
+              : "Cancelación gratis hasta el horario del turno."}{" "}
+            Si llueve, te devolvemos la seña.
+          </p>
+
           <button className="btn btn-bloque" disabled={enviando}>
             {enviando ? "Reservando…" : precio === 0 ? "Reservar gratis" : "Reservar y ver datos de pago"}
           </button>
           <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>
             Te guardamos el turno {info.minutos_vencimiento} minutos para que mandes la seña.
           </p>
-          <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>
-            ¿Te faltan jugadores? <a href={`/partidos/nuevo?fecha=${fecha}&inicio=${encodeURIComponent(turno.inicio)}`} style={{ color: "var(--lima)" }}>Armá un partido en este horario</a> y compartilo en el grupo Falta 1.
-          </p>
         </form>
+
+        <p className="ayuda" style={{ textAlign: "center", margin: "16px 0 0", paddingTop: 14, borderTop: "1px solid var(--linea)" }}>
+          ¿Te faltan jugadores? <a href={`/partidos/nuevo?fecha=${fecha}&inicio=${encodeURIComponent(turno.inicio)}`} style={{ color: "var(--lima)" }}>Armá un partido en este horario</a> y compartilo en el grupo Falta 1.
+        </p>
       </div>
     </div>
   );

@@ -21,7 +21,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Duración del turno (1 h 30 = 90) | Panel → Precios y horarios · `configuracion` → `duracion_min` | No |
 | Con cuántos días se puede reservar (6) | Panel → Precios y horarios · `configuracion` → `dias_anticipacion` | No |
 | Minutos para pagar antes de que se libere (30) | Panel → Precios y horarios · `configuracion` → `minutos_vencimiento` | No |
-| Horas mínimas para cancelar (24) | Panel → Precios y horarios · `configuracion` → `horas_cancelacion` | No |
+| Horas mínimas para cancelar (24); también se muestra en el formulario de reserva | Panel → Precios y horarios · `configuracion` → `horas_cancelacion` | No |
 | Alias y titular para transferir | Panel → Precios y horarios · `configuracion` → `alias`, `titular` | No |
 | WhatsApp que recibe los comprobantes | Panel → Precios y horarios · `configuracion` → `whatsapp` (formato `5491176585684`) **y** `lib/club.ts` (pie de página) | Sí, 1 línea |
 | Cartel de aviso arriba de los turnos ("Hoy llueve, cerramos") | Panel → Precios y horarios · `configuracion` → `aviso` (vacío = no se muestra) | No |
@@ -31,7 +31,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Socios y empleados que entran al panel | Panel → Equipo | No |
 | Cupones de descuento (clientes y empleados): códigos, tipo, límites y vencimiento | Panel → Cupones | No |
 | Partidos: horas antes para bajarse (4) y para liberar el turno si no se completó (2) | Panel → Precios y horarios → Partidos · `configuracion` → `partido_horas_baja`, `partido_horas_limite` | No |
-| Dirección y link de Google Maps del mensaje de partidos | `lib/club.ts` → `direccion`, `mapa` | Sí, 1 línea |
+| Dirección y link de Google Maps (franja "Cómo llegar" de la portada y mensaje de partidos) | `lib/club.ts` → `direccion`, `mapa` | Sí, 1 línea |
 | Link del grupo de WhatsApp "Falta 1" | Panel → Precios y horarios → Partidos · `configuracion` → `grupo_whatsapp` | No |
 | Categoría de un jugador (corregirla) | Panel → Partidos → Jugadores | No |
 | Puntos del ranking (3 ganado, 1 perdido) o mínimo de calificaciones para verificar (3) | `supabase/schema.sql`, funciones `ranking` y `nivel_verificado` (+ migración nueva) | Sí |
