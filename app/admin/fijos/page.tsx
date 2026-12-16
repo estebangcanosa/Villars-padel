@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DIAS, horasDelDia, rpc } from "@/lib/admin";
 import { celularLindo, fechaCortaDeInstante, pesos } from "@/lib/formato";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type MovSena = { tipo: "cobro" | "devolucion" | "uso"; monto: number; metodo: string; quien: string; creado_at: string; nota: string };
 type Fijo = {
@@ -66,8 +67,8 @@ export default function Fijos() {
     const aviso = f.sena_saldo > 0
       ? `\n\nTiene ${pesos(f.sena_saldo)} de seña en garantía: si corresponde devolverla, cancelá y tocá "Devolver seña" primero. Si no, queda retenida.`
       : "";
-    if (!confirm(`¿Dar de baja el fijo de ${f.nombre} (${describir(horariosDe(f))})? Se liberan las próximas fechas.${aviso}`)) return;
-    try { await rpc("admin_baja_fijo", { p_id: f.id }); cargar(); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: `¿Dar de baja el fijo de ${f.nombre}?`, texto: `${describir(horariosDe(f))}. Se liberan las próximas fechas.${aviso}`, si: "Dar de baja", no: "Mantener el fijo", peligro: true }))) return;
+    try { await rpc("admin_baja_fijo", { p_id: f.id }); cargar(); } catch (e) { avisarError(e); }
   }
 
   return (

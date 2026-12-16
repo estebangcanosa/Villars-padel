@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DIAS, horasDelDia, rpc } from "@/lib/admin";
 import { pesos } from "@/lib/formato";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type Config = {
   precio_base: number; sena: number; duracion_min: number; dias_anticipacion: number; minutos_vencimiento: number;
@@ -30,7 +31,7 @@ function useGuardado() {
 
 export default function Configuracion() {
   const [todo, setTodo] = useState<Todo | null>(null);
-  const cargar = useCallback(() => { rpc<Todo>("admin_config").then(setTodo).catch((e) => alert(e.message)); }, []);
+  const cargar = useCallback(() => { rpc<Todo>("admin_config").then(setTodo).catch(avisarError); }, []);
   useEffect(cargar, [cargar]);
 
   if (!todo) return <div className="esqueleto" style={{ height: 400 }} />;
@@ -97,7 +98,7 @@ function Tarifas({ tarifas, onCambio }: { tarifas: Tarifa[]; onCambio: () => voi
             </div>
             <div className="acciones" style={{ display: "flex", gap: 8, marginTop: 10 }}>
               <button className="btn btn-chico btn-secundario" onClick={() => setForm({ ...t, desde: t.desde.slice(0, 5), hasta: t.hasta.slice(0, 5) })}>Editar</button>
-              <button className="btn btn-chico btn-peligro" onClick={() => confirm(`¿Borrar la tarifa "${t.nombre}"?`) && guardar(async () => { await rpc("admin_borrar_tarifa", { p_id: t.id }); onCambio(); })}>Borrar</button>
+              <button className="btn btn-chico btn-peligro" onClick={async () => (await confirmar({ titulo: `¿Borrar la tarifa "${t.nombre}"?`, si: "Borrar tarifa", no: "No borrar", peligro: true })) && guardar(async () => { await rpc("admin_borrar_tarifa", { p_id: t.id }); onCambio(); })}>Borrar</button>
             </div>
           </div>
         ))}

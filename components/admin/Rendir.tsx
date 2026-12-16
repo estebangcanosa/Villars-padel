@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { rpc } from "@/lib/admin";
 import { fechaCortaDeInstante, pesos } from "@/lib/formato";
+import { avisar, avisarError, confirmar } from "@/components/Dialogos";
 
 type Pendiente = { id: string; monto: number; destino: "cuenta" | "socio"; recibido_por: string; nota: string; creado_at: string };
 type Detalle = { saldo: number; pendientes: Pendiente[]; por_confirmar: number; socios: { email: string; nombre: string }[] };
@@ -52,14 +53,14 @@ function HojaRendir({ d, onCerrar, onListo }: { d: Detalle; onCerrar: () => void
     setEnviando(true); setError("");
     try {
       const r = await rpc<{ estado: string }>("rendir_efectivo", { p_monto: Number(monto.replace(/\D/g, "")), p_destino: destino, p_socio: socio || null, p_nota: nota });
-      alert(r.estado === "confirmada" ? "Listo: quedó rendido." : "Listo: queda pendiente hasta que un socio lo confirme.");
+      avisar(r.estado === "confirmada" ? "Listo: quedó rendido." : "Listo: queda pendiente hasta que un socio lo confirme.");
       onListo();
     } catch (err) { setError((err as Error).message); setEnviando(false); }
   }
 
   async function retirar(id: string) {
-    if (!confirm("¿Retirar esta rendición? El efectivo vuelve a figurar en tu caja.")) return;
-    try { await rpc("admin_rechazar_rendicion", { p_id: id }); onListo(); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: "¿Retirar esta rendición?", texto: "El efectivo vuelve a figurar en tu caja.", si: "Retirar rendición", no: "Dejarla como está" }))) return;
+    try { await rpc("admin_rechazar_rendicion", { p_id: id }); onListo(); } catch (e) { avisarError(e); }
   }
 
   return (

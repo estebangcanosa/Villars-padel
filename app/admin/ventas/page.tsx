@@ -5,6 +5,7 @@ import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 import CampoCupon from "@/components/admin/Cupon";
+import { avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 
 type Producto = {
   id: string; nombre: string; categoria: string; precio: number; controla_stock: boolean;
@@ -31,7 +32,7 @@ export default function Ventas() {
   const { esSocio } = useSocio();
   const [vista, setVista] = useState<"vender" | "historial" | "productos">("vender");
   const [productos, setProductos] = useState<Producto[] | null>(null);
-  const cargarProductos = useCallback(() => rpc<Producto[]>("admin_productos").then(setProductos).catch((e) => alert(e.message)), []);
+  const cargarProductos = useCallback(() => rpc<Producto[]>("admin_productos").then(setProductos).catch(avisarError), []);
   useEffect(() => { cargarProductos(); }, [cargarProductos]);
 
   const bajos = (productos ?? []).filter((p) => p.activo && p.controla_stock && p.stock <= p.stock_minimo);
@@ -189,9 +190,9 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
               <span>{l.cantidad} × {l.p.nombre}</span>
               <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 {esSocio ? (
-                  <button className="link" style={{ fontSize: 12 }} onClick={() => {
-                    const v = prompt(`Precio unitario de ${l.p.nombre}:`, String(l.precio));
-                    if (v !== null && !Number.isNaN(Number(v))) setPrecios((x) => ({ ...x, [l.p.id]: Number(v) }));
+                  <button className="link" style={{ fontSize: 12 }} onClick={async () => {
+                    const v = await pedirMonto({ titulo: `Precio de ${l.p.nombre}`, texto: `Precio de lista ${pesos(l.p.precio)} por unidad.`, etiqueta: "Precio por unidad", valor: l.precio, si: "Usar este precio", no: "No cambiar el precio" });
+                    if (v !== null) setPrecios((x) => ({ ...x, [l.p.id]: v }));
                   }}>{l.precio !== l.p.precio ? "precio especial" : "cambiar precio"}</button>
                 ) : null}
                 <b>{pesos(l.subtotal)}</b>
@@ -247,7 +248,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
   const cargar = useCallback(() => {
     if (!fecha) return;
     setVentas(null);
-    rpc<Venta[]>("admin_ventas_dia", { p_fecha: fecha }).then(setVentas).catch((e) => alert(e.message));
+    rpc<Venta[]>("admin_ventas_dia", { p_fecha: fecha }).then(setVentas).catch(avisarError);
   }, [fecha]);
   useEffect(cargar, [cargar]);
 
@@ -256,8 +257,8 @@ function Historial({ onCambio }: { onCambio: () => void }) {
   const transf = validas.filter((v) => v.metodo === "transferencia").reduce((a, v) => a + v.total, 0);
 
   async function anular(v: Venta) {
-    if (!confirm(`¿Anular la venta de ${pesos(v.total)}? Se devuelve el stock y queda registrado.`)) return;
-    try { await rpc("admin_anular_venta", { p_id: v.id }); cargar(); onCambio(); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: `¿Anular la venta de ${pesos(v.total)}?`, texto: "Se devuelve el stock y queda registrado en Cambios.", si: "Anular venta", no: "No anular", peligro: true }))) return;
+    try { await rpc("admin_anular_venta", { p_id: v.id }); cargar(); onCambio(); } catch (e) { avisarError(e); }
   }
 
   if (!fecha) return <div className="esqueleto" />;

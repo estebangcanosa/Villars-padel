@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSocio } from "@/components/admin/Panel";
 import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
 import CampoCupon from "@/components/admin/Cupon";
+import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
 type Historial = { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
@@ -76,7 +77,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   }, [cargar]);
 
   async function hacer(fn: () => Promise<unknown>) {
-    try { await fn(); } catch (e) { alert((e as Error).message); }
+    try { await fn(); } catch (e) { avisarError(e); }
     cargar();
   }
 
@@ -149,7 +150,10 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
                 {h.estado === "ausente" || (h.estado === "cancelada" && h.cobrado > 0 && esSocio) ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
                     {h.estado === "ausente" ? (
-                      <button className="btn btn-chico btn-secundario" onClick={() => confirm(`¿Deshacer "no vino" de ${h.nombre}? Vuelve a confirmada.`) && hacer(() => rpc("admin_deshacer_ausente", { p_id: h.id }))}>Deshacer</button>
+                      <button className="btn btn-chico btn-secundario" onClick={async () => {
+                        if (await confirmar({ titulo: `¿Deshacer "no vino" de ${h.nombre}?`, texto: "La reserva vuelve a quedar confirmada.", si: "Deshacer \"no vino\"", no: "Dejar como está" }))
+                          hacer(() => rpc("admin_deshacer_ausente", { p_id: h.id }));
+                      }}>Deshacer</button>
                     ) : null}
                     {h.cobrado > 0 && esSocio ? (
                       <button className="btn btn-chico btn-secundario" onClick={() => setDevolverA(h)}>Registrar devolución</button>
@@ -277,11 +281,17 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   const gratis = r.precio === 0;
   const venceEn = r.vence_at ? Math.max(0, Math.round((new Date(r.vence_at).getTime() - Date.now()) / 60000)) : 0;
 
-  function cambiarPrecio() {
-    const m = prompt("Nuevo precio de este turno (0 = gratis):", String(r.precio));
-    if (m === null) return;
-    const n = Number(m.replace(/\D/g, ""));
-    if (Number.isNaN(n)) return alert("Poné sólo números.");
+  async function cambiarPrecio() {
+    const n = await pedirMonto({
+      titulo: `Precio del turno de ${r.nombre}`,
+      texto: `Hoy cuesta ${pesos(r.precio)}${r.cobrado ? ` · ya pagó ${pesos(r.cobrado)}` : ""}.`,
+      etiqueta: "Nuevo precio",
+      valor: r.precio,
+      si: "Guardar precio",
+      no: "No cambiar el precio",
+      gratis: true,
+    });
+    if (n === null) return;
     hacer(() => rpc("admin_cambiar_precio", { p_id: r.id, p_precio: n }));
   }
 
@@ -343,8 +353,13 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
                 </span>
               </span>
               {esSocio ? (
-                <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
-                  if (confirm(`¿Anular el cobro de ${pesos(p.monto)}? Queda registrado en Cambios.`)) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
+                <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
+                  const dev = p.monto < 0;
+                  if (await confirmar({
+                    titulo: dev ? `¿Anular la devolución de ${pesos(-p.monto)}?` : `¿Anular el cobro de ${pesos(p.monto)}?`,
+                    texto: `${METODOS[p.metodo] ?? p.metodo} · ${fechaCortaDeInstante(p.creado_at)} ${horaDeInstante(p.creado_at)}. ${dev ? "Se vuelve a contar como cobrado." : "Deja de contar como cobrado y se suma a lo que falta."} Queda registrado en Cambios.`,
+                    si: dev ? "Anular devolución" : "Anular cobro", no: "No anular", peligro: true,
+                  })) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
                 }}>Anular</button>
               ) : null}
             </div>
@@ -361,8 +376,9 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           <button className="btn btn-chico btn-secundario" onClick={() => setConCupon(true)}>Aplicar cupón</button>
         ) : null}
         {r.cupon ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => {
-            if (confirm(`¿Quitar el cupón ${r.cupon}? El turno vuelve a costar ${pesos(r.precio + r.descuento)}.`)) hacer(() => rpc("admin_quitar_cupon", { p_reserva: r.id }));
+          <button className="btn btn-chico btn-secundario" onClick={async () => {
+            if (await confirmar({ titulo: `¿Quitar el cupón ${r.cupon}?`, texto: `El turno vuelve a costar ${pesos(r.precio + r.descuento)}.`, si: "Quitar cupón", no: "Dejar el cupón" }))
+              hacer(() => rpc("admin_quitar_cupon", { p_reserva: r.id }));
           }}>Quitar cupón</button>
         ) : null}
         {esSocio && !empezo ? <button className="btn btn-chico btn-secundario" onClick={() => setMoviendo(true)}>Cambiar fecha/hora</button> : null}
@@ -370,15 +386,20 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           <a className="btn btn-chico btn-whatsapp" href={wa} target="_blank" rel="noopener">Avisar por WhatsApp</a>
         ) : null}
         {r.estado === "confirmada" && empezo ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => {
+          <button className="btn btn-chico btn-secundario" onClick={async () => {
             const garantia = r.tipo === "fijo" ? Math.min(r.sena_fijo ?? 0, Math.max(r.precio - r.cobrado, 0)) : 0;
-            const txt = garantia > 0
-              ? `¿${r.nombre} no vino?`
-              : r.cobrado > 0
-                ? `¿${r.nombre} no vino? Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.`
-                : `¿${r.nombre} no vino? No se le reclama nada.`;
-            if (!confirm(txt)) return;
-            const usar = garantia > 0 && confirm(`¿Cobramos este turno con la seña en garantía (${pesos(garantia)})? El fijo va a tener que reponerla.\n\nAceptar = usar la seña · Cancelar = no tocarla`);
+            const cobrado = r.cobrado > 0 ? `Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.` : "No se le reclama nada.";
+            let usar = false;
+            if (garantia > 0) {
+              // Una sola hoja: los dos botones marcan "no vino"; la × no hace nada.
+              const eleccion = await confirmar({
+                titulo: `Marcar que ${r.nombre} no vino`,
+                texto: `Tiene una seña en garantía de ${pesos(garantia)}.\n• Usar la seña: este turno queda cobrado con ella y el fijo va a tener que reponerla.\n• No tocar la seña: sigue guardada. ${cobrado}\n\nSi vino, cerrá con la ×.`,
+                si: "Usar la seña", no: "No tocar la seña",
+              });
+              if (eleccion === null) return;
+              usar = eleccion;
+            } else if (!(await confirmar({ titulo: `¿${r.nombre} no vino?`, texto: cobrado, si: "Marcar que no vino", no: "Vino, dejar como está" }))) return;
             hacer(async () => {
               if (usar) await rpc("admin_usar_sena_fijo", { p_reserva: r.id });
               await rpc("admin_marcar_ausente", { p_id: r.id });
@@ -455,8 +476,9 @@ function HojaCupon({ r, onCerrar, onListo }: { r: ReservaAdmin; onCerrar: () => 
     setError(""); setOcupado(true);
     try {
       const res = await rpc<{ descuento: number; precio: number; a_devolver: number }>("admin_aplicar_cupon", { p_reserva: r.id, p_codigo: codigo });
-      alert(`✓ Descuento de ${pesos(res.descuento)}. El turno ahora cuesta ${pesos(res.precio)}.` +
-        (res.a_devolver > 0 ? `\n\nYa había pagado ${pesos(r.cobrado)}: hay que devolverle ${pesos(res.a_devolver)}. Un socio lo registra con "Devolver".` : ""));
+      avisar(`✓ Descuento de ${pesos(res.descuento)}. El turno ahora cuesta ${pesos(res.precio)}.` +
+        (res.a_devolver > 0 ? `\nYa había pagado ${pesos(r.cobrado)}: hay que devolverle ${pesos(res.a_devolver)}. Un socio lo registra con "Devolver".` : ""),
+        res.a_devolver > 0 ? "importante" : "ok");
       onListo();
     } catch (e) { setError((e as Error).message); setOcupado(false); }
   }
@@ -708,7 +730,7 @@ function HojaBloquear({ inicios, onCerrar, onListo }: { inicios: string[]; onCer
     try {
       const nombre = nota.trim() || CATEGORIAS_BLOQUEO.find((c) => c.v === categoria)!.t.replace(/^\S+ /, "");
       const r = await rpc<{ bloqueados: number; ocupados: number }>("admin_bloquear", { p_inicios: inicios, p_motivo: nombre, p_categoria: categoria });
-      if (r.ocupados) alert(`Se bloquearon ${r.bloqueados}. ${r.ocupados} ya estaban ocupados: revisalos.`);
+      if (r.ocupados) avisar(`Se bloquearon ${r.bloqueados}. ${r.ocupados} ya estaban ocupados: revisalos.`, "importante");
       onListo();
     } catch (e) { setError((e as Error).message); }
   }
@@ -749,7 +771,7 @@ function HojaLluvia({ fecha, turnos, onCerrar, onListo }: { fecha: string; turno
     setEnviando(true); setError("");
     try {
       const r = await rpc<{ cancelados: number; devuelto: number; bloqueados: number }>("admin_suspender_lluvia", { p_fecha: fecha, p_desde: desde, p_metodo: metodo });
-      alert(`Listo: ${r.cancelados} turnos cancelados, ${pesos(r.devuelto)} devueltos y ${r.bloqueados} turnos libres bloqueados.`);
+      avisar(`Listo: ${r.cancelados} turnos cancelados, ${pesos(r.devuelto)} devueltos y ${r.bloqueados} turnos libres bloqueados.`);
       onListo();
     } catch (e) { setError((e as Error).message); setEnviando(false); }
   }
@@ -897,7 +919,7 @@ function VistaSemana({ desde, onElegir }: { desde: string; onElegir: (f: string)
   const [semana, setSemana] = useState<DiaSemana[] | null>(null);
   useEffect(() => {
     setSemana(null);
-    rpc<DiaSemana[]>("admin_semana", { p_desde: desde }).then(setSemana).catch((e) => alert(e.message));
+    rpc<DiaSemana[]>("admin_semana", { p_desde: desde }).then(setSemana).catch(avisarError);
   }, [desde]);
 
   if (!semana) return <div className="esqueleto" style={{ height: 400 }} />;

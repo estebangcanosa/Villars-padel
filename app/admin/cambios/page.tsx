@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
+import { avisarError } from "@/components/Dialogos";
 
 type Cambio = {
   id: number; creado_at: string; quien: string; tabla: string; operacion: "alta" | "cambio" | "baja";
@@ -49,7 +50,7 @@ export default function Cambios() {
     setCambios((c) => (antes ? [...(c ?? []), ...nuevos] : nuevos));
     setHayMas(nuevos.length === 100);
   }
-  useEffect(() => { cargar().catch((e) => alert(e.message)); }, []);
+  useEffect(() => { cargar().catch(avisarError); }, []);
 
   const visibles = (cambios ?? []).filter((c) => !filtro || c.tabla === filtro);
 

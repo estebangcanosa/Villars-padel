@@ -322,6 +322,7 @@ app/admin/cupones/page.tsx     ← panel: cupones de descuento (alta, códigos y
 components/admin/Cupon.tsx     ← campo para aplicar un cupón (y botones del descuento del equipo)
 components/partidos/           ← perfil de jugador, tarjeta, compartir por WhatsApp, cargar resultado
 lib/partidos.ts                ← categorías, estados y mensaje para el grupo Falta 1
+components/Dialogos.tsx         ← hojas de confirmación, pedir un monto y avisos abajo (en lugar de alert/confirm/prompt)
 components/                    ← piezas de las pantallas (calendario, formulario, pie)
 lib/formato.ts                 ← formato de fechas y precios
 public/pelota.svg              ← ícono

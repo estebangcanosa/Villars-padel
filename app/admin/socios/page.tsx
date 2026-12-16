@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type Miembro = { email: string; nombre: string; rol: "socio" | "empleado"; creado_at: string };
 
@@ -29,14 +30,14 @@ export default function Equipo() {
   }
 
   async function quitar(m: Miembro) {
-    if (!confirm(`¿Quitarle el acceso al panel a ${m.nombre || m.email}?`)) return;
-    try { await rpc("admin_quitar_socio", { p_email: m.email }); cargar(); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: `¿Quitarle el acceso a ${m.nombre || m.email}?`, texto: "Ya no va a poder entrar al panel.", si: "Quitar acceso", no: "Mantener acceso", peligro: true }))) return;
+    try { await rpc("admin_quitar_socio", { p_email: m.email }); cargar(); } catch (e) { avisarError(e); }
   }
 
   async function cambiarRol(m: Miembro) {
     const nuevo = m.rol === "socio" ? "empleado" : "socio";
-    if (!confirm(`¿Pasar a ${m.nombre || m.email} a ${nuevo}?`)) return;
-    try { await rpc("admin_cambiar_rol", { p_email: m.email, p_rol: nuevo }); cargar(); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: `¿Pasar a ${m.nombre || m.email} a ${nuevo}?`, texto: nuevo === "socio" ? "Va a poder hacer también lo que sólo pueden los socios." : "Deja de poder hacer lo que sólo pueden los socios.", si: `Pasar a ${nuevo}`, no: `Dejar como ${m.rol}` }))) return;
+    try { await rpc("admin_cambiar_rol", { p_email: m.email, p_rol: nuevo }); cargar(); } catch (e) { avisarError(e); }
   }
 
   const grupos: { rol: Miembro["rol"]; titulo: string }[] = [

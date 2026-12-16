@@ -143,6 +143,21 @@ main { flex: 1; }
   min-width: 44px; min-height: 44px; margin: -10px -12px 0 0; /* área tocable 44×44 sin mover la × */
 }
 
+/* ===== Diálogos propios (components/Dialogos.tsx) ===== */
+.botones-dialogo { display: grid; gap: 10px; margin-top: 8px; }
+.avisos { position: fixed; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 60; display: grid; gap: 8px; justify-items: center; padding: 0 16px; pointer-events: none; }
+.toast {
+  pointer-events: auto; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 528px; min-height: 48px;
+  padding: 12px 14px; border-radius: var(--radio); border: 1px solid var(--lima); border-left-width: 4px;
+  background: var(--profundo); color: var(--blanco); font: inherit; font-size: 14px; text-align: left; white-space: pre-line;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); animation: subir .2s ease-out;
+}
+/* Si hay una hoja abierta, los avisos van arriba para no tapar sus botones */
+body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-inset-top)); }
+.toast span:first-child { flex: 1; }
+.toast-error { border-color: var(--peligro); }
+.toast-x { color: var(--texto-suave); font-size: 22px; line-height: 1; }
+
 /* ===== Caja de info ===== */
 .caja { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 16px; }
 .caja + .caja { margin-top: 12px; }
