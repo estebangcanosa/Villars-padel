@@ -70,11 +70,11 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 
 | Dirección | Qué es |
 |---|---|
-| `/` | Portada: días, turnos libres/ocupados y formulario de reserva. Si el celular ya tiene una reserva activa, muestra un cartel para volver a verla. |
+| `/` | Portada: días (debajo de cada fecha, cuántos turnos libres tiene, o un punto gris si está completo o cerrado; función `libres_por_dia`), turnos libres/ocupados y formulario de reserva. Si el celular ya tiene una reserva activa, muestra un cartel para volver a verla. |
 | `/ingresar` | Ingreso de clientes y socios (Google o email + contraseña). Es opcional para reservar. |
 | `/mis-reservas` | Historial del cliente logueado y sus datos (nombre y celular). |
-| `/reserva/<código>` | La reserva del cliente: cuenta regresiva, datos para transferir, botón de WhatsApp, cancelar. Este link es único y secreto. |
-| `/admin` | Panel de socios: **Agenda** (día/semana) |
+| `/reserva/<código>` | La reserva del cliente: cuenta regresiva, datos para transferir (con **Copiar alias** y **Copiar monto**), botón de WhatsApp, cancelar. Confirmada: **Agregar al calendario** (archivo .ics con fecha, hora, dirección y link de la reserva, que sale de `/api/reserva/<código>/calendario`). Este link es único y secreto. |
+| `/admin` | Panel de socios: **Agenda** (día/semana). En la vista Día, arriba, un resumen en chips: cuántos esperan seña, cuánto falta cobrar y a qué hora es el próximo turno; tocar uno lleva a ese turno. |
 | `/admin/fijos` | Turnos fijos semanales |
 | `/admin/configuracion` | Precio, seña, tarifas, horarios, reglas, alias y textos |
 | `/admin/ingresos` | Resumen del mes y quién debe plata |
@@ -84,6 +84,8 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | `/partidos/<código>` | El partido (link para compartir): las 2 parejas, anotarse, bajarse, compartir en el grupo Falta 1, calificar y resultado |
 | `/ranking` | Ranking de jugadores, por categoría y período |
 | `/admin/partidos` | **Partidos** (socios y empleados): anotar o sacar jugadores, confirmar, cancelar, cargar resultados · **Jugadores**: categorías declaradas y verificadas |
+
+**Con la web instalada como app** (pantalla de inicio), el público tiene una barra inferior fija: **Reservar · Partidos · Ranking · Mis reservas** (sin sesión, *Mis reservas* lleva a ingresar). En el navegador común no aparece. Está en `components/BarraApp.tsx`. Al mantener apretado el ícono de la app aparecen los accesos directos **Reservar** y **Panel** (`app/manifest.ts`).
 
 ---
 
@@ -425,7 +427,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ### Tests
 
-Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`; los cupones (tipos, límites por persona y por día, vencimiento, códigos únicos, equipo, turnos, ventas y permisos), en `tests/cupones.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
+Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`; los cupones (tipos, límites por persona y por día, vencimiento, códigos únicos, equipo, turnos, ventas y permisos), en `tests/cupones.test.mjs`; los turnos libres por día de la portada (`libres_por_dia`), en `tests/libres.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
 
 ```bash
 npm install
@@ -439,6 +441,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 16/12/2026 | **Turnos libres por día en la portada** con una sola llamada (`libres_por_dia`, migración `20261216120000_libres_por_dia.sql`), en vez de pedir cada día por separado. |
 | 15/12/2026 | **Cupones de descuento** para clientes y equipo: porcentaje (con tope), monto fijo, turno gratis o artículo gratis; un código para todos o códigos únicos; límites de usos en total y por persona por día/semana/mes/total; fechas de validez. Se usan en la web al reservar, en la agenda y en Ventas. Persona = celular (clientes) o usuario del panel (equipo). Turno gratis por cupón en la web = confirmado sin seña. Un uso se libera si la reserva se cancela/vence o la venta se anula. El precio guardado ya es con descuento (`reservas.descuento`, `ventas.descuento`, `venta_items.descuento`). Migración `20261215120000_cupones.sql`. |
 | 13/12/2026 | **Notificaciones de todas las novedades** para socios y empleados: además de altas y cancelaciones, partidos nuevos, cambios de fecha/hora (con el horario anterior), seña recibida/partido completo y reservas vencidas sin pagar. Cada novedad es un aviso aparte en el teléfono. Migración `20261213120000_push_novedades.sql`. |
 | 11/12/2026 | **App instalable (PWA) y notificaciones Web Push** para socios y empleados: aviso al crear una reserva de cliente y al cancelar cualquier reserva (cliente, fijo o partido), con nombre, día y horario; al tocarlo abre el día con la reserva resaltada. Un dispositivo por persona o varios. La base avisa a la web con `pg_net` después de guardar (un error nunca frena la reserva); cada evento se avisa una vez y sólo si tiene menos de 15 minutos; suscripciones vencidas (404/410) se borran. Claves VAPID generadas y guardadas por la web (tabla privada), así la única variable nueva en Vercel es `SUPABASE_SERVICE_ROLE_KEY`. En iPhone requiere instalarla en la pantalla de inicio (iOS 16.4+). Migración `20261211120000_notificaciones_push.sql`. |

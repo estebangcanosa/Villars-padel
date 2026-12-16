@@ -21,6 +21,7 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/iconos/icono-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
     shortcuts: [
+      { name: "Reservar un turno", short_name: "Reservar", url: "/", icons: [{ src: "/iconos/icono-192.png", sizes: "192x192" }] },
       { name: "Panel del club", short_name: "Panel", url: "/admin", icons: [{ src: "/iconos/icono-192.png", sizes: "192x192" }] },
     ],
   };

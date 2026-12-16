@@ -28,6 +28,8 @@ export default function Calendario({ onReservar, recargar = 0, textoBoton = "Res
   const [turnos, setTurnos] = useState<Turno[] | null>(null);
   const [error, setError] = useState("");
   const [partidos, setPartidos] = useState<Record<string, PartidoAbierto>>({});
+  // Turnos libres de cada día (debajo de cada fecha en la tira de días)
+  const [libresDia, setLibresDia] = useState<Record<string, { libres: number; total: number }>>({});
 
   // Datos generales (precio, seña, días habilitados)
   useEffect(() => {
@@ -58,6 +60,9 @@ export default function Calendario({ onReservar, recargar = 0, textoBoton = "Res
     const mapa: Record<string, PartidoAbierto> = {};
     for (const p of (ps as PartidoAbierto[]) ?? []) mapa[new Date(p.inicio).getTime()] = p;
     setPartidos(mapa);
+    // Libres de todos los días en una sola llamada (si falla, la tira se muestra sin el número)
+    const { data: ld } = await supabase.rpc("libres_por_dia");
+    if (ld) setLibresDia(Object.fromEntries((ld as { fecha: string; libres: number; total: number }[]).map((x) => [x.fecha, x])));
   }, [fecha]);
 
   // Carga al cambiar de día, cada 30 s y al volver a la pestaña
@@ -78,12 +83,22 @@ export default function Calendario({ onReservar, recargar = 0, textoBoton = "Res
       {info?.aviso ? <div className="aviso">{info.aviso}</div> : null}
 
       <div className="dias" role="group" aria-label="Elegí el día">
-        {dias.map((d, i) => (
-          <button key={d} className="dia" aria-pressed={d === fecha} onClick={() => setFecha(d)}>
-            <small>{i === 0 ? "Hoy" : i === 1 ? "Mañana" : diaCorto(d)}</small>
-            <b>{numeroDia(d)}</b>
-          </button>
-        ))}
+        {dias.map((d, i) => {
+          const l = libresDia[d];
+          const nombre = i === 0 ? "Hoy" : i === 1 ? "Mañana" : diaCorto(d);
+          const estado = !l ? "" : l.libres ? `${l.libres} ${l.libres === 1 ? "turno libre" : "turnos libres"}` : l.total ? "completo" : "sin turnos";
+          return (
+            <button key={d} className="dia" aria-pressed={d === fecha} onClick={() => setFecha(d)}
+              aria-label={`${fechaLarga(d)}${estado ? `, ${estado}` : ""}`}>
+              <small>{nombre}</small>
+              <b>{numeroDia(d)}</b>
+              {l ? (
+                l.libres ? <span className="dia-libres">{l.libres} {l.libres === 1 ? "libre" : "libres"}</span>
+                  : <span className="dia-completo" title={l.total ? "Completo" : "Sin turnos"} />
+              ) : <span className="dia-libres" aria-hidden="true">&nbsp;</span>}
+            </button>
+          );
+        })}
       </div>
 
       {fecha ? (

@@ -87,6 +87,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
 
   // Si vino desde una notificación, ir hasta la reserva.
   const [yaDesplazado, setYaDesplazado] = useState(false);
+  const [destacado, setDestacado] = useState(""); // turno al que se llegó tocando un chip del resumen
   useEffect(() => {
     if (!resaltar || !dia || yaDesplazado) return;
     const el = document.getElementById(`reserva-${resaltar}`);
@@ -100,8 +101,39 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   const libres = dia.turnos.filter((t) => t.estado === "libre");
   const pendientes = dia.turnos.filter((t) => t.reserva?.estado === "pendiente").length;
 
+  // Resumen del día en chips: tocar uno lleva al turno correspondiente.
+  const reservas = dia.turnos.map((t) => t.reserva).filter((r): r is ReservaAdmin => !!r && r.tipo !== "bloqueo");
+  const esperanSena = reservas.filter((r) => r.estado === "pendiente" && r.tipo !== "partido");
+  const conSaldo = reservas.filter((r) => r.estado === "confirmada" && r.precio > r.cobrado);
+  const faltaCobrar = conSaldo.reduce((a, r) => a + (r.precio - r.cobrado), 0);
+  const proximo = reservas.find((r) => new Date(r.inicio).getTime() > Date.now());
+  const irA = (id: string) => {
+    document.getElementById(`reserva-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setDestacado(id);
+    setTimeout(() => setDestacado((d) => (d === id ? "" : d)), 2500);
+  };
+
   return (
     <>
+      {esperanSena.length || faltaCobrar || proximo ? (
+        <div className="resumen-dia" role="group" aria-label="Resumen del día">
+          {esperanSena.length ? (
+            <button type="button" className="chip-resumen alerta" onClick={() => irA(esperanSena[0].id)}>
+              <b>{esperanSena.length}</b> {esperanSena.length === 1 ? "espera seña" : "esperan seña"}
+            </button>
+          ) : null}
+          {faltaCobrar ? (
+            <button type="button" className="chip-resumen debe" onClick={() => irA(conSaldo[0].id)}>
+              Falta cobrar <b>{pesos(faltaCobrar)}</b>
+            </button>
+          ) : null}
+          {proximo ? (
+            <button type="button" className="chip-resumen" onClick={() => irA(proximo.id)}>
+              Próximo turno <b>{horaDeInstante(proximo.inicio)}</b>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="leyenda" style={{ justifyContent: "space-between" }}>
         <span>
           {libres.length} libres{libres.length ? " · tildá para bloquear" : ""}
@@ -128,7 +160,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
             onElegir={() => setElegidos((e) => (e.includes(t.inicio) ? e.filter((x) => x !== t.inicio) : [...e, t.inicio]))}
             onCargar={() => setCargarEn(t)}
             hacer={hacer}
-            resaltada={!!resaltar && t.reserva?.id === resaltar}
+            resaltada={(!!resaltar && t.reserva?.id === resaltar) || (!!destacado && t.reserva?.id === destacado)}
           />
         ))}
       </div>
