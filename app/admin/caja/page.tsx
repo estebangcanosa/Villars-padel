@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type Caja = {
   persona: string; nombre: string; rol: string; cobros_turnos: number; ventas: number; devoluciones: number;
@@ -53,7 +54,7 @@ function VistaCaja() {
   const [liqs, setLiqs] = useState<Liquidacion[]>([]);
   const [liquidar, setLiquidar] = useState<Caja | null>(null);
   const cargar = useCallback(() => {
-    rpc<Caja[]>("est_caja").then(setCaja).catch((e) => alert(e.message));
+    rpc<Caja[]>("est_caja").then(setCaja).catch(avisarError);
     rpc<Liquidacion[]>("admin_liquidaciones").then(setLiqs);
   }, []);
   useEffect(cargar, [cargar]);
@@ -61,7 +62,7 @@ function VistaCaja() {
   const pendientes = liqs.filter((l) => l.estado === "pendiente" && !l.anulado_at);
   const historial = liqs.filter((l) => !(l.estado === "pendiente" && !l.anulado_at));
   async function accion(fn: string, id: string) {
-    try { await rpc(fn, { p_id: id }); cargar(); } catch (e) { alert((e as Error).message); }
+    try { await rpc(fn, { p_id: id }); cargar(); } catch (e) { avisarError(e); }
   }
 
   return (
@@ -119,7 +120,11 @@ function VistaCaja() {
                       <button className="btn btn-chico" onClick={() => accion("admin_confirmar_rendicion", l.id)}>
                         {l.destino === "cuenta" ? "Llegó a la cuenta" : "Lo recibí"}
                       </button>
-                      <button className="btn btn-chico btn-peligro" onClick={() => confirm("¿Rechazar? El efectivo vuelve a su caja.") && accion("admin_rechazar_rendicion", l.id)}>
+                      <button className="btn btn-chico btn-peligro" onClick={async () => (await confirmar({
+                        titulo: l.destino === "cuenta" ? "¿No llegó a la cuenta?" : "¿No lo recibiste?",
+                        texto: `Se rechaza la rendición de ${pesos(l.monto)} y el efectivo vuelve a la caja de esa persona.`,
+                        si: "Rechazar rendición", no: "No rechazar", peligro: true,
+                      })) && accion("admin_rechazar_rendicion", l.id)}>
                         {l.destino === "cuenta" ? "No llegó" : "No lo recibí"}
                       </button>
                     </div>
@@ -147,8 +152,8 @@ function VistaCaja() {
                 </span>
                 {!l.anulado_at ? (
                   <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
-                    if (!confirm("¿Anular esta rendición? El efectivo vuelve a la caja de esa persona.")) return;
-                    try { await rpc("admin_anular_liquidacion", { p_id: l.id }); cargar(); } catch (e) { alert((e as Error).message); }
+                    if (!(await confirmar({ titulo: `¿Anular la rendición de ${pesos(l.monto)}?`, texto: "El efectivo vuelve a la caja de esa persona.", si: "Anular rendición", no: "No anular", peligro: true }))) return;
+                    try { await rpc("admin_anular_liquidacion", { p_id: l.id }); cargar(); } catch (e) { avisarError(e); }
                   }}>Anular</button>
                 ) : null}
               </div>
@@ -204,7 +209,7 @@ function VistaGastos({ equipo }: { equipo: Miembro[] }) {
     const [a, m] = mes.split("-").map(Number);
     const fin = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
     setGastos(null);
-    rpc<Gasto[]>("admin_gastos", { p_desde: mes, p_hasta: fin }).then(setGastos).catch((e) => alert(e.message));
+    rpc<Gasto[]>("admin_gastos", { p_desde: mes, p_hasta: fin }).then(setGastos).catch(avisarError);
   }, [mes]);
   useEffect(cargar, [cargar]);
 
@@ -245,8 +250,8 @@ function VistaGastos({ equipo }: { equipo: Miembro[] }) {
             </div>
             {!g.anulado_at ? (
               <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
-                if (!confirm(`¿Anular el gasto "${g.concepto}"?`)) return;
-                try { await rpc("admin_anular_gasto", { p_id: g.id }); cargar(); } catch (e) { alert((e as Error).message); }
+                if (!(await confirmar({ titulo: `¿Anular el gasto "${g.concepto}"?`, texto: `${pesos(g.monto)}. Deja de contar en los gastos del mes.`, si: "Anular gasto", no: "No anular", peligro: true }))) return;
+                try { await rpc("admin_anular_gasto", { p_id: g.id }); cargar(); } catch (e) { avisarError(e); }
               }}>Anular</button>
             ) : null}
           </div>
@@ -311,7 +316,7 @@ function VistaFijos() {
   const [d, setD] = useState<{ tramos: Tramo[]; total_mes: number; total_mes_siguiente: number } | null>(null);
   const [form, setForm] = useState<{ concepto: string; categoria: string; monto: string; desde: string } | null>(null);
   const [error, setError] = useState("");
-  const cargar = useCallback(() => { rpc<typeof d>("admin_costos_fijos").then(setD).catch((e) => alert(e.message)); }, []);
+  const cargar = useCallback(() => { rpc<typeof d>("admin_costos_fijos").then(setD).catch(avisarError); }, []);
   useEffect(cargar, [cargar]);
 
   const porConcepto = Object.entries((d?.tramos ?? []).reduce<Record<string, Tramo[]>>((a, t) => {
@@ -376,8 +381,8 @@ function VistaFijos() {
                 <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
                   <b>{pesos(t.monto)}</b>
                   <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
-                    if (!confirm("¿Borrar este tramo?")) return;
-                    try { await rpc("admin_borrar_costo_fijo", { p_id: t.id }); cargar(); } catch (e) { alert((e as Error).message); }
+                    if (!(await confirmar({ titulo: "¿Borrar este tramo?", texto: `Costo fijo de ${pesos(t.monto)} desde ${nombreMes(t.vigente_desde)}.`, si: "Borrar tramo", no: "No borrar", peligro: true }))) return;
+                    try { await rpc("admin_borrar_costo_fijo", { p_id: t.id }); cargar(); } catch (e) { avisarError(e); }
                   }}>Borrar</button>
                 </span>
               </div>

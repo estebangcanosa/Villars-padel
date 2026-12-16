@@ -39,8 +39,8 @@ async function guardar(sub: PushSubscription) {
   if (error) throw new Error(error.message);
 }
 
-// Botón "Activar notificaciones" del panel (socios y empleados). Un dispositivo por vez; cada uno activa los suyos.
-export default function ActivarNotificaciones() {
+// Estado de las notificaciones de este dispositivo (socios y empleados). Un dispositivo por vez; cada uno activa los suyos.
+export function useNotificaciones(activo = true) {
   const [estado, setEstado] = useState<Estado>("cargando");
   const [error, setError] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -59,7 +59,7 @@ export default function ActivarNotificaciones() {
     setEstado("inactivas");
   }, []);
 
-  useEffect(() => { revisar(); }, [revisar]);
+  useEffect(() => { if (activo) revisar(); }, [revisar, activo]);
 
   async function activar() {
     setOcupado(true); setError("");
@@ -98,6 +98,16 @@ export default function ActivarNotificaciones() {
     } catch (e) { setError(mensajeError(e)); } finally { setOcupado(false); }
   }
 
+  // Cuenta como pendiente si se pueden activar y todavía no están activas.
+  const pendiente = estado === "inactivas" || estado === "ios-instalar";
+  return { estado, error, ocupado, activar, desactivar, pendiente };
+}
+
+export type Notificaciones = ReturnType<typeof useNotificaciones>;
+
+// Contenido de "Activar notificaciones" (se muestra en la hoja de pendientes del panel).
+export default function ActivarNotificaciones({ n }: { n: Notificaciones }) {
+  const { estado, error, ocupado, activar, desactivar } = n;
   if (estado === "cargando" || estado === "no-soportado") return null;
 
   if (estado === "activas") {

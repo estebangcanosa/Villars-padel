@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { rpc, waCliente } from "@/lib/admin";
 import { celularLindo, fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
+import { avisarError } from "@/components/Dialogos";
 
 type Resumen = {
   cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number;
@@ -34,7 +35,7 @@ export default function Ingresos() {
   useEffect(() => {
     if (!mes) return;
     setR(null);
-    rpc<Resumen>("admin_resumen_mes", { p_anio: mes.anio, p_mes: mes.mes }).then(setR).catch((e) => alert(e.message));
+    rpc<Resumen>("admin_resumen_mes", { p_anio: mes.anio, p_mes: mes.mes }).then(setR).catch(avisarError);
     setV(null);
     rpc<ResumenVentas>("admin_resumen_ventas", { p_anio: mes.anio, p_mes: mes.mes }).then(setV).catch(() => setV(null));
   }, [mes]);

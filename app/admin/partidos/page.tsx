@@ -8,6 +8,7 @@ import { ESTADOS_PARTIDO, faltan, ganadores, Genero, generoTexto, nivelTexto, Pa
 import Compartir from "@/components/partidos/Compartir";
 import FormResultado from "@/components/partidos/FormResultado";
 import { SelectorGenero, SelectorNivel } from "@/components/partidos/PerfilJugador";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type JugadorAdmin = {
   user_id: string; nombre: string; email: string; celular: string; nivel: number; sexo: "hombre" | "mujer" | null;
@@ -63,7 +64,7 @@ function ListaPartidos() {
   }, [cargar]);
 
   async function hacer(fn: () => Promise<unknown>) {
-    try { await fn(); } catch (e) { alert((e as Error).message); }
+    try { await fn(); } catch (e) { avisarError(e); }
     cargar();
   }
 
@@ -131,8 +132,8 @@ function TarjetaAdmin({ p, grupo, hacer }: { p: Partido; grupo: string; hacer: (
                 {j.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(j.celular)}</a> : j.celular}</> : null}
               </span>
               {activo ? (
-                <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => {
-                  if (confirm(`¿Sacar a ${j.nombre} del partido?`)) hacer(() => rpc("admin_partido_quitar", { p_partido: p.id, p_user: j.user_id }));
+                <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
+                  if (await confirmar({ titulo: `¿Sacar a ${j.nombre} del partido?`, texto: "Su lugar queda libre para otro jugador.", si: "Sacar del partido", no: "Dejarlo anotado", peligro: true })) hacer(() => rpc("admin_partido_quitar", { p_partido: p.id, p_user: j.user_id }));
                 }}>Sacar</button>
               ) : null}
             </div>
@@ -148,22 +149,22 @@ function TarjetaAdmin({ p, grupo, hacer }: { p: Partido; grupo: string; hacer: (
         ) : null}
         {activo && !empezo && p.jugadores.length < 4 ? <button className="btn btn-chico" onClick={() => setAgregando(true)}>+ Anotar jugador</button> : null}
         {p.estado === "abierto" && p.jugadores.length >= 2 ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => {
-            if (confirm(`¿Confirmar el turno aunque sean ${p.jugadores.length}? No se libera solo.`)) hacer(() => rpc("admin_confirmar", { p_id: p.reserva_id }));
+          <button className="btn btn-chico btn-secundario" onClick={async () => {
+            if (await confirmar({ titulo: `¿Confirmar el turno con ${p.jugadores.length} jugadores?`, texto: "Queda confirmado y ya no se libera solo si no se completa.", si: "Confirmar turno", no: "Seguir esperando" })) hacer(() => rpc("admin_confirmar", { p_id: p.reserva_id }));
           }}>Confirmar igual</button>
         ) : null}
         {p.estado === "jugado" && p.jugadores.length === 4 ? (
           <button className="btn btn-chico btn-secundario" onClick={() => setResultado(!resultado)}>{p.sets ? "Corregir resultado" : "Cargar resultado"}</button>
         ) : null}
         {p.sets ? (
-          <button className="btn btn-chico btn-secundario" onClick={() => {
-            if (confirm("¿Borrar el resultado? Deja de contar para el ranking.")) hacer(() => rpc("admin_borrar_resultado", { p_partido: p.id }));
+          <button className="btn btn-chico btn-secundario" onClick={async () => {
+            if (await confirmar({ titulo: "¿Borrar el resultado?", texto: "Deja de contar para el ranking.", si: "Borrar resultado", no: "Dejar el resultado", peligro: true })) hacer(() => rpc("admin_borrar_resultado", { p_partido: p.id }));
           }}>Borrar resultado</button>
         ) : null}
         {activo ? (
-          <button className="btn btn-chico btn-peligro" onClick={() => {
-            const txt = `¿Cancelar el partido y liberar el turno?${p.cobrado ? ` Lo cobrado (${pesos(p.cobrado)}) queda retenido: para devolverlo, cancelalo desde la Agenda.` : ""} Avisales a los jugadores por WhatsApp.`;
-            if (confirm(txt)) hacer(() => rpc("admin_cancelar", { p_id: p.reserva_id }));
+          <button className="btn btn-chico btn-peligro" onClick={async () => {
+            const txt = `Se libera el turno.${p.cobrado ? ` Lo cobrado (${pesos(p.cobrado)}) queda retenido: para devolverlo, cancelalo desde la Agenda.` : ""} Avisales a los jugadores por WhatsApp.`;
+            if (await confirmar({ titulo: "¿Cancelar el partido?", texto: txt, si: "Cancelar partido y liberar turno", no: "No cancelar", peligro: true })) hacer(() => rpc("admin_cancelar", { p_id: p.reserva_id }));
           }}>Cancelar partido</button>
         ) : null}
       </div>
@@ -335,14 +336,14 @@ function Jugadores() {
 
   async function cambiar(j: JugadorAdmin, n: number | "") {
     if (!n || n === j.nivel) return;
-    if (!confirm(`¿Cambiar la categoría de ${j.nombre} de ${nivelTexto(j.nivel)} a ${nivelTexto(n)}?`)) return;
-    try { await rpc("admin_cambiar_nivel", { p_user: j.user_id, p_nivel: n }); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: `¿Cambiar la categoría de ${j.nombre}?`, texto: `De ${nivelTexto(j.nivel)} a ${nivelTexto(n)}.`, si: `Pasar a ${nivelTexto(n)}`, no: "Dejar como está" }))) { cargar(); return; }
+    try { await rpc("admin_cambiar_nivel", { p_user: j.user_id, p_nivel: n }); } catch (e) { avisarError(e); }
     cargar();
   }
 
   async function cambiarSexo(j: JugadorAdmin, sexo: string) {
     if (!sexo || sexo === j.sexo) return;
-    try { await rpc("admin_cambiar_sexo", { p_user: j.user_id, p_sexo: sexo }); } catch (e) { alert((e as Error).message); }
+    try { await rpc("admin_cambiar_sexo", { p_user: j.user_id, p_sexo: sexo }); } catch (e) { avisarError(e); }
     cargar();
   }
 

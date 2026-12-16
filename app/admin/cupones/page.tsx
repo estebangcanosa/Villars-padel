@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/admin";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 import { PERIODOS, textoDescuento } from "@/components/admin/Cupon";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type Cupon = {
   id: string; nombre: string; para: "clientes" | "equipo"; tipo: "porcentaje" | "monto" | "turno" | "articulo";
@@ -56,7 +57,7 @@ export default function Cupones() {
   const [filtro, setFiltro] = useState<"vigentes" | "todos">("vigentes");
   const refForm = useRef<HTMLFormElement>(null);
 
-  const cargar = useCallback(() => rpc<Cupon[]>("admin_cupones").then(setCupones).catch((e) => alert(e.message)), []);
+  const cargar = useCallback(() => rpc<Cupon[]>("admin_cupones").then(setCupones).catch(avisarError), []);
   useEffect(() => {
     cargar();
     rpc<Producto[]>("admin_productos").then((l) => setProductos(l.filter((p) => p.activo))).catch(() => {});
@@ -87,8 +88,8 @@ export default function Cupones() {
   }
 
   async function borrar(c: Cupon) {
-    if (!confirm(`¿Borrar el cupón "${c.nombre}"?`)) return;
-    try { await rpc("admin_borrar_cupon", { p_id: c.id }); cargar(); } catch (e) { alert((e as Error).message); }
+    if (!(await confirmar({ titulo: `¿Borrar el cupón "${c.nombre}"?`, si: "Borrar cupón", no: "No borrar", peligro: true }))) return;
+    try { await rpc("admin_borrar_cupon", { p_id: c.id }); cargar(); } catch (e) { avisarError(e); }
   }
 
   const f = form;
@@ -323,13 +324,13 @@ function HojaDetalle({ c, onCerrar, onCambio }: { c: Cupon; onCerrar: () => void
   const [d, setD] = useState<Detalle | null>(null);
   const [mas, setMas] = useState("10");
   const [copiado, setCopiado] = useState(false);
-  const cargar = useCallback(() => rpc<Detalle>("admin_cupon_detalle", { p_id: c.id }).then(setD).catch((e) => alert(e.message)), [c.id]);
+  const cargar = useCallback(() => rpc<Detalle>("admin_cupon_detalle", { p_id: c.id }).then(setD).catch(avisarError), [c.id]);
   useEffect(() => { cargar(); }, [cargar]);
 
   const libres = d?.codigos.filter((x) => !x.usado).map((x) => x.codigo) ?? [];
   async function agregar() {
     try { await rpc("admin_cupon_agregar_codigos", { p_id: c.id, p_cantidad: Number(mas) }); cargar(); onCambio(); }
-    catch (e) { alert((e as Error).message); }
+    catch (e) { avisarError(e); }
   }
 
   return (

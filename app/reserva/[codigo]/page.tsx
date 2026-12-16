@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { Barra, Pie } from "@/components/Marco";
 import { fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, linkWhatsApp, pesos } from "@/lib/formato";
 import { guardarReservaLocal } from "@/lib/misReservas";
+import { avisarError, confirmar } from "@/components/Dialogos";
 
 type Reserva = {
   codigo: string;
@@ -90,11 +91,23 @@ export default function PaginaReserva() {
   }, [resta, r, cargar]);
 
   async function cancelar() {
-    if (!confirm("¿Seguro que querés cancelar el turno?")) return;
+    if (!r) return;
+    // Qué pasa con la seña depende del estado de la reserva
+    const sena = r.estado === "pendiente"
+      ? "Todavía no registramos tu seña, así que no hay nada que devolver. Si ya la transferiste, escribinos por WhatsApp antes de cancelar."
+      : r.cobrado > 0
+        ? `Pagaste ${pesos(r.cobrado)}. ${r.texto_cancelacion}`
+        : "No pagaste nada todavía, así que no hay nada que devolver.";
+    const ok = await confirmar({
+      titulo: "¿Cancelar tu turno?",
+      texto: `${fechaLarga(fechaDeInstante(r.inicio))} a las ${horaDeInstante(r.inicio)}. El turno se libera para otra persona.\n\n${sena}`,
+      si: "Cancelar mi turno", no: "Mantener mi turno", peligro: true,
+    });
+    if (!ok) return;
     setCancelando(true);
     const { data, error } = await supabase.rpc("cancelar_reserva", { p_codigo: codigo });
     setCancelando(false);
-    if (error) return alert(error.message);
+    if (error) return avisarError(error);
     setR(data as Reserva);
   }
 

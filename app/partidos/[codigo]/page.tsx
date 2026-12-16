@@ -9,6 +9,7 @@ import Compartir from "@/components/partidos/Compartir";
 import FormResultado from "@/components/partidos/FormResultado";
 import PerfilJugador, { SelectorNivel } from "@/components/partidos/PerfilJugador";
 import { usePerfil } from "@/lib/sesion";
+import { confirmar } from "@/components/Dialogos";
 import { fechaLarga, fechaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 import { ESTADOS_PARTIDO, faltan, ganadores, generoTexto, hayLugarPara, lugaresLibres, nivelTexto, Partido, rangoNiveles, textoResultado } from "@/lib/partidos";
 
@@ -39,8 +40,8 @@ function VerPartido() {
     return () => clearInterval(t);
   }, [cargar, cargando, user, perfil]);
 
-  async function hacer(fn: string, args: Record<string, unknown>, confirmar?: string) {
-    if (confirmar && !confirm(confirmar)) return;
+  async function hacer(fn: string, args: Record<string, unknown>, pregunta?: Parameters<typeof confirmar>[0]) {
+    if (pregunta && !(await confirmar(pregunta))) return;
     setError(""); setHaciendo(true);
     const { data, error } = await supabase.rpc(fn, args);
     setHaciendo(false);
@@ -135,7 +136,11 @@ function VerPartido() {
                   {p.yo.puede_bajarse ? (
                     <button className="btn btn-chico btn-peligro" disabled={haciendo}
                       onClick={() => hacer("bajarse_partido", { p_codigo: p.codigo },
-                        faltan(p) === 0 ? "¿Te bajás? El partido vuelve a buscar un jugador." : "¿Te bajás del partido?")}>
+                        {
+                          titulo: "¿Te bajás del partido?",
+                          texto: faltan(p) === 0 ? "El partido vuelve a buscar un jugador." : "Tu lugar queda libre para otro jugador.",
+                          si: "Bajarme del partido", no: "Seguir anotado", peligro: true,
+                        })}>
                       Bajarme del partido
                     </button>
                   ) : (
