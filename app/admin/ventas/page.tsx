@@ -488,6 +488,9 @@ function BandaAlCosto({ c, consumo, onSalir }: {
   const quedanU = quedaDelTope(c.tope_unidades, c.unidades + (consumo?.unidades ?? 0));
   const quedanM = quedaDelTope(c.tope_monto, c.monto + (consumo?.pagado ?? 0));
   const periodo = EN_PERIODO[c.periodo] ?? "";
+  // Lo que ya debe en su cuenta (se salda en Cupones → Cuentas de socios).
+  const [debe, setDebe] = useState(0);
+  useEffect(() => { rpc<number>("mi_cuenta_socio").then(setDebe).catch(() => setDebe(0)); }, []);
   return (
     <div className="caja" style={{ marginBottom: 12, borderColor: "var(--lima)" }} role="status">
       <div className="fila" style={{ alignItems: "center" }}>
@@ -502,6 +505,7 @@ function BandaAlCosto({ c, consumo, onSalir }: {
         <button className="btn btn-chico btn-secundario" onClick={onSalir}>Salir</button>
       </div>
       <p className="mini" style={{ margin: "6px 0 0" }}>Cada producto cuesta su costo actual. Los que no tienen costo cargado no se pueden agregar.</p>
+      {debe > 0 ? <p className="mini" style={{ margin: "4px 0 0" }}>En tu cuenta ya debés <b>{pesos(debe)}</b>.</p> : null}
     </div>
   );
 }

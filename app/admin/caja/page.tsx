@@ -30,7 +30,7 @@ type Transferencia = {
 type Pendiente = { persona: string; nombre: string; gastado: number; reintegrado: number; saldo: number;
   gastos: { id: string; fecha: string; concepto: string; monto: number }[] | null };
 type Reintegro = {
-  id: string; persona: string; nombre: string; monto: number; medio: "cuenta" | "caja"; caja_de: string; caja_nombre: string;
+  id: string; persona: string; nombre: string; monto: number; medio: "cuenta" | "caja" | "compensacion"; caja_de: string; caja_nombre: string;
   nota: string; creado_por: string; creado_at: string; anulado_at: string | null; anulado_por: string | null;
 };
 type Reintegros = { pendientes: Pendiente[]; historial: Reintegro[] };
@@ -601,11 +601,12 @@ function VistaReintegros({ equipo }: { equipo: Miembro[] }) {
                 <span>
                   <span className="tachable"><b>{quien(r.persona, r.nombre)}</b> · {pesos(r.monto)}</span>
                   <span className="mini" style={{ display: "block" }}>
-                    {fechaCortaDeInstante(r.creado_at)} {horaDeInstante(r.creado_at)} · {r.medio === "caja" ? `efectivo de la caja de ${quien(r.caja_de, r.caja_nombre)}` : "desde la cuenta del club"}
+                    {fechaCortaDeInstante(r.creado_at)} {horaDeInstante(r.creado_at)} · {r.medio === "caja" ? `efectivo de la caja de ${quien(r.caja_de, r.caja_nombre)}` : r.medio === "compensacion" ? "compensado con su cuenta del buffet" : "desde la cuenta del club"}
                     {" · "}lo cargó {quien(r.creado_por)}{r.nota ? ` · ${r.nota}` : ""}{r.anulado_at ? ` · anulado por ${quien(r.anulado_por ?? "")}` : ""}
                   </span>
                 </span>
-                {!r.anulado_at && esSocio ? <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => anular(r)}>Anular</button> : null}
+                {/* Las compensaciones se anulan desde Cupones → Cuentas de socios. */}
+                {!r.anulado_at && esSocio && r.medio !== "compensacion" ? <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => anular(r)}>Anular</button> : null}
               </div>
             ))}
           </div>

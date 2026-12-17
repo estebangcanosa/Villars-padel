@@ -8,6 +8,7 @@ import { avisarError, confirmar } from "@/components/Dialogos";
 import OpcionesRubro from "@/components/admin/OpcionesRubro";
 import { normalizar, ordenarRubros, type Rubro } from "@/lib/productos";
 import ConsumosSocios from "@/components/admin/ConsumosSocios";
+import CuentasSocios from "@/components/admin/CuentasSocios";
 
 type Cupon = {
   id: string; nombre: string; para: "clientes" | "equipo" | "socios"; tipo: "porcentaje" | "monto" | "turno" | "articulo" | "al_costo";
@@ -59,7 +60,7 @@ export default function Cupones() {
   const [guardando, setGuardando] = useState(false);
   const [detalleDe, setDetalleDe] = useState<Cupon | null>(null);
   const [filtro, setFiltro] = useState<"vigentes" | "todos">("vigentes");
-  const [vista, setVista] = useState<"cupones" | "consumos">("cupones");
+  const [vista, setVista] = useState<"cupones" | "consumos" | "cuentas">("cupones");
   const refForm = useRef<HTMLFormElement>(null);
 
   const cargar = useCallback(() => rpc<Cupon[]>("admin_cupones").then(setCupones).catch(avisarError), []);
@@ -324,8 +325,9 @@ export default function Cupones() {
       <div className="segmentado" role="tablist" aria-label="Vista" style={{ marginBottom: 12 }}>
         <button role="tab" aria-pressed={vista === "cupones"} aria-selected={vista === "cupones"} onClick={() => setVista("cupones")}>Cupones</button>
         <button role="tab" aria-pressed={vista === "consumos"} aria-selected={vista === "consumos"} onClick={() => setVista("consumos")}>Consumos de socios</button>
+        <button role="tab" aria-pressed={vista === "cuentas"} aria-selected={vista === "cuentas"} onClick={() => setVista("cuentas")}>Cuentas</button>
       </div>
-      {vista === "consumos" ? <ConsumosSocios /> : <>
+      {vista === "cuentas" ? <CuentasSocios /> : vista === "consumos" ? <ConsumosSocios /> : <>
       <p className="ayuda" style={{ marginTop: 0 }}>
         Descuentos para clientes (se usan al reservar por la web, en la agenda o en Ventas) para el equipo (cada empleado los aplica para sí en Ventas o en la agenda) y para socios (compras al costo en el buffet).
       </p>
