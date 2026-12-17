@@ -1511,6 +1511,8 @@ create table if not exists public.movimientos_stock (
   creado_at   timestamptz not null default now()
 );
 create index if not exists movimientos_producto_idx on public.movimientos_stock (producto_id, creado_at desc);
+-- Costo unitario de la mercadería que entró (ingresos y stock inicial). Con esto se arma el historial de costos.
+alter table public.movimientos_stock add column if not exists costo_unit int check (costo_unit >= 0);
 
 -- Seguridad: sólo socios
 grant select, insert, update, delete on public.rubros, public.productos, public.ventas, public.venta_items, public.movimientos_stock to authenticated;
@@ -1678,7 +1680,9 @@ begin
             coalesce((p ->> 'activo')::boolean, true))
     returning id into v_id;
     if v_inicial <> 0 then
-      perform admin_mover_stock(v_id, v_inicial, 'inicial', 'Stock inicial');
+      update public.productos set stock = stock + v_inicial where id = v_id;
+      insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota, costo_unit)
+      values (v_id, v_inicial, 'inicial', v_email, 'Stock inicial', nullif(p ->> 'costo', '')::int);
     end if;
   else
     update public.productos set
@@ -1711,6 +1715,62 @@ begin
   if not found then raise exception 'No encontramos ese producto.'; end if;
   insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota)
   values (p_producto, p_cantidad, p_motivo, v_email, coalesce(trim(p_nota), ''));
+end $$;
+
+-- Ingreso de mercadería con su costo (carga por código de barras y botón Stock). Sólo socios.
+-- Suma el stock, el costo del producto pasa a ser el de esta compra (siempre se muestra el último)
+-- y queda el movimiento con cantidad, costo unitario y quién lo cargó. p_costo_unit vacío = no cambia el costo.
+-- Devuelve el stock nuevo, el costo anterior y el nuevo, y el precio (para avisar si bajó el margen).
+create or replace function public.admin_ingresar_mercaderia(p_producto uuid, p_cantidad int, p_costo_unit int default null,
+                                                           p_nota text default '') returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_prod public.productos;
+begin
+  if coalesce(p_cantidad, 0) <= 0 then raise exception 'Poné cuántas unidades entraron (1 o más).'; end if;
+  if p_cantidad > 100000 then raise exception 'Revisá la cantidad: % unidades es demasiado.', p_cantidad; end if;
+  if p_costo_unit is not null and p_costo_unit < 0 then raise exception 'El costo no puede ser negativo.'; end if;
+  select * into v_prod from public.productos where id = p_producto for update;
+  if not found then raise exception 'No encontramos ese producto. Actualizá la página.'; end if;
+  if not v_prod.controla_stock then raise exception '% no controla stock: activalo en Editar para cargarle mercadería.', v_prod.nombre; end if;
+  update public.productos set stock = stock + p_cantidad, costo = coalesce(p_costo_unit, costo) where id = p_producto;
+  insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota, costo_unit)
+  values (p_producto, p_cantidad, 'ingreso', v_email, coalesce(trim(p_nota), ''), p_costo_unit);
+  return json_build_object('stock', v_prod.stock + p_cantidad, 'costo_anterior', v_prod.costo,
+                           'costo', coalesce(p_costo_unit, v_prod.costo), 'precio', v_prod.precio);
+end $$;
+
+-- Cambia sólo el precio de venta (ej. después de un ingreso con costo más alto). Sólo socios. Queda en Cambios.
+create or replace function public.admin_precio_producto(p_producto uuid, p_precio int) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(p_precio, -1) < 0 then raise exception 'Poné un precio (0 o más).'; end if;
+  update public.productos set precio = p_precio where id = p_producto;
+  if not found then raise exception 'No encontramos ese producto.'; end if;
+end $$;
+
+-- Historial de costos de un producto, más nuevo primero (sólo socios):
+-- cada ingreso de mercadería con costo, el stock inicial, y los cambios de costo hechos a mano en Editar.
+create or replace function public.admin_historial_costos(p_producto uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(x order by x.fecha desc) from (
+    select m.creado_at fecha, m.costo_unit costo, m.motivo origen, m.cantidad, m.quien
+      from public.movimientos_stock m
+     where m.producto_id = p_producto and m.costo_unit is not null and m.motivo in ('ingreso', 'inicial')
+    union all
+    -- Costo cargado o cambiado en el formulario (los que vienen de un ingreso ya están arriba: misma transacción).
+    select c.creado_at, case when c.operacion = 'alta' then (c.detalle ->> 'costo')::int
+                             else (c.detalle -> 'costo' ->> 'despues')::int end, 'edicion', null, c.quien
+      from public.cambios c
+     where c.tabla = 'productos' and c.registro = p_producto::text and c.detalle ? 'costo'
+       and case when c.operacion = 'alta' then c.detalle ->> 'costo' else c.detalle -> 'costo' ->> 'despues' end is not null
+       and not exists (select 1 from public.movimientos_stock m
+                        where m.producto_id = p_producto and m.creado_at = c.creado_at and m.costo_unit is not null)
+  ) x), '[]');
 end $$;
 
 -- Registra una venta. p_items = [{producto_id, cantidad, precio_unit?}]  (precio_unit vacío = precio del producto)
@@ -1882,11 +1942,13 @@ begin
 end $$;
 
 grant execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_ingresar_mercaderia(uuid, int, int, text), public.admin_precio_producto(uuid, int), public.admin_historial_costos(uuid),
   public.admin_rubros(), public.admin_guardar_rubro(jsonb), public.admin_mover_rubro(uuid, int),
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text, text, text),
   public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
   public.admin_resumen_ventas(int, int) to authenticated;
 revoke execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_ingresar_mercaderia(uuid, int, int, text), public.admin_precio_producto(uuid, int), public.admin_historial_costos(uuid),
   public.admin_rubros(), public.admin_guardar_rubro(jsonb), public.admin_mover_rubro(uuid, int),
   public.rubro_ruta(uuid),
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text, text, text),
