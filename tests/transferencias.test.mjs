@@ -25,7 +25,7 @@ before(async () => {
   await db.query(readFileSync(new URL("./supabase_stub.sql", import.meta.url), "utf8"));
   await db.query(readFileSync(new URL("../supabase/schema.sql", import.meta.url), "utf8"));
   await db.query(`insert into admins (email, nombre, rol) values ('${socio.email}', 'Ana', 'socio'), ('${empleado.email}', 'Beto', 'empleado')`);
-  gaseosa = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Gaseosa", categoria: "bebidas", precio: 2000, stock_inicial: 50 }]);
+  gaseosa = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Gaseosa", rubro_id: await rubro("Bebidas"), precio: 2000, stock_inicial: 50 }]);
 });
 
 after(async () => {
@@ -35,6 +35,9 @@ after(async () => {
   await admin.query(`drop database if exists ${DB}`);
   await admin.end();
 });
+
+// Id de un rubro de arranque por su nombre.
+const rubro = async (nombre) => (await db.query("select id from rubros where nombre = $1 and padre_id is null", [nombre])).rows[0].id;
 
 async function como(quien, sql, params = []) {
   const claims = quien ? { sub: randomUUID(), email: quien.email, role: "authenticated" } : { role: "anon" };

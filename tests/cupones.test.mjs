@@ -31,9 +31,9 @@ before(async () => {
   await db.query(`insert into admins (email, nombre, rol) values
     ('${SOCIO}', 'Ana', 'socio'), ('${EMPLEADO}', 'Beto', 'empleado'), ('${EMPLEADA}', 'Carla', 'empleado')`);
   await db.query("update configuracion set precio_base = 30000, sena = 10000");
-  gaseosa = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Gaseosa", categoria: "bebidas", precio: 2000, stock_inicial: 50 }]);
-  agua = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Agua", categoria: "bebidas", precio: 1500, stock_inicial: 50 }]);
-  pelotas = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Tubo de pelotas", categoria: "pelotas", precio: 9000, stock_inicial: 20 }]);
+  gaseosa = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Gaseosa", rubro_id: await rubro("Bebidas"), precio: 2000, stock_inicial: 50 }]);
+  agua = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Agua", rubro_id: await rubro("Bebidas"), precio: 1500, stock_inicial: 50 }]);
+  pelotas = await como(socio, "select admin_guardar_producto($1)", [{ nombre: "Tubo de pelotas", rubro_id: await rubro("Pelotas"), precio: 9000, stock_inicial: 20 }]);
 });
 
 after(async () => {
@@ -43,6 +43,9 @@ after(async () => {
   await admin.query(`drop database if exists ${DB}`);
   await admin.end();
 });
+
+// Id de un rubro de arranque por su nombre.
+const rubro = async (nombre) => (await db.query("select id from rubros where nombre = $1 and padre_id is null", [nombre])).rows[0].id;
 
 // Ejecuta como un usuario logueado (o anónimo si quien = null) y devuelve el primer valor.
 async function como(quien, sql, params = []) {
@@ -168,14 +171,14 @@ test("cupón del equipo: 15 % máximo 2 veces por día por empleado, y no lo usa
 });
 
 test("artículo gratis: una bebida (la más barata) y un producto puntual", async () => {
-  await cupon({ nombre: "Bebida de regalo", tipo: "articulo", valor: 1, categoria: "bebidas", codigo: "BEBIDA" });
+  await cupon({ nombre: "Bebida de regalo", tipo: "articulo", valor: 1, rubro_id: await rubro("Bebidas"), codigo: "BEBIDA" });
   const v = await vender(empleado, [{ producto_id: gaseosa, cantidad: 1 }, { producto_id: agua, cantidad: 2 }, { producto_id: pelotas, cantidad: 1 }], "BEBIDA");
   const vv = await venta(v);
   assert.equal(vv.descuento, 1500);                    // un agua
   assert.equal(vv.total, 2000 + 3000 + 9000 - 1500);
   const items = (await db.query("select nombre, subtotal, descuento from venta_items where venta_id = $1 order by nombre", [v])).rows;
   assert.deepEqual(items.find((i) => i.nombre === "Agua"), { nombre: "Agua", subtotal: 1500, descuento: 1500 });
-  // Las ventas por categoría suman lo cobrado de verdad
+  // Las ventas por rubro suman lo cobrado de verdad
   assert.equal(items.reduce((a, i) => a + i.subtotal, 0), vv.total);
 
   await cupon({ nombre: "Tubo gratis", tipo: "articulo", valor: 1, producto_id: pelotas, codigo: "TUBO" });
@@ -247,7 +250,7 @@ test("permisos: sólo socios crean y ven cupones; códigos repetidos o inválido
   await assert.rejects(cupon({ nombre: "Repetido", tipo: "monto", valor: 1, codigo: "verano20" }), /Ya existe un cupón con el código VERANO20/);
   await assert.rejects(cupon({ nombre: "Ñandú", tipo: "monto", valor: 1, codigo: "ÑANDÚ" }), /sin acentos ni ñ/);
   await assert.rejects(cupon({ nombre: "Mucho", tipo: "porcentaje", valor: 150, codigo: "MUCHO" }), /de 1 a 100/);
-  await assert.rejects(cupon({ nombre: "Sin producto", tipo: "articulo", valor: 1, codigo: "SINPROD" }), /producto o la categoría/);
+  await assert.rejects(cupon({ nombre: "Sin producto", tipo: "articulo", valor: 1, codigo: "SINPROD" }), /producto o el rubro/);
   // Un cupón usado no se borra (se desactiva); uno sin usar sí
   const usado = (await db.query("select cupon_id from cupon_codigos where codigo = 'VERANO20'")).rows[0].cupon_id;
   await assert.rejects(como(socio, "select admin_borrar_cupon($1)", [usado]), /desactivalo/);

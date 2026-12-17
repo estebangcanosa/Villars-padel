@@ -5,24 +5,23 @@ import { rpc } from "@/lib/admin";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 import { PERIODOS, textoDescuento } from "@/components/admin/Cupon";
 import { avisarError, confirmar } from "@/components/Dialogos";
+import OpcionesRubro from "@/components/admin/OpcionesRubro";
+import { normalizar, type Rubro } from "@/lib/productos";
 
 type Cupon = {
   id: string; nombre: string; para: "clientes" | "equipo"; tipo: "porcentaje" | "monto" | "turno" | "articulo";
-  valor: number; tope: number | null; aplica_a: "turnos" | "ventas" | "ambos"; categoria: string | null;
+  valor: number; tope: number | null; aplica_a: "turnos" | "ventas" | "ambos"; rubro_id: string | null; rubro: string | null;
   producto_id: string | null; producto: string | null; usos_max: number | null; limite_persona: number | null;
   periodo: string; desde: string | null; vence: string | null; codigos_unicos: boolean; prefijo: string; activo: boolean;
   codigo: string | null; codigos: number; codigos_usados: number; usos: number; descontado: number;
   estado: "activo" | "inactivo" | "vencido" | "programado" | "agotado";
 };
-type Producto = { id: string; nombre: string; categoria: string; activo: boolean };
+type Producto = { id: string; nombre: string; activo: boolean };
 type Detalle = {
   codigos: { codigo: string; usado: boolean }[];
   usos: { id: string; creado_at: string; codigo: string; persona: string; descuento: number; aplicado_por: string; vale: boolean; detalle: string }[];
 };
 
-const CATEGORIAS: Record<string, string> = {
-  bebidas: "Bebidas", alimentos: "Alimentos", pelotas: "Pelotas", paletas: "Paletas", alquiler: "Alquiler", otros: "Otros",
-};
 const ESTADOS: Record<Cupon["estado"], { texto: string; clase: string }> = {
   activo: { texto: "Activo", clase: "ok" }, inactivo: { texto: "Desactivado", clase: "debe" }, vencido: { texto: "Vencido", clase: "debe" },
   programado: { texto: "Todavía no empieza", clase: "pendiente" }, agotado: { texto: "Agotado", clase: "pendiente" },
@@ -30,17 +29,18 @@ const ESTADOS: Record<Cupon["estado"], { texto: string; clase: string }> = {
 const DONDE: Record<string, string> = { turnos: "turnos", ventas: "el buffet", ambos: "turnos y buffet" };
 
 const vacio = {
-  id: "", nombre: "", para: "clientes", tipo: "porcentaje", valor: "", tope: "", aplica_a: "turnos", categoria: "", producto_id: "",
+  id: "", nombre: "", para: "clientes", tipo: "porcentaje", valor: "", tope: "", aplica_a: "turnos", rubro_id: "", producto_id: "",
   codigos_unicos: false, codigo: "", cantidad: "10", prefijo: "", usos_max: "", limite_persona: "", periodo: "total",
   desde: "", vence: "", activo: true,
 };
 type Form = typeof vacio;
 
 // Atajos para los casos más comunes.
-const PLANTILLAS: { texto: string; form: Partial<Form> }[] = [
+// rubro: nombre del rubro que se elige solo, si existe.
+const PLANTILLAS: { texto: string; form: Partial<Form>; rubro?: string }[] = [
   { texto: "Empleados: 15 %, 2 veces por día", form: { nombre: "Descuento empleados", para: "equipo", tipo: "porcentaje", valor: "15", aplica_a: "ambos", codigo: "EQUIPO15", limite_persona: "2", periodo: "dia" } },
   { texto: "Turno gratis (sorteo)", form: { nombre: "Turno gratis sorteo", tipo: "turno", aplica_a: "turnos", codigos_unicos: true, cantidad: "1", prefijo: "SORTEO" } },
-  { texto: "Bebida de regalo", form: { nombre: "Bebida de regalo", tipo: "articulo", valor: "1", aplica_a: "ventas", categoria: "bebidas", codigo: "BEBIDAGRATIS", limite_persona: "1", periodo: "total" } },
+  { texto: "Bebida de regalo", form: { nombre: "Bebida de regalo", tipo: "articulo", valor: "1", aplica_a: "ventas", codigo: "BEBIDAGRATIS", limite_persona: "1", periodo: "total" }, rubro: "Bebidas" },
   { texto: "10 % para clientes", form: { nombre: "10 % de descuento", tipo: "porcentaje", valor: "10", aplica_a: "turnos", codigo: "VILLARS10", limite_persona: "1", periodo: "mes" } },
 ];
 
@@ -50,6 +50,7 @@ const fechaCorta = (f: string) => f.split("-").reverse().join("/");
 export default function Cupones() {
   const [cupones, setCupones] = useState<Cupon[] | null>(null);
   const [productos, setProductos] = useState<Producto[]>([]);
+  const [rubros, setRubros] = useState<Rubro[]>([]);
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
@@ -61,6 +62,7 @@ export default function Cupones() {
   useEffect(() => {
     cargar();
     rpc<Producto[]>("admin_productos").then((l) => setProductos(l.filter((p) => p.activo))).catch(() => {});
+    rpc<Rubro[]>("admin_rubros").then(setRubros).catch(() => {});
   }, [cargar]);
   const abierto = form ? form.id || "nuevo" : "";
   useEffect(() => { if (abierto) refForm.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [abierto]);
@@ -80,7 +82,7 @@ export default function Cupones() {
     setError("");
     setForm({
       id: c.id, nombre: c.nombre, para: c.para, tipo: c.tipo, valor: c.valor ? String(c.valor) : "", tope: c.tope ? String(c.tope) : "",
-      aplica_a: c.aplica_a, categoria: c.categoria ?? "", producto_id: c.producto_id ?? "", codigos_unicos: c.codigos_unicos,
+      aplica_a: c.aplica_a, rubro_id: c.rubro_id ?? "", producto_id: c.producto_id ?? "", codigos_unicos: c.codigos_unicos,
       codigo: c.codigo ?? "", cantidad: "", prefijo: c.prefijo, usos_max: c.usos_max ? String(c.usos_max) : "",
       limite_persona: c.limite_persona ? String(c.limite_persona) : "", periodo: c.periodo, desde: c.desde ?? "", vence: c.vence ?? "",
       activo: c.activo,
@@ -103,7 +105,8 @@ export default function Cupones() {
         <div style={{ marginBottom: 14 }}>
           <div className="mini" style={{ marginBottom: 6 }}>Empezar de una plantilla</div>
           <div className="chips">
-            {PLANTILLAS.map((p) => <button key={p.texto} type="button" className="chip" onClick={() => setForm({ ...vacio, ...p.form })}>{p.texto}</button>)}
+            {PLANTILLAS.map((p) => <button key={p.texto} type="button" className="chip" onClick={() => setForm({ ...vacio, ...p.form,
+              rubro_id: rubros.find((r) => !r.padre_id && r.activo && p.rubro && normalizar(r.nombre) === normalizar(p.rubro))?.id ?? "" })}>{p.texto}</button>)}
           </div>
         </div>
       ) : null}
@@ -154,21 +157,20 @@ export default function Cupones() {
         <>
           <div className="rejilla-2">
             <div className="campo"><label htmlFor="cu-p">Producto</label>
-              <select id="cu-p" value={f.producto_id} onChange={(e) => set({ producto_id: e.target.value, categoria: e.target.value ? "" : f.categoria })}>
-                <option value="">Cualquiera de la categoría →</option>
+              <select id="cu-p" value={f.producto_id} onChange={(e) => set({ producto_id: e.target.value, rubro_id: e.target.value ? "" : f.rubro_id })}>
+                <option value="">Cualquiera del rubro →</option>
                 {productos.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
               </select>
             </div>
-            <div className="campo"><label htmlFor="cu-c">Categoría</label>
-              <select id="cu-c" value={f.categoria} disabled={!!f.producto_id} onChange={(e) => set({ categoria: e.target.value })}>
-                <option value="">—</option>
-                {Object.entries(CATEGORIAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            <div className="campo"><label htmlFor="cu-c">Rubro</label>
+              <select id="cu-c" value={f.rubro_id} disabled={!!f.producto_id} onChange={(e) => set({ rubro_id: e.target.value })}>
+                <OpcionesRubro rubros={rubros} actual={f.rubro_id} vacio="—" />
               </select>
             </div>
           </div>
           <div className="campo"><label htmlFor="cu-u">Unidades gratis</label>
             <input id="cu-u" inputMode="numeric" value={f.valor} onChange={(e) => set({ valor: sinNoDigitos(e.target.value) })} style={{ maxWidth: 120 }} />
-            <span className="ayuda">Si eligen una categoría, se regalan las unidades más baratas de la venta.</span>
+            <span className="ayuda">Si eligen un rubro (incluye sus subrubros), se regalan las unidades más baratas de la venta.</span>
           </div>
         </>
       ) : null}
@@ -185,9 +187,8 @@ export default function Cupones() {
       ) : null}
       {usaVentas && f.tipo !== "articulo" ? (
         <div className="campo"><label htmlFor="cu-cat">En el buffet, sólo para</label>
-          <select id="cu-cat" value={f.categoria} onChange={(e) => set({ categoria: e.target.value })}>
-            <option value="">Todos los productos</option>
-            {Object.entries(CATEGORIAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          <select id="cu-cat" value={f.rubro_id} onChange={(e) => set({ rubro_id: e.target.value })}>
+            <OpcionesRubro rubros={rubros} actual={f.rubro_id} vacio="Todos los productos" />
           </select>
         </div>
       ) : null}
@@ -290,7 +291,7 @@ export default function Cupones() {
                   <b style={{ color: "var(--blanco)" }}>{c.nombre}</b>
                   <span className="mini" style={{ display: "block" }}>
                     {c.para === "equipo" ? "👥 Equipo" : "🙋 Clientes"} · {textoDescuento(c)} · en {DONDE[c.aplica_a]}
-                    {c.categoria && c.tipo !== "articulo" ? ` (sólo ${CATEGORIAS[c.categoria]?.toLowerCase() ?? c.categoria})` : ""}
+                    {c.rubro && c.tipo !== "articulo" ? ` (sólo ${c.rubro})` : ""}
                   </span>
                 </span>
                 <span className={`insignia ${est.clase}`} style={{ height: "fit-content" }}>{est.texto}</span>

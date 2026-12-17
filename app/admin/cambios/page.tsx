@@ -13,7 +13,7 @@ type Cambio = {
 const TABLAS: Record<string, string> = {
   reservas: "Reserva", pagos: "Cobro", configuracion: "Configuración", horarios: "Horario",
   tarifas: "Tarifa", turnos_fijos: "Turno fijo", admins: "Socio",
-  productos: "Producto", ventas: "Venta", movimientos_stock: "Stock",
+  productos: "Producto", rubros: "Rubro", ventas: "Venta", movimientos_stock: "Stock",
   partidos: "Partido", jugadores: "Jugador",
 };
 const CAMPOS: Record<string, string> = {
@@ -25,7 +25,8 @@ const CAMPOS: Record<string, string> = {
   abierto: "Abierto", apertura: "Apertura", cierre: "Cierre", dias: "Días", desde: "Desde", hasta: "Hasta",
   activa: "Activa", activo: "Activo", categoria: "Categoría", stock: "Stock", stock_minimo: "Stock mínimo",
   controla_stock: "Controla stock", costo: "Costo", cantidad: "Cantidad", motivo: "Motivo", quien: "Quién", total: "Total",
-  vendido_por: "Vendió", anulada_por: "Anulada por", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
+  vendido_por: "Vendió", anulada_por: "Anulada por", rubro_id: "Rubro", padre_id: "Rubro padre", orden: "Orden",
+  articulo: "Artículo", marca: "Marca", tamano: "Tamaño", unidad: "Unidad", codigo_barras: "Código de barras", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
 };
 const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total", "costo"]);
 const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };
