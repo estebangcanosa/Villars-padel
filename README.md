@@ -34,6 +34,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Dirección y link de Google Maps (franja "Cómo llegar" de la portada y mensaje de partidos) | `lib/club.ts` → `direccion`, `mapa` | Sí, 1 línea |
 | Link del grupo de WhatsApp "Falta 1" | Panel → Precios y horarios → Partidos · `configuracion` → `grupo_whatsapp` | No |
 | Categoría de un jugador (corregirla) | Panel → Partidos → Jugadores | No |
+| Rubros y subrubros de productos (crear, renombrar, ordenar, desactivar) | Panel → Ventas → Productos → Rubros | No |
 | Puntos del ranking (3 ganado, 1 perdido) o mínimo de calificaciones para verificar (3) | `supabase/schema.sql`, funciones `ranking` y `nivel_verificado` (+ migración nueva) | Sí |
 | Títulos y textos de la portada, Instagram, texto del pie | `lib/club.ts` | Sí, textos |
 | Colores | `app/globals.css`, arriba de todo (`--azul`, `--noche`, `--profundo`, `--lima`) | Sí, 1 línea |
@@ -149,13 +150,15 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 **Ingresos**: cobrado en el mes (ya descontadas las devoluciones), cuántos **no vinieron**, **señas retenidas** (ausentes y cancelaciones sin devolver), **devoluciones**, (web y fijos), **cuánto por transferencia y cuánto en efectivo**, **cuánto cobró cada socio**, lo que falta cobrar de turnos ya jugados (con el WhatsApp de cada uno), ocupación, turnos gratis, cancelados, vencidos y bloqueados.
 
 **Ventas** (buffet y tienda, sólo socios):
-- **Vender**: tocás los productos (cada toque suma 1; con − y + ajustás), abajo aparece la barra con el total → **Ver y cobrar** → elegís **Efectivo** o **Transferencia** → **Cobrar**. Si hace falta, *cambiar precio* de un producto sólo para esa venta (ej. promo). Si no alcanza el stock, no deja vender.
+- **Buscador** (arriba de *Vender* y de *Productos*): filtra mientras escribís, con coincidencia parcial y sin importar mayúsculas ni acentos ("sandw" encuentra *Sándwich*). Busca en nombre, artículo, marca, rubro, subrubro y código de barras; con varias palabras tienen que estar todas ("agua villa"). La **×** (o Escape) lo limpia. Debajo, los **chips de rubros**: al tocar uno aparecen sus subrubros; tocarlo de nuevo lo suelta. Rubro, subrubro y búsqueda se combinan. Si lo escrito es **exactamente un código de barras**, aparece ese producto aunque haya otro rubro elegido (para el lector).
+- **Vender**: tocás los productos (agrupados por rubro › subrubro, en el orden de la pestaña *Rubros*; cada toque suma 1; con − y + ajustás). Si el buscador deja **un solo producto**, **Enter** lo suma y limpia el texto para seguir. Abajo aparece la barra con el total → **Ver y cobrar** → elegís **Efectivo** o **Transferencia** → **Cobrar**. Si hace falta, *cambiar precio* de un producto sólo para esa venta (ej. promo). Si no alcanza el stock, no deja vender.
 - **Historial**: ventas del día con total en efectivo y en transferencia, quién vendió y qué. **Anular venta** devuelve el stock (no se borra: queda tachada y en *Cambios*).
-- **Productos**: **+ Nuevo producto** (nombre, categoría, **precio de venta**, **precio de costo** opcional, stock inicial y "avisar con" N unidades). Con el costo se ve cuánto se gana por unidad y el margen. **El costo lo ven sólo los socios**; cada venta guarda el costo de ese momento, así la ganancia no cambia si después se actualiza. Para alquileres o servicios se destilda *Controlar stock*. Botón **Stock** → *Entró mercadería* (suma) o *Ajuste* (ej. −2 por roturas), con historial de movimientos. Un producto que ya no se vende se desactiva en *Editar* (no se borra, para no perder el historial).
+- **Productos** (sólo socios): **+ Nuevo producto** con **artículo** (genérico, ej. *Agua sin gas*), **marca**, **tamaño** y **unidad** (unidades, ml, l, g, kg): el **nombre se arma solo** como "Artículo Marca Tamaño unidad" (*Agua sin gas Villavicencio 500 ml*) y se puede editar a mano (*Usar "…"* vuelve al armado). Además **rubro o subrubro** (obligatorio), **código de barras** (opcional, no se puede repetir), **precio de venta**, **precio de costo** opcional, stock inicial y "avisar con" N unidades). Con el costo se ve cuánto se gana por unidad y el margen. **El costo lo ven sólo los socios**; cada venta guarda el costo de ese momento, así la ganancia no cambia si después se actualiza. Para alquileres o servicios se destilda *Controlar stock*. Botón **Stock** → *Entró mercadería* (suma) o *Ajuste* (ej. −2 por roturas), con historial de movimientos. Un producto que ya no se vende se desactiva en *Editar* (no se borra, para no perder el historial). **Descargar CSV** baja la lista filtrada (nombre, rubro, subrubro, artículo, marca, tamaño, unidad, código, precio, costo, stock).
+- **Productos → Rubros** (sólo socios): **+ Nuevo rubro**, **+ Subrubro** (un solo nivel), **Renombrar**, ▲▼ para **ordenar** (ese orden se usa al vender y en los chips) y **Desactivar / Activar**. Los rubros **no se borran**: desactivado, deja de aparecer en los chips y al cargar productos, pero sus productos se siguen vendiendo (aparecen en *Todos* y en la búsqueda). Desactivar un rubro desactiva también sus subrubros; un subrubro se puede volver a activar cuando su rubro está activo. Todo queda en *Cambios*. Los rubros de arranque son los de las categorías de antes: Bebidas, Alimentos, Pelotas, Paletas, Alquiler y Otros.
 - Arriba avisa los productos con **stock bajo**.
-- En **Ingresos** se suman las ventas del mes: total, efectivo/transferencia, **ganancia (ventas − costo)**, **mercadería en stock valuada a costo**, por categoría, lo más vendido, quién vendió y qué reponer.
+- En **Ingresos** se suman las ventas del mes: total, efectivo/transferencia, **ganancia (ventas − costo)**, **mercadería en stock valuada a costo**, **por rubro** (con el detalle por subrubro y botón **CSV**), lo más vendido, quién vendió y qué reponer.
 
-**Cambios**: registro automático de **todo** lo que se modifica (reservas, cobros, precios, horarios, tarifas, turnos fijos, socios): quién, cuándo y qué valor tenía antes y después. Lo escribe la base de datos sola; nadie lo puede editar ni borrar. Se puede filtrar por tipo. "cliente (web)" = lo hizo un cliente desde la web; "sistema" = algo automático (ej. una reserva que venció).
+**Cambios**: registro automático de **todo** lo que se modifica (reservas, cobros, precios, horarios, tarifas, turnos fijos, socios, productos, rubros): quién, cuándo y qué valor tenía antes y después. Lo escribe la base de datos sola; nadie lo puede editar ni borrar. Se puede filtrar por tipo. "cliente (web)" = lo hizo un cliente desde la web; "sistema" = algo automático (ej. una reserva que venció).
 
 **Equipo** (antes "Socios"): agregar gente como **Socio** o **Empleado**, cambiar el rol o quitarla. Nadie se puede quitar ni cambiar el rol a sí mismo, y siempre tiene que quedar al menos un socio.
 
@@ -170,6 +173,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Ventas: vender y ver el historial del día | ✅ | ✅ |
 | Cambiar el precio de un producto en una venta, anular ventas | ✅ | ❌ |
 | Productos y stock (alta, edición, ingresos, ajustes) | ✅ | ❌ |
+| Rubros y subrubros (crear, renombrar, ordenar, desactivar) | ✅ | ❌ (los ven sólo para filtrar al vender) |
 | Turnos fijos, Precios y horarios, Ingresos, Cambios, Equipo | ✅ | ❌ |
 
 Estas reglas las controla la **base de datos** (funciones `exigir_socio`), no sólo la pantalla: un empleado no puede saltearlas. Para cambiar qué puede hacer un empleado, en `supabase/schema.sql` se cambia `exigir_socio()` por `exigir_admin()` (o al revés) en la función correspondiente, y en `components/admin/Panel.tsx` la lista `GRUPOS` (`soloSocio`: los grupos "Club" y "Números" sólo los ven los socios).
@@ -278,7 +282,7 @@ No se avisan: los bloqueos, los turnos fijos que se generan solos cada semana, l
 
 Los socios crean los cupones; los usan los **clientes** (al reservar por la web, o se los aplican en la agenda o en Ventas) y el **equipo** (cada empleado para sí mismo).
 
-**Tipos:** porcentaje (con tope opcional en $) · monto fijo · turno gratis · artículo gratis (un producto puntual, ej. *Tubo de pelotas*, o cualquiera de una categoría, ej. *una bebida*; se regala la unidad más barata de la venta). Porcentaje y monto pueden valer para turnos, para el buffet o para los dos; en el buffet se pueden limitar a una categoría.
+**Tipos:** porcentaje (con tope opcional en $) · monto fijo · turno gratis · artículo gratis (un producto puntual, ej. *Tubo de pelotas*, o cualquiera de un rubro, ej. *una bebida*; se regala la unidad más barata de la venta). Porcentaje y monto pueden valer para turnos, para el buffet o para los dos; en el buffet se pueden limitar a un **rubro** (vale también para sus subrubros) o a un **subrubro**.
 
 **Códigos:** *un código para todos* (ej. `VERANO20`) o *códigos únicos* generados (ej. `SORTEO-K7M2QX`, cada uno se usa una vez; cantidad y prefijo a elección, se pueden agregar más). No distinguen mayúsculas.
 
@@ -289,7 +293,7 @@ Los socios crean los cupones; los usan los **clientes** (al reservar por la web,
 **Dónde se aplican:**
 - **Web:** en el formulario de reserva, *¿Tenés un cupón de descuento?* → muestra el descuento antes de reservar. Baja el precio y la seña; si el turno queda gratis se confirma solo.
 - **Agenda:** en cada reserva, **Aplicar cupón** / **Quitar cupón** (socios y empleados); también al cargar una reserva a mano. Si ya había pagado de más, un socio registra la devolución con **Devolver $…**.
-- **Ventas:** en el ticket, *+ Aplicar cupón o descuento de empleado*. Si el cupón de cliente tiene límite por persona, pide el celular. El descuento se reparte entre las líneas, así las ventas por categoría y la ganancia quedan bien.
+- **Ventas:** en el ticket, *+ Aplicar cupón o descuento de empleado*. Si el cupón de cliente tiene límite por persona, pide el celular. El descuento se reparte entre las líneas, así las ventas por rubro y la ganancia quedan bien.
 
 Todas las reglas las controla la base (`cupon_controlar` en `supabase/schema.sql`), así no se pueden saltear desde el navegador. Tests en `tests/cupones.test.mjs`.
 
@@ -323,6 +327,8 @@ app/ranking/page.tsx           ← ranking de jugadores
 app/admin/partidos/page.tsx    ← panel: partidos y jugadores
 app/admin/cupones/page.tsx     ← panel: cupones de descuento (alta, códigos y usos)
 components/admin/Cupon.tsx     ← campo para aplicar un cupón (y botones del descuento del equipo)
+components/admin/OpcionesRubro.tsx ← opciones de rubro/subrubro para un <select> (productos y cupones)
+lib/productos.ts               ← rubros, nombre armado ("Artículo Marca Tamaño unidad") y buscador de productos
 components/partidos/           ← perfil de jugador, tarjeta, compartir por WhatsApp, cargar resultado
 lib/partidos.ts                ← categorías, estados y mensaje para el grupo Falta 1
 components/Dialogos.tsx         ← hojas de confirmación, pedir un monto y avisos abajo (en lugar de alert/confirm/prompt)
@@ -360,10 +366,11 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `turnos_fijos` | Turnos semanales fijos: día, hora, nombre, celular, desde/hasta. |
 | `reservas` | Reservas de clientes, turnos fijos generados y bloqueos. Estados: `pendiente`, `confirmada`, `cancelada`, `vencida`, `ausente` (no vino). |
 | `admins` | Equipo que puede entrar al panel: email, nombre y **rol** (`socio` o `empleado`). |
-| `productos` | Productos del buffet/tienda: nombre, categoría (bebidas, alimentos, pelotas, paletas, alquiler, otros), precio, **costo**, stock, stock mínimo, si controla stock, activo. |
+| `rubros` | Rubros y subrubros de productos: nombre, `padre_id` (vacío = rubro; con padre = subrubro, un solo nivel), orden, activo. No se borran: se desactivan. Sin nombres repetidos entre hermanos. |
+| `productos` | Productos del buffet/tienda: nombre, `rubro_id` (rubro o subrubro), artículo, marca, tamaño, unidad (unidades, ml, l, g, kg), código de barras (opcional, único), precio, **costo**, stock, stock mínimo, si controla stock, activo. |
 | `ventas` / `venta_items` | Cada venta (quién, efectivo/transferencia, total, nota, anulada) y sus productos con el precio del momento. |
 | `movimientos_stock` | Cada entrada o salida de stock: venta, ingreso de mercadería, ajuste, anulación. |
-| `cupones` / `cupon_codigos` / `cupon_usos` | Cupones de descuento (tipo, valor, para clientes o equipo, límites, fechas), sus códigos y cada uso (persona, descuento, reserva o venta, quién lo aplicó). Las reservas y ventas guardan `cupon` y `descuento`. |
+| `cupones` / `cupon_codigos` / `cupon_usos` | Cupones de descuento (tipo, valor, para clientes o equipo, `rubro_id` en el buffet, límites, fechas), sus códigos y cada uso (persona, descuento, reserva o venta, quién lo aplicó). Las reservas y ventas guardan `cupon` y `descuento`. |
 | `senas_fijos` | Seña en garantía de cada turno fijo: cobro, devolución o uso (para pagar un turno al que no vino), con monto, método y quién. |
 | `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo); método `sena_fijo` = pagado con la seña en garantía de un fijo: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
@@ -428,7 +435,7 @@ Listo: en `/admin` aparece **Entrar con Google** y funciona.
 
 ### Tests
 
-Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`; los cupones (tipos, límites por persona y por día, vencimiento, códigos únicos, equipo, turnos, ventas y permisos), en `tests/cupones.test.mjs`; los turnos libres por día de la portada (`libres_por_dia`), en `tests/libres.test.mjs`; las transferencias por confirmar (quién las genera, confirmar, rechazar, ventas, señas de fijos y permisos), en `tests/transferencias.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` y la borran al terminar.
+Los cálculos principales (ocupación, ingresos por medio de pago, caja por persona, punto de equilibrio, cancelaciones y clientes) tienen tests con datos de ejemplo en `tests/estadisticas.test.mjs`; las reglas de partidos (anotarse, completar, bajarse, calificar, resultado, ranking y permisos), en `tests/partidos.test.mjs`; las notificaciones (quién puede activarlas, texto, una sola vez por evento, suscripciones vencidas y que la reserva se guarde aunque el aviso falle), en `tests/push.test.mjs`; los cupones (tipos, límites por persona y por día, vencimiento, códigos únicos, equipo, turnos, ventas y permisos), en `tests/cupones.test.mjs`; los turnos libres por día de la portada (`libres_por_dia`), en `tests/libres.test.mjs`; las transferencias por confirmar (quién las genera, confirmar, rechazar, ventas, señas de fijos y permisos), en `tests/transferencias.test.mjs`; los rubros (migración desde las categorías fijas partiendo de la base como estaba antes, idempotencia, alta/orden/desactivar, nombre armado, código de barras, cupones por rubro, ventas por rubro, Cambios y permisos), en `tests/rubros.test.mjs`. Crean una base temporal, cargan `supabase/schema.sql` (o las migraciones) y la borran al terminar. El buscador de productos y el nombre armado se prueban sin base en `tests/busqueda.test.mjs` (importa `lib/productos.ts` directo: hace falta **Node 22.18 o más nuevo**).
 
 ```bash
 npm install
@@ -442,6 +449,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 17/12/2026 | **Rubros y subrubros de productos** en lugar de las categorías fijas: tabla `rubros` (un solo nivel, orden, se desactivan, no se borran); `productos.categoria` → `productos.rubro_id` y `cupones.categoria` → `cupones.rubro_id` (cada categoría vieja pasa al rubro del mismo nombre; la migración no deja registros en Cambios). Productos con artículo, marca, tamaño, unidad y código de barras (único, para el lector del próximo paso); el nombre se arma solo y se puede editar. Un cupón de un rubro vale para sus subrubros. Buscador en tiempo real (sin acentos ni mayúsculas, todas las palabras) con chips de rubro/subrubro en Vender y Productos; Enter suma si queda uno; un código de barras exacto gana sobre los filtros. Ingresos agrupa las ventas por rubro y subrubro (con CSV). Migración `20261217120000_rubros_productos.sql`. |
 | 16/12/2026 | **Transferencias por confirmar**: lo que un empleado cobra por transferencia queda pendiente hasta que un socio confirma que llegó a la cuenta; si no llegó, se anula. Transparente para el empleado. Migración `20261216150000_transferencias_por_confirmar.sql` (lo anterior queda como ya verificado). |
 | 16/12/2026 | **Turnos libres por día en la portada** con una sola llamada (`libres_por_dia`, migración `20261216120000_libres_por_dia.sql`), en vez de pedir cada día por separado. |
 | 15/12/2026 | **Cupones de descuento** para clientes y equipo: porcentaje (con tope), monto fijo, turno gratis o artículo gratis; un código para todos o códigos únicos; límites de usos en total y por persona por día/semana/mes/total; fechas de validez. Se usan en la web al reservar, en la agenda y en Ventas. Persona = celular (clientes) o usuario del panel (equipo). Turno gratis por cupón en la web = confirmado sin seña. Un uso se libera si la reserva se cancela/vence o la venta se anula. El precio guardado ya es con descuento (`reservas.descuento`, `ventas.descuento`, `venta_items.descuento`). Migración `20261215120000_cupones.sql`. |

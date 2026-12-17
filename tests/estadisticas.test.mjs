@@ -267,7 +267,8 @@ test("cambiar fecha/hora de un turno fijo: no se vuelve a crear en el horario or
 });
 
 test("precio de costo: ganancia del buffet y los empleados no lo ven", async () => {
-  const id = await comoSocio(`select admin_guardar_producto('{"nombre":"Agua test","categoria":"bebidas","precio":2000,"costo":800,"stock_inicial":10}')`);
+  const rubroBebidas = (await db.query("select id from rubros where nombre = 'Bebidas' and padre_id is null")).rows[0].id;
+  const id = await comoSocio(`select admin_guardar_producto('{"nombre":"Agua test","rubro_id":"${rubroBebidas}","precio":2000,"costo":800,"stock_inicial":10}')`);
   await comoSocio("select admin_vender(jsonb_build_array(jsonb_build_object('producto_id', $1::text, 'cantidad', 3)), 'efectivo')", [id]);
   const hoy = (await db.query("select extract(year from hoy_ar())::int a, extract(month from hoy_ar())::int m")).rows[0];
   const r = await comoSocio("select admin_resumen_ventas($1, $2)", [hoy.a, hoy.m]);
@@ -275,7 +276,7 @@ test("precio de costo: ganancia del buffet y los empleados no lo ven", async () 
   assert.equal(r.ganancia, 3600); // 3 × (2.000 − 800)
   assert.equal(r.valor_stock, 5600); // quedan 7 × 800
   // Si después cambia el costo, la ganancia de esa venta no cambia (se guardó el costo del momento).
-  await comoSocio(`select admin_guardar_producto(jsonb_build_object('id', $1::text, 'nombre', 'Agua test', 'categoria', 'bebidas', 'precio', 2000, 'costo', 1500))`, [id]);
+  await comoSocio(`select admin_guardar_producto(jsonb_build_object('id', $1::text, 'nombre', 'Agua test', 'rubro_id', $2::text, 'precio', 2000, 'costo', 1500))`, [id, rubroBebidas]);
   assert.equal((await comoSocio("select admin_resumen_ventas($1, $2)", [hoy.a, hoy.m])).ganancia, 3600);
   // Empleados: ven el producto pero no el costo.
   await db.query("begin");

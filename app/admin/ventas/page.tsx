@@ -5,12 +5,21 @@ import { rpc } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 import CampoCupon from "@/components/admin/Cupon";
+import OpcionesRubro from "@/components/admin/OpcionesRubro";
 import { avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
+import { descargarCSV } from "@/lib/csv";
+import {
+  armarNombre, filtrarProductos, ordenarRubros, posicionRubro, rubroDe, rutaRubro, textoTamano, UNIDADES,
+  type Filtro, type Rubro,
+} from "@/lib/productos";
 
 type Producto = {
-  id: string; nombre: string; categoria: string; precio: number; controla_stock: boolean;
+  id: string; nombre: string; rubro_id: string | null; precio: number; controla_stock: boolean;
+  articulo: string; marca: string; tamano: number | null; unidad: string | null; codigo_barras: string | null;
   stock: number; stock_minimo: number; activo: boolean; costo?: number | null; // costo: sólo llega para socios
 };
+type FiltroProductos = Required<Filtro> & { texto: string };
+const SIN_FILTRO: FiltroProductos = { texto: "", rubro: null, subrubro: null };
 
 // Margen sobre el precio de venta: (precio − costo) / precio
 const margen = (precio: number, costo?: number | null) =>
@@ -23,17 +32,15 @@ type Venta = {
 };
 type Movimiento = { id: string; cantidad: number; motivo: string; quien: string; nota: string; creado_at: string };
 
-const CATEGORIAS: Record<string, string> = {
-  bebidas: "🥤 Bebidas", alimentos: "🥪 Alimentos", pelotas: "🎾 Pelotas",
-  paletas: "🏓 Paletas", alquiler: "🔁 Alquiler", otros: "📦 Otros",
-};
 const MOTIVOS: Record<string, string> = { venta: "Venta", ingreso: "Ingreso", ajuste: "Ajuste", anulacion: "Venta anulada", inicial: "Stock inicial" };
 
 export default function Ventas() {
   const { esSocio } = useSocio();
   const [vista, setVista] = useState<"vender" | "historial" | "productos">("vender");
   const [productos, setProductos] = useState<Producto[] | null>(null);
-  const cargarProductos = useCallback(() => rpc<Producto[]>("admin_productos").then(setProductos).catch(avisarError), []);
+  const [rubros, setRubros] = useState<Rubro[]>([]);
+  const cargarProductos = useCallback(() => Promise.all([rpc<Producto[]>("admin_productos"), rpc<Rubro[]>("admin_rubros")])
+    .then(([p, r]) => { setProductos(p); setRubros(r); }).catch(avisarError), []);
   useEffect(() => { cargarProductos(); }, [cargarProductos]);
 
   const bajos = (productos ?? []).filter((p) => p.activo && p.controla_stock && p.stock <= p.stock_minimo);
@@ -54,16 +61,85 @@ export default function Ventas() {
         </div>
       ) : null}
       {!productos ? <div className="esqueleto" style={{ height: 300 }} /> : null}
-      {productos && vista === "vender" ? <Vender productos={productos} onVenta={cargarProductos} irAProductos={() => setVista("productos")} /> : null}
+      {productos && vista === "vender" ? <Vender productos={productos} rubros={rubros} onVenta={cargarProductos} irAProductos={() => setVista("productos")} /> : null}
       {vista === "historial" ? <Historial onCambio={cargarProductos} /> : null}
-      {productos && vista === "productos" && esSocio ? <Productos productos={productos} onCambio={cargarProductos} /> : null}
+      {productos && vista === "productos" && esSocio ? <SeccionProductos productos={productos} rubros={rubros} onCambio={cargarProductos} /> : null}
     </>
   );
 }
 
+/* ------------------------------ BUSCADOR ------------------------------ */
+
+// Buscador en tiempo real + chips de rubros (y, al elegir uno, sus subrubros). Sólo muestra rubros activos con productos.
+function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, refInput }: {
+  productos: Producto[]; rubros: Rubro[]; filtro: FiltroProductos; onFiltro: (f: FiltroProductos) => void;
+  onEnter?: () => void; ayuda?: React.ReactNode; refInput?: React.RefObject<HTMLInputElement | null>;
+}) {
+  const propio = useRef<HTMLInputElement>(null);
+  const ref = refInput ?? propio;
+  const { padres, subs } = useMemo(() => {
+    const porId = new Map(rubros.map((r) => [r.id, r]));
+    const usados = new Set<string>();
+    productos.forEach((p) => {
+      const { rubro, subrubro } = rubroDe(p.rubro_id, porId);
+      if (rubro) usados.add(rubro.id);
+      if (subrubro) usados.add(subrubro.id);
+    });
+    const orden = ordenarRubros(rubros).filter((r) => r.activo && usados.has(r.id));
+    return { padres: orden.filter((r) => !r.padre_id), subs: orden.filter((r) => r.padre_id && r.padre_id === filtro.rubro) };
+  }, [productos, rubros, filtro.rubro]);
+  const elegido = padres.find((r) => r.id === filtro.rubro);
+
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div className="buscador">
+        <svg className="buscador-lupa" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+        </svg>
+        <input ref={ref} type="search" value={filtro.texto} autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search"
+          placeholder="Buscar producto, marca, rubro o código" aria-label="Buscar productos"
+          onChange={(e) => onFiltro({ ...filtro, texto: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { e.preventDefault(); onEnter?.(); }
+            if (e.key === "Escape" && filtro.texto) { e.preventDefault(); onFiltro({ ...filtro, texto: "" }); }
+          }} />
+        {filtro.texto ? (
+          <button type="button" className="buscador-limpiar" aria-label="Limpiar búsqueda"
+            onClick={() => { onFiltro({ ...filtro, texto: "" }); ref.current?.focus(); }}>×</button>
+        ) : null}
+      </div>
+      {ayuda}
+      {padres.length ? (
+        <div className="chips chips-rubros" role="group" aria-label="Rubros">
+          <button type="button" className={`chip ${!filtro.rubro ? "activo" : ""}`} aria-pressed={!filtro.rubro}
+            onClick={() => onFiltro({ ...filtro, rubro: null, subrubro: null })}>Todos</button>
+          {padres.map((r) => (
+            <button key={r.id} type="button" className={`chip ${filtro.rubro === r.id ? "activo" : ""}`} aria-pressed={filtro.rubro === r.id}
+              onClick={() => onFiltro({ ...filtro, rubro: filtro.rubro === r.id ? null : r.id, subrubro: null })}>{r.nombre}</button>
+          ))}
+        </div>
+      ) : null}
+      {elegido && subs.length ? (
+        <div className="chips chips-rubros sub" role="group" aria-label={`Subrubros de ${elegido.nombre}`}>
+          <button type="button" className={`chip ${!filtro.subrubro ? "activo" : ""}`} aria-pressed={!filtro.subrubro}
+            onClick={() => onFiltro({ ...filtro, subrubro: null })}>Todo {elegido.nombre.toLowerCase()}</button>
+          {subs.map((r) => (
+            <button key={r.id} type="button" className={`chip ${filtro.subrubro === r.id ? "activo" : ""}`} aria-pressed={filtro.subrubro === r.id}
+              onClick={() => onFiltro({ ...filtro, subrubro: filtro.subrubro === r.id ? null : r.id })}>{r.nombre}</button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const hayFiltro = (f: FiltroProductos) => !!(f.texto.trim() || f.rubro || f.subrubro);
+
 /* ------------------------------ VENDER ------------------------------ */
 
-function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; onVenta: () => void; irAProductos: () => void }) {
+function Vender({ productos, rubros, onVenta, irAProductos }: {
+  productos: Producto[]; rubros: Rubro[]; onVenta: () => void; irAProductos: () => void;
+}) {
   const { esSocio } = useSocio();
   const [carrito, setCarrito] = useState<Record<string, number>>({});
   const [precios, setPrecios] = useState<Record<string, number>>({});
@@ -79,13 +155,22 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
   const [errorCupon, setErrorCupon] = useState("");
   const [celCupon, setCelCupon] = useState("");
 
-  const activos = productos.filter((p) => p.activo);
-  const porCategoria = useMemo(() => {
-    const g: Record<string, Producto[]> = {};
-    activos.forEach((p) => (g[p.categoria] ??= []).push(p));
-    const orden = Object.keys(CATEGORIAS);
-    return Object.fromEntries(Object.entries(g).sort(([a], [b]) => orden.indexOf(a) - orden.indexOf(b)));
-  }, [activos]);
+  const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
+  const [agregado, setAgregado] = useState("");
+  const refBuscar = useRef<HTMLInputElement>(null);
+
+  const activos = useMemo(() => productos.filter((p) => p.activo), [productos]);
+  const visibles = useMemo(() => filtrarProductos(activos, rubros, filtro), [activos, rubros, filtro]);
+  // Agrupados por rubro › subrubro, en el orden de la pestaña Rubros.
+  const grupos = useMemo(() => {
+    const porId = new Map(rubros.map((r) => [r.id, r]));
+    const g = new Map<string, Producto[]>();
+    visibles.forEach((p) => { const k = p.rubro_id ?? ""; g.set(k, [...(g.get(k) ?? []), p]); });
+    return [...g.entries()]
+      .map(([k, lista]) => ({ clave: k, titulo: rutaRubro(k, porId) || "Sin rubro", pos: posicionRubro(k, porId),
+                             lista: lista.sort((a, b) => a.nombre.localeCompare(b.nombre, "es")) }))
+      .sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1] || a.titulo.localeCompare(b.titulo, "es"));
+  }, [visibles, rubros]);
 
   const lineas = Object.entries(carrito).filter(([, c]) => c > 0).map(([id, c]) => {
     const p = productos.find((x) => x.id === id)!;
@@ -136,6 +221,16 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
     setEnviando(false);
   }
 
+  // Enter en el buscador: si quedó un solo producto, se suma (y se limpia el texto para seguir, ej. con el lector).
+  function sumarConEnter() {
+    if (visibles.length !== 1 || !filtro.texto.trim()) return;
+    const p = visibles[0];
+    if (p.controla_stock && (carrito[p.id] ?? 0) + 1 > p.stock) { setError(`No hay más stock de ${p.nombre} (quedan ${p.stock}).`); return; }
+    sumar(p, 1);
+    setAgregado(`+1 ${p.nombre} (${(carrito[p.id] ?? 0) + 1} en la venta)`);
+    setFiltro((f) => ({ ...f, texto: "" }));
+  }
+
   if (!activos.length) {
     return (
       <div className="vacio">
@@ -148,9 +243,20 @@ function Vender({ productos, onVenta, irAProductos }: { productos: Producto[]; o
   return (
     <>
       {msj ? <p className="ok-msj" style={{ marginTop: 0, marginBottom: 12 }}>{msj}</p> : null}
-      {Object.entries(porCategoria).map(([cat, lista]) => (
-        <section key={cat} style={{ marginBottom: 18 }}>
-          <h2 className="fecha-titulo" style={{ margin: "0 0 8px" }}>{CATEGORIAS[cat] ?? cat}</h2>
+      <Buscador productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
+        onFiltro={(f) => { setFiltro(f); setAgregado(""); }} onEnter={sumarConEnter}
+        ayuda={filtro.texto.trim() && visibles.length === 1
+          ? <p className="mini" style={{ margin: "-2px 0 8px" }}>Enter para sumar <b>{visibles[0].nombre}</b></p>
+          : agregado ? <p className="ok-msj" style={{ margin: "-2px 0 8px" }}>{agregado}</p> : null} />
+      {!visibles.length ? (
+        <div className="vacio">
+          No hay productos que coincidan.
+          <div style={{ marginTop: 8 }}><button className="link" onClick={() => { setFiltro(SIN_FILTRO); refBuscar.current?.focus(); }}>Ver todos</button></div>
+        </div>
+      ) : null}
+      {grupos.map(({ clave, titulo, lista }) => (
+        <section key={clave} style={{ marginBottom: 18 }}>
+          <h2 className="fecha-titulo" style={{ margin: "0 0 8px" }}>{titulo}</h2>
           <div className="grilla-productos">
             {lista.map((p) => {
               const c = carrito[p.id] ?? 0;
@@ -305,39 +411,121 @@ function Historial({ onCambio }: { onCambio: () => void }) {
 
 /* ------------------------------ PRODUCTOS ------------------------------ */
 
-const vacio = { id: "", nombre: "", categoria: "bebidas", precio: "", costo: "", controla_stock: true, stock_minimo: "0", activo: true, stock_inicial: "" };
+function SeccionProductos({ productos, rubros, onCambio }: { productos: Producto[]; rubros: Rubro[]; onCambio: () => Promise<unknown> }) {
+  const [pestana, setPestana] = useState<"productos" | "rubros">("productos");
+  return (
+    <>
+      <div className="segmentado" role="group" aria-label="Productos o rubros" style={{ marginBottom: 14 }}>
+        <button aria-pressed={pestana === "productos"} onClick={() => setPestana("productos")}>Productos</button>
+        <button aria-pressed={pestana === "rubros"} onClick={() => setPestana("rubros")}>Rubros</button>
+      </div>
+      {pestana === "productos"
+        ? <Productos productos={productos} rubros={rubros} onCambio={onCambio} />
+        : <Rubros rubros={rubros} onCambio={onCambio} />}
+    </>
+  );
+}
 
-function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: () => void }) {
-  const [form, setForm] = useState<typeof vacio | null>(null);
+const vacio = {
+  id: "", nombre: "", nombreManual: false, articulo: "", marca: "", tamano: "", unidad: "", codigo_barras: "", rubro_id: "",
+  precio: "", costo: "", controla_stock: true, stock_minimo: "0", activo: true, stock_inicial: "",
+};
+type FormProducto = typeof vacio;
+
+function Productos({ productos, rubros, onCambio }: { productos: Producto[]; rubros: Rubro[]; onCambio: () => Promise<unknown> }) {
+  const [form, setForm] = useState<FormProducto | null>(null);
   const [stockDe, setStockDe] = useState<Producto | null>(null);
   const [error, setError] = useState("");
+  const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
   const refForm = useRef<HTMLFormElement>(null);
   const abierto = form ? form.id || "nuevo" : "";
   useEffect(() => {
     if (abierto) refForm.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [abierto]);
 
+  const porId = useMemo(() => new Map(rubros.map((r) => [r.id, r])), [rubros]);
+  const visibles = useMemo(() => filtrarProductos(productos, rubros, filtro).sort((a, b) => {
+    const pa = posicionRubro(a.rubro_id, porId), pb = posicionRubro(b.rubro_id, porId);
+    return Number(b.activo) - Number(a.activo) || pa[0] - pb[0] || pa[1] - pb[1] || a.nombre.localeCompare(b.nombre, "es");
+  }), [productos, rubros, filtro, porId]);
+
+  // Cambia artículo/marca/tamaño/unidad y, si el nombre no se tocó a mano, lo vuelve a armar.
+  const cambiar = (c: Partial<FormProducto>) => setForm((f) => {
+    if (!f) return f;
+    const n = { ...f, ...c };
+    if (!n.nombreManual) n.nombre = armarNombre(n.articulo, n.marca, n.tamano, n.unidad);
+    return n;
+  });
+  const automatico = form ? armarNombre(form.articulo, form.marca, form.tamano, form.unidad) : "";
+
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
     setError("");
     try {
-      await rpc("admin_guardar_producto", { p: { ...form, precio: Number(form.precio) || 0, costo: form.costo === "" ? "" : Number(form.costo) } });
+      const { nombreManual, ...datos } = form;
+      await rpc("admin_guardar_producto", { p: {
+        ...datos, nombre: nombreManual ? form.nombre : automatico,
+        precio: Number(form.precio) || 0, costo: form.costo === "" ? "" : Number(form.costo),
+      } });
       setForm(null); onCambio();
     } catch (err) { setError((err as Error).message); }
+  }
+
+  function csv() {
+    descargarCSV("productos", visibles, [
+      { clave: "nombre", titulo: "Nombre" },
+      { clave: (p) => rubroDe(p.rubro_id, porId).rubro?.nombre ?? "", titulo: "Rubro" },
+      { clave: (p) => rubroDe(p.rubro_id, porId).subrubro?.nombre ?? "", titulo: "Subrubro" },
+      { clave: "articulo", titulo: "Artículo" },
+      { clave: "marca", titulo: "Marca" },
+      { clave: (p) => textoTamano(p.tamano), titulo: "Tamaño" },
+      { clave: "unidad", titulo: "Unidad" },
+      { clave: "codigo_barras", titulo: "Código de barras" },
+      { clave: "precio", titulo: "Precio" },
+      { clave: "costo", titulo: "Costo" },
+      { clave: (p) => (p.controla_stock ? p.stock : ""), titulo: "Stock" },
+      { clave: (p) => (p.activo ? "sí" : "no"), titulo: "Activo" },
+    ]);
   }
 
   // Se abre en el lugar del producto que se edita (o arriba si es nuevo) y se desplaza hasta él.
   const formulario = form ? (
         <form ref={refForm} className="caja" onSubmit={guardar} style={{ marginBottom: 16, borderColor: "var(--lima)", scrollMarginTop: 130 }}>
           <h2 style={{ fontSize: 20, marginBottom: 12 }}>{form.id ? "Editar producto" : "Nuevo producto"}</h2>
-          <div className="campo"><label htmlFor="p-n">Nombre</label><input id="p-n" required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Ej. Gatorade 500ml" /></div>
+          <div className="rejilla-2">
+            <div className="campo"><label htmlFor="p-a">Artículo</label><input id="p-a" value={form.articulo} onChange={(e) => cambiar({ articulo: e.target.value })} placeholder="Ej. Agua sin gas" /></div>
+            <div className="campo"><label htmlFor="p-ma">Marca</label><input id="p-ma" value={form.marca} onChange={(e) => cambiar({ marca: e.target.value })} placeholder="Ej. Villavicencio" /></div>
+          </div>
+          <div className="rejilla-2">
+            <div className="campo"><label htmlFor="p-t">Tamaño</label><input id="p-t" inputMode="decimal" value={form.tamano} onChange={(e) => cambiar({ tamano: e.target.value.replace(/[^\d.,]/g, "") })} placeholder="Ej. 500" /></div>
+            <div className="campo">
+              <label htmlFor="p-u">Unidad</label>
+              <select id="p-u" value={form.unidad} onChange={(e) => cambiar({ unidad: e.target.value })}>
+                <option value="">—</option>
+                {UNIDADES.map((u) => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="campo">
+            <label htmlFor="p-n">Nombre</label>
+            <input id="p-n" required={!automatico} value={form.nombre} placeholder={automatico || "Ej. Gatorade 500 ml"}
+              onChange={(e) => setForm({ ...form, nombre: e.target.value, nombreManual: e.target.value !== automatico })} />
+            {form.nombreManual && automatico ? (
+              <span className="ayuda">Editado a mano. <button type="button" className="link" style={{ fontSize: 13, padding: 0 }}
+                onClick={() => setForm({ ...form, nombre: automatico, nombreManual: false })}>Usar “{automatico}”</button></span>
+            ) : <span className="ayuda">Se arma solo con artículo, marca, tamaño y unidad. Lo podés cambiar.</span>}
+          </div>
           <div className="rejilla-2">
             <div className="campo">
-              <label htmlFor="p-c">Categoría</label>
-              <select id="p-c" value={form.categoria} onChange={(e) => setForm({ ...form, categoria: e.target.value, controla_stock: e.target.value !== "alquiler" })}>
-                {Object.entries(CATEGORIAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              <label htmlFor="p-r">Rubro</label>
+              <select id="p-r" required value={form.rubro_id} onChange={(e) => setForm({ ...form, rubro_id: e.target.value })}>
+                <OpcionesRubro rubros={rubros} actual={form.rubro_id} vacio="Elegí el rubro…" />
               </select>
+            </div>
+            <div className="campo">
+              <label htmlFor="p-cb">Código de barras</label>
+              <input id="p-cb" value={form.codigo_barras} autoComplete="off" onChange={(e) => setForm({ ...form, codigo_barras: e.target.value.replace(/\s/g, "") })} placeholder="Opcional" />
             </div>
           </div>
           <div className="rejilla-2">
@@ -375,19 +563,37 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
 
   return (
     <>
-      {!form ? <button className="btn btn-chico" style={{ marginBottom: 14 }} onClick={() => setForm({ ...vacio })}>+ Nuevo producto</button> : null}
+      {!form ? (
+        <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+          <button className="btn btn-chico" onClick={() => { setError(""); setForm({ ...vacio, rubro_id: filtro.subrubro ?? filtro.rubro ?? "" }); }}>+ Nuevo producto</button>
+          {productos.length ? <button className="btn btn-chico btn-secundario" onClick={csv}>Descargar CSV</button> : null}
+        </div>
+      ) : null}
 
       {form && !form.id ? formulario : null}
 
       {!productos.length && !form ? <div className="vacio">Todavía no hay productos.</div> : null}
+      {productos.length ? <Buscador productos={productos} rubros={rubros} filtro={filtro} onFiltro={setFiltro} /> : null}
+      {productos.length && !visibles.length ? (
+        <div className="vacio">
+          No hay productos que coincidan.
+          <div style={{ marginTop: 8 }}><button className="link" onClick={() => setFiltro(SIN_FILTRO)}>Ver todos</button></div>
+        </div>
+      ) : null}
+      {hayFiltro(filtro) && visibles.length ? <p className="mini" style={{ margin: "0 0 8px" }}>{visibles.length} de {productos.length} productos</p> : null}
       <div style={{ display: "grid", gap: 8 }}>
-        {productos.map((p) => {
+        {visibles.map((p) => {
           const bajo = p.controla_stock && p.stock <= p.stock_minimo;
           if (form?.id === p.id) return <div key={p.id}>{formulario}</div>;
           return (
             <div key={p.id} className="caja" style={{ opacity: p.activo ? 1 : 0.5 }}>
               <div className="fila">
-                <span><b style={{ color: "var(--blanco)" }}>{p.nombre}</b>{p.activo ? "" : " (inactivo)"}<span className="mini" style={{ display: "block" }}>{CATEGORIAS[p.categoria]}</span></span>
+                <span>
+                  <b style={{ color: "var(--blanco)" }}>{p.nombre}</b>{p.activo ? "" : " (inactivo)"}
+                  <span className="mini" style={{ display: "block" }}>
+                    {rutaRubro(p.rubro_id, porId) || "Sin rubro"}{p.codigo_barras ? ` · código ${p.codigo_barras}` : ""}
+                  </span>
+                </span>
                 <span style={{ textAlign: "right" }}>
                   <b>{pesos(p.precio)}</b>
                   <span className="mini" style={{ display: "block" }}>
@@ -404,7 +610,10 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
                 <span style={{ display: "flex", gap: 6 }}>
                   {p.controla_stock ? <button className="btn btn-chico btn-azul" onClick={() => setStockDe(p)}>Stock</button> : null}
                   <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setForm({
-                    id: p.id, nombre: p.nombre, categoria: p.categoria, precio: String(p.precio), costo: p.costo == null ? "" : String(p.costo), controla_stock: p.controla_stock,
+                    id: p.id, nombre: p.nombre, nombreManual: p.nombre !== armarNombre(p.articulo, p.marca, p.tamano, p.unidad),
+                    articulo: p.articulo ?? "", marca: p.marca ?? "", tamano: textoTamano(p.tamano), unidad: p.unidad ?? "",
+                    codigo_barras: p.codigo_barras ?? "", rubro_id: p.rubro_id ?? "",
+                    precio: String(p.precio), costo: p.costo == null ? "" : String(p.costo), controla_stock: p.controla_stock,
                     stock_minimo: String(p.stock_minimo), activo: p.activo, stock_inicial: "",
                   }); }}>Editar</button>
                 </span>
@@ -414,6 +623,118 @@ function Productos({ productos, onCambio }: { productos: Producto[]; onCambio: (
         })}
       </div>
       {stockDe ? <HojaStock p={stockDe} onCerrar={() => setStockDe(null)} onListo={() => { setStockDe(null); onCambio(); }} /> : null}
+    </>
+  );
+}
+
+/* ------------------------------ RUBROS ------------------------------ */
+
+// Crear, renombrar, ordenar y desactivar rubros y subrubros (sólo socios). Cada cambio queda en Cambios.
+function Rubros({ rubros, onCambio }: { rubros: Rubro[]; onCambio: () => Promise<unknown> }) {
+  const [nuevo, setNuevo] = useState<{ padre_id: string | null; nombre: string } | null>(null);
+  const [editando, setEditando] = useState<{ id: string; nombre: string } | null>(null);
+  const [error, setError] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+
+  const ordenados = ordenarRubros(rubros);
+  const padres = ordenados.filter((r) => !r.padre_id);
+  const hijos = (id: string) => ordenados.filter((r) => r.padre_id === id);
+
+  async function hacer(accion: () => Promise<unknown>) {
+    setError(""); setOcupado(true);
+    try { await accion(); await onCambio(); setNuevo(null); setEditando(null); }
+    catch (e) { setError((e as Error).message); }
+    setOcupado(false);
+  }
+  const crear = () => nuevo && hacer(() => rpc("admin_guardar_rubro", { p: { nombre: nuevo.nombre, padre_id: nuevo.padre_id } }));
+  const renombrar = (r: Rubro) => editando && hacer(() => rpc("admin_guardar_rubro", { p: { id: r.id, nombre: editando.nombre, activo: r.activo } }));
+  const mover = (r: Rubro, dir: number) => hacer(() => rpc("admin_mover_rubro", { p_id: r.id, p_direccion: dir }));
+  async function alternar(r: Rubro) {
+    if (r.activo) {
+      const subs = r.padre_id ? [] : hijos(r.id).filter((s) => s.activo);
+      const ok = await confirmar({
+        titulo: `¿Desactivar ${r.padre_id ? "el subrubro" : "el rubro"} ${r.nombre}?`,
+        texto: `Deja de aparecer en los filtros y al cargar productos.${subs.length ? ` También se desactivan sus subrubros (${subs.map((s) => s.nombre).join(", ")}).` : ""} Sus productos se siguen vendiendo. Lo podés volver a activar.`,
+        si: "Desactivar", no: "No desactivar",
+      });
+      if (!ok) return;
+    }
+    hacer(() => rpc("admin_guardar_rubro", { p: { id: r.id, nombre: r.nombre, activo: !r.activo } }));
+  }
+
+  const formNuevo = (padre: Rubro | null) => nuevo && nuevo.padre_id === (padre?.id ?? null) ? (
+    <form className="caja" style={{ borderColor: "var(--lima)", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", ...(padre ? { marginLeft: 22 } : {}) }}
+      onSubmit={(e) => { e.preventDefault(); crear(); }}>
+      <input className="input-simple" style={{ flex: "1 1 180px" }} autoFocus required maxLength={40} value={nuevo.nombre}
+        placeholder={padre ? `Subrubro de ${padre.nombre}, ej. Aguas` : "Rubro, ej. Snacks"} onChange={(e) => setNuevo({ ...nuevo, nombre: e.target.value })} />
+      <button className="btn btn-chico" disabled={ocupado}>Crear</button>
+      <button type="button" className="btn btn-chico btn-secundario" onClick={() => setNuevo(null)}>Cancelar</button>
+    </form>
+  ) : null;
+
+  const fila = (r: Rubro, i: number, hermanos: Rubro[]) => {
+    const total = (r.productos ?? 0) + (r.padre_id ? 0 : hijos(r.id).reduce((a, s) => a + (s.productos ?? 0), 0));
+    const padreInactivo = r.padre_id ? !rubros.find((x) => x.id === r.padre_id)?.activo : false;
+    return (
+      <div key={r.id} className={`caja ${r.padre_id ? "rubro-sub" : ""}`} style={{ opacity: r.activo ? 1 : 0.55, padding: "10px 12px" }}>
+        {editando?.id === r.id ? (
+          <form style={{ display: "flex", gap: 8, flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); renombrar(r); }}>
+            <input className="input-simple" style={{ flex: "1 1 180px" }} autoFocus required maxLength={40} value={editando.nombre}
+              aria-label={`Nuevo nombre de ${r.nombre}`} onChange={(e) => setEditando({ id: r.id, nombre: e.target.value })} />
+            <button className="btn btn-chico" disabled={ocupado}>Guardar</button>
+            <button type="button" className="btn btn-chico btn-secundario" onClick={() => setEditando(null)}>Cancelar</button>
+          </form>
+        ) : (
+          <div className="rubro-fila">
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ display: "flex", flexDirection: "column" }}>
+                <button className="link" style={{ padding: 0, textDecoration: "none" }} disabled={ocupado || i === 0}
+                  aria-label={`Subir ${r.nombre}`} onClick={() => mover(r, -1)}>▲</button>
+                <button className="link" style={{ padding: 0, textDecoration: "none" }} disabled={ocupado || i === hermanos.length - 1}
+                  aria-label={`Bajar ${r.nombre}`} onClick={() => mover(r, 1)}>▼</button>
+              </span>
+              <span>
+                <b style={{ color: "var(--blanco)" }}>{r.nombre}</b>{r.activo ? "" : " (inactivo)"}
+                <span className="mini" style={{ display: "block" }}>{total === 1 ? "1 producto" : `${total} productos`}</span>
+              </span>
+            </span>
+            <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {!r.padre_id && r.activo ? (
+                <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setEditando(null); setNuevo({ padre_id: r.id, nombre: "" }); }}>+ Subrubro</button>
+              ) : null}
+              <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setNuevo(null); setEditando({ id: r.id, nombre: r.nombre }); }}>Renombrar</button>
+              <button className="btn btn-chico btn-secundario" disabled={ocupado || (!r.activo && padreInactivo)}
+                title={!r.activo && padreInactivo ? "Primero activá el rubro" : undefined} onClick={() => alternar(r)}>
+                {r.activo ? "Desactivar" : "Activar"}
+              </button>
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <p className="ayuda" style={{ marginTop: 0 }}>
+        Los rubros ordenan los productos al vender y se usan para filtrar. Cada rubro puede tener subrubros (un solo nivel).
+        No se borran: se desactivan, y sus productos se siguen vendiendo.
+      </p>
+      {!nuevo || nuevo.padre_id ? (
+        <button className="btn btn-chico" style={{ marginBottom: 12 }} onClick={() => { setError(""); setEditando(null); setNuevo({ padre_id: null, nombre: "" }); }}>+ Nuevo rubro</button>
+      ) : null}
+      {error ? <p className="error">{error}</p> : null}
+      <div style={{ display: "grid", gap: 8 }}>
+        {formNuevo(null)}
+        {padres.map((r, i) => (
+          <div key={r.id} style={{ display: "grid", gap: 6 }}>
+            {fila(r, i, padres)}
+            {hijos(r.id).map((s, j, hs) => fila(s, j, hs))}
+            {formNuevo(r)}
+          </div>
+        ))}
+      </div>
+      {!padres.length ? <div className="vacio">Todavía no hay rubros.</div> : null}
     </>
   );
 }

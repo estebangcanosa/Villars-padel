@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { rpc, waCliente } from "@/lib/admin";
 import { celularLindo, fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 import { avisarError } from "@/components/Dialogos";
+import { descargarCSV } from "@/lib/csv";
 
 type Resumen = {
   cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number;
@@ -16,11 +17,22 @@ type Resumen = {
 
 type ResumenVentas = {
   total: number; cantidad: number; por_metodo: Record<string, number>;
-  por_socio: { socio: string; total: number }[]; por_categoria: { categoria: string; total: number }[];
+  por_socio: { socio: string; total: number }[]; por_rubro: { rubro: string; subrubro: string | null; total: number }[];
   top: { nombre: string; cantidad: number; total: number }[]; stock_bajo: { nombre: string; stock: number }[];
   costo: number; ganancia: number; vendido_sin_costo: number; valor_stock: number;
 };
-const CATEG: Record<string, string> = { bebidas: "Bebidas", alimentos: "Alimentos", pelotas: "Pelotas", paletas: "Paletas", alquiler: "Alquiler", otros: "Otros" };
+
+// Ventas por rubro (en el orden de los rubros), cada uno con su total y el detalle por subrubro.
+function agruparPorRubro(filas: ResumenVentas["por_rubro"]) {
+  const g: { rubro: string; total: number; subs: { nombre: string; total: number }[] }[] = [];
+  filas.forEach((f) => {
+    let r = g.find((x) => x.rubro === f.rubro);
+    if (!r) g.push((r = { rubro: f.rubro, total: 0, subs: [] }));
+    r.total += f.total;
+    r.subs.push({ nombre: f.subrubro ?? "Sin subrubro", total: f.total });
+  });
+  return g;
+}
 
 const MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 
@@ -105,10 +117,24 @@ export default function Ingresos() {
                   <small>{v.costo ? `costo ${pesos(v.costo)}` : ""}{v.vendido_sin_costo ? ` · ${pesos(v.vendido_sin_costo)} vendidos sin costo cargado` : ""}</small></div>
                 <div className="num"><small>Mercadería en stock (a costo)</small><b>{pesos(v.valor_stock)}</b></div>
               </div>
-              {v.por_categoria.length ? (
+              {v.por_rubro.length ? (
                 <div className="caja" style={{ marginTop: 10 }}>
-                  <b>Por categoría</b>
-                  {v.por_categoria.map((c) => <div key={c.categoria} className="fila"><span>{CATEG[c.categoria] ?? c.categoria}</span><b>{pesos(c.total)}</b></div>)}
+                  <div className="fila" style={{ alignItems: "center" }}>
+                    <b>Por rubro</b>
+                    <button className="link" style={{ fontSize: 13 }} onClick={() => descargarCSV(
+                      `ventas_por_rubro_${mes!.anio}_${String(mes!.mes).padStart(2, "0")}`, v.por_rubro,
+                      [{ clave: "rubro", titulo: "Rubro" }, { clave: (x) => x.subrubro ?? "", titulo: "Subrubro" }, { clave: "total", titulo: "Vendido" }])}>
+                      CSV
+                    </button>
+                  </div>
+                  {agruparPorRubro(v.por_rubro).map((r) => (
+                    <div key={r.rubro}>
+                      <div className="fila"><span>{r.rubro}</span><b>{pesos(r.total)}</b></div>
+                      {r.subs.length > 1 || r.subs[0]?.nombre !== "Sin subrubro" ? r.subs.map((x) => (
+                        <div key={x.nombre} className="fila mini" style={{ paddingLeft: 14 }}><span>{x.nombre}</span><span>{pesos(x.total)}</span></div>
+                      )) : null}
+                    </div>
+                  ))}
                 </div>
               ) : null}
               {v.top.length ? (

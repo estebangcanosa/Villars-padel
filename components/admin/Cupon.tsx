@@ -7,18 +7,18 @@ import { pesos } from "@/lib/formato";
 // Cupón del equipo vigente, con los usos que le quedan a quien está usando el panel.
 export type CuponEquipo = {
   id: string; nombre: string; tipo: string; valor: number; tope: number | null; aplica_a: string;
-  categoria: string | null; periodo: string; limite_persona: number | null; codigo: string;
+  rubro: string | null; periodo: string; limite_persona: number | null; codigo: string;
   usados: number; quedan: number | null;
 };
 
 export const PERIODOS: Record<string, string> = { dia: "por día", semana: "por semana", mes: "por mes", total: "en total" };
 
 // "15 %", "$ 5.000", "Turno gratis", "1 bebida gratis"
-export function textoDescuento(c: { tipo: string; valor: number; tope?: number | null; categoria?: string | null; producto?: string | null }) {
+export function textoDescuento(c: { tipo: string; valor: number; tope?: number | null; rubro?: string | null; producto?: string | null }) {
   if (c.tipo === "porcentaje") return `${c.valor} %${c.tope ? ` (hasta ${pesos(c.tope)})` : ""}`;
   if (c.tipo === "monto") return pesos(c.valor);
   if (c.tipo === "turno") return "Turno gratis";
-  const que = c.producto ?? c.categoria ?? "artículo";
+  const que = c.producto ?? c.rubro ?? "artículo";
   return `${c.valor} × ${que} gratis`;
 }
 

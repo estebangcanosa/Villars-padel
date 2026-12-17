@@ -1275,6 +1275,14 @@ declare
   v_ref text;
   k text;
 begin
+  -- El rubro se anota con su nombre ("Bebidas › Aguas"), no con el id.
+  if tg_table_name in ('productos', 'cupones', 'rubros') then
+    foreach k in array array['rubro_id', 'padre_id'] loop
+      if v_viejo ? k then v_viejo := jsonb_set(v_viejo, array[k], coalesce(to_jsonb(rubro_ruta((v_viejo ->> k)::uuid)), 'null')); end if;
+      if v_nuevo ? k then v_nuevo := jsonb_set(v_nuevo, array[k], coalesce(to_jsonb(rubro_ruta((v_nuevo ->> k)::uuid)), 'null')); end if;
+    end loop;
+    v_fila := coalesce(v_nuevo, v_viejo);
+  end if;
   -- En reservas, el total cobrado se ve en los pagos: no se repite acá.
   if tg_table_name = 'reservas' then v_ignorar := v_ignorar || array['cobrado']; end if;
 
@@ -1310,6 +1318,7 @@ begin
                                            from public.reservas r where r.id = (v_fila ->> 'reserva_id')::uuid)
     when 'jugadores' then v_fila ->> 'nombre'
     when 'productos' then v_fila ->> 'nombre'
+    when 'rubros' then coalesce((v_fila ->> 'padre_id') || ' › ', '') || (v_fila ->> 'nombre')
     when 'cupones' then 'Cupón ' || (v_fila ->> 'nombre')
     when 'ventas' then 'Venta $' || (v_fila ->> 'total') || ' · ' || (v_fila ->> 'metodo')
     when 'gastos' then (v_fila ->> 'concepto') || ' · $' || (v_fila ->> 'monto')
@@ -1362,14 +1371,61 @@ select r.id, r.cobrado, 'otro', coalesce(r.confirmada_por, ''), 'Cobro cargado a
 
 -- ---------------------------------------------------------------------
 -- 10. VENTAS DEL BUFFET Y TIENDA (sólo socios)
---     Productos con precio y stock, ventas con efectivo/transferencia,
---     y cada movimiento de stock registrado.
+--     Productos con precio y stock, ordenados en rubros y subrubros,
+--     ventas con efectivo/transferencia, y cada movimiento de stock registrado.
 -- ---------------------------------------------------------------------
+
+-- Rubros y subrubros (un solo nivel: un subrubro es un rubro con padre_id).
+-- No se borran: se desactivan. Los edita un socio; los empleados sólo los ven para filtrar.
+create table if not exists public.rubros (
+  id        uuid primary key default gen_random_uuid(),
+  nombre    text not null check (trim(nombre) <> ''),
+  padre_id  uuid references public.rubros(id) on delete restrict,   -- null = rubro; con padre = subrubro
+  orden     int  not null default 0,
+  activo    boolean not null default true,
+  creado_at timestamptz not null default now()
+);
+-- Sin nombres repetidos entre hermanos (sin importar mayúsculas).
+create unique index if not exists rubros_nombre_idx
+  on public.rubros (coalesce(padre_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(nombre));
+create index if not exists rubros_padre_idx on public.rubros (padre_id, orden);
+
+-- Un solo nivel: el padre tiene que ser un rubro (no un subrubro) y un rubro con subrubros no puede pasar a ser subrubro.
+create or replace function public.rubros_un_nivel() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.padre_id is not null then
+    if new.padre_id = new.id then raise exception 'Un rubro no puede ser subrubro de sí mismo.'; end if;
+    if exists (select 1 from public.rubros where id = new.padre_id and padre_id is not null) then
+      raise exception 'Un subrubro no puede tener subrubros (hay un solo nivel).';
+    end if;
+    if exists (select 1 from public.rubros where padre_id = new.id) then
+      raise exception 'Un rubro que tiene subrubros no puede pasar a ser subrubro.';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists rubros_un_nivel on public.rubros;
+create trigger rubros_un_nivel before insert or update of padre_id on public.rubros
+  for each row execute function public.rubros_un_nivel();
+
+-- Rubros de arranque (los de las categorías fijas de antes). Sólo si todavía no hay ninguno.
+insert into public.rubros (nombre, orden)
+select v.nombre, v.orden
+  from (values ('Bebidas', 1), ('Alimentos', 2), ('Pelotas', 3), ('Paletas', 4), ('Alquiler', 5), ('Otros', 6)) v(nombre, orden)
+ where not exists (select 1 from public.rubros);
+
+-- "Bebidas › Aguas" (o sólo "Bebidas" si es un rubro).
+create or replace function public.rubro_ruta(p_id uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce(p.nombre || ' › ', '') || r.nombre
+    from public.rubros r left join public.rubros p on p.id = r.padre_id
+   where r.id = p_id
+$$;
+
 create table if not exists public.productos (
   id             uuid primary key default gen_random_uuid(),
   nombre         text not null,
-  categoria      text not null default 'otros'
-                 check (categoria in ('bebidas', 'alimentos', 'pelotas', 'paletas', 'alquiler', 'otros')),
   precio         int  not null default 0 check (precio >= 0),
   controla_stock boolean not null default true,   -- false para alquileres y servicios
   stock          int  not null default 0,
@@ -1379,6 +1435,35 @@ create table if not exists public.productos (
 );
 -- Precio de costo (lo que le cuesta al club cada unidad). Vacío = sin dato. Sólo lo ven los socios.
 alter table public.productos add column if not exists costo int check (costo >= 0);
+-- Rubro o subrubro del producto, y los datos con los que se arma el nombre:
+-- "Artículo Marca Tamaño unidad" (ej. "Agua sin gas Villavicencio 500 ml"). El nombre se puede editar a mano.
+alter table public.productos add column if not exists rubro_id uuid references public.rubros(id) on delete restrict;
+alter table public.productos add column if not exists articulo text not null default '';   -- genérico, ej. "Agua sin gas"
+alter table public.productos add column if not exists marca text not null default '';
+alter table public.productos add column if not exists tamano numeric check (tamano > 0);
+alter table public.productos add column if not exists unidad text check (unidad in ('unidades', 'ml', 'l', 'g', 'kg'));
+alter table public.productos add column if not exists codigo_barras text unique;            -- opcional, para el lector
+create index if not exists productos_rubro_idx on public.productos (rubro_id);
+
+-- Migración desde las categorías fijas (bebidas, alimentos, ...): cada categoría pasa a ser un rubro.
+-- Sólo corre si todavía existe la columna vieja; no deja registros en Cambios.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'productos' and column_name = 'categoria') then
+    insert into public.rubros (nombre, orden)
+    select initcap(c.categoria), (select coalesce(max(orden), 0) from public.rubros where padre_id is null) + row_number() over (order by c.categoria)
+      from (select distinct categoria from public.productos) c
+     where not exists (select 1 from public.rubros r where r.padre_id is null and lower(r.nombre) = lower(c.categoria));
+    alter table public.productos disable trigger user;
+    update public.productos p set rubro_id = r.id
+      from public.rubros r
+     where r.padre_id is null and lower(r.nombre) = lower(p.categoria) and p.rubro_id is null;
+    update public.productos set articulo = nombre where articulo = '';
+    alter table public.productos enable trigger user;
+    alter table public.productos drop column categoria;
+  end if;
+end $$;
 
 create table if not exists public.ventas (
   id          uuid primary key default gen_random_uuid(),
@@ -1428,18 +1513,18 @@ create table if not exists public.movimientos_stock (
 create index if not exists movimientos_producto_idx on public.movimientos_stock (producto_id, creado_at desc);
 
 -- Seguridad: sólo socios
-grant select, insert, update, delete on public.productos, public.ventas, public.venta_items, public.movimientos_stock to authenticated;
-revoke all on public.productos, public.ventas, public.venta_items, public.movimientos_stock from anon;
+grant select, insert, update, delete on public.rubros, public.productos, public.ventas, public.venta_items, public.movimientos_stock to authenticated;
+revoke all on public.rubros, public.productos, public.ventas, public.venta_items, public.movimientos_stock from anon;
 do $$
 declare t text;
 begin
-  foreach t in array array['productos','ventas','venta_items','movimientos_stock'] loop
+  foreach t in array array['rubros','productos','ventas','venta_items','movimientos_stock'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists socios_todo on public.%I', t);
     execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
   end loop;
   -- Registro de cambios
-  foreach t in array array['productos','ventas','movimientos_stock'] loop
+  foreach t in array array['rubros','productos','ventas','movimientos_stock'] loop
     execute format('drop trigger if exists registrar_cambio on public.%I', t);
     execute format('create trigger registrar_cambio after insert or update or delete on public.%I
                     for each row execute function public.registrar_cambio()', t);
@@ -1452,11 +1537,108 @@ begin
   perform exigir_admin();
   -- Los empleados ven el producto sin el precio de costo.
   return coalesce((select json_agg(case when es_socio() then to_jsonb(p) else to_jsonb(p) - 'costo' end
-                                   order by p.activo desc, p.categoria, p.nombre)
+                                   order by p.activo desc, p.nombre)
                      from public.productos p), '[]');
 end $$;
 
--- Alta o edición. p = {id?, nombre, categoria, precio, controla_stock, stock_minimo, activo, stock_inicial?}
+-- Rubros y subrubros (también los inactivos), en orden. Los ven los empleados para filtrar al vender.
+-- productos = cuántos productos activos tiene directamente.
+create or replace function public.admin_rubros() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((
+    select json_agg(json_build_object('id', r.id, 'nombre', r.nombre, 'padre_id', r.padre_id, 'orden', r.orden,
+                                      'activo', r.activo,
+                                      'productos', (select count(*) from public.productos p where p.rubro_id = r.id and p.activo))
+                    order by coalesce(p.orden, r.orden), coalesce(p.nombre, r.nombre), r.padre_id nulls first, r.orden, r.nombre)
+      from public.rubros r left join public.rubros p on p.id = r.padre_id), '[]');
+end $$;
+
+-- Alta o edición de un rubro o subrubro (sólo socios). p = {id?, nombre, padre_id? (sólo al crear), activo?}
+-- No se borran: se desactivan. Desactivar un rubro desactiva también sus subrubros.
+create or replace function public.admin_guardar_rubro(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_id uuid := nullif(p ->> 'id', '')::uuid;
+  v_nombre text := regexp_replace(trim(coalesce(p ->> 'nombre', '')), '\s+', ' ', 'g');
+  v_padre uuid;
+  v_activo boolean;
+  r public.rubros;
+begin
+  if v_nombre = '' then raise exception 'Poné un nombre.'; end if;
+  if length(v_nombre) > 40 then raise exception 'El nombre puede tener hasta 40 letras.'; end if;
+  if v_id is null then
+    v_padre := nullif(p ->> 'padre_id', '')::uuid;
+    if v_padre is not null and not exists (select 1 from public.rubros where id = v_padre and padre_id is null) then
+      raise exception 'Elegí un rubro para el subrubro.';
+    end if;
+  else
+    select * into r from public.rubros where id = v_id;
+    if not found then raise exception 'No encontramos ese rubro.'; end if;
+    v_padre := r.padre_id;
+  end if;
+  if exists (select 1 from public.rubros where padre_id is not distinct from v_padre and lower(nombre) = lower(v_nombre)
+                                             and id is distinct from v_id) then
+    raise exception 'Ya hay un % que se llama "%".', case when v_padre is null then 'rubro' else 'subrubro en ese rubro' end, v_nombre;
+  end if;
+
+  if v_id is null then
+    insert into public.rubros (nombre, padre_id, orden)
+    values (v_nombre, v_padre, (select coalesce(max(orden), 0) + 1 from public.rubros where padre_id is not distinct from v_padre))
+    returning id into v_id;
+  else
+    v_activo := coalesce((p ->> 'activo')::boolean, r.activo);
+    if v_activo and not r.activo and v_padre is not null
+       and not (select activo from public.rubros where id = v_padre) then
+      raise exception 'Primero activá el rubro %.', (select nombre from public.rubros where id = v_padre);
+    end if;
+    update public.rubros set nombre = v_nombre, activo = v_activo
+     where id = v_id and (nombre, activo) is distinct from (v_nombre, v_activo);
+    if not v_activo then
+      update public.rubros set activo = false where padre_id = v_id and activo;
+    end if;
+  end if;
+  return v_id;
+end $$;
+
+-- Sube (p_direccion = -1) o baja (+1) un rubro entre sus hermanos (sólo socios).
+create or replace function public.admin_mover_rubro(p_id uuid, p_direccion int) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_padre uuid;
+  v_ids uuid[];
+  v_pos int;
+  v_otro int;
+begin
+  select padre_id into v_padre from public.rubros where id = p_id;
+  if not found then raise exception 'No encontramos ese rubro.'; end if;
+  select array_agg(id order by orden, nombre) into v_ids from public.rubros where padre_id is not distinct from v_padre;
+  v_pos := array_position(v_ids, p_id);
+  v_otro := v_pos + sign(coalesce(p_direccion, 0))::int;
+  if v_otro < 1 or v_otro > array_length(v_ids, 1) or v_otro = v_pos then return; end if;
+  v_ids[v_pos] := v_ids[v_otro];
+  v_ids[v_otro] := p_id;
+  -- Reordena 1, 2, 3... tocando sólo los que cambian (así Cambios muestra sólo lo que se movió).
+  update public.rubros r set orden = x.n
+    from unnest(v_ids) with ordinality x(id, n)
+   where r.id = x.id and r.orden <> x.n;
+end $$;
+
+-- Arma el nombre "Artículo Marca Tamaño unidad" (ej. "Agua sin gas Villavicencio 500 ml"; 1.5 → "1,5").
+create or replace function public.producto_nombre(p_articulo text, p_marca text, p_tamano numeric, p_unidad text) returns text
+language sql immutable as $$
+  select nullif(regexp_replace(trim(concat_ws(' ', nullif(trim(p_articulo), ''), nullif(trim(p_marca), ''),
+                case when p_tamano is not null then replace(trim_scale(p_tamano)::text, '.', ',') ||
+                     coalesce(' ' || nullif(p_unidad, ''), '') end)), '\s+', ' ', 'g'), '')
+$$;
+
+-- Alta o edición (sólo socios).
+-- p = {id?, nombre?, articulo?, marca?, tamano?, unidad?, codigo_barras?, rubro_id, precio, costo?,
+--      controla_stock, stock_minimo, activo, stock_inicial?}
+-- Sin nombre, se arma con artículo, marca, tamaño y unidad.
 -- El stock no se edita acá: se mueve con admin_mover_stock (así queda registrado).
 create or replace function public.admin_guardar_producto(p jsonb) returns uuid
 language plpgsql security definer set search_path = public as $$
@@ -1464,13 +1646,33 @@ declare
   v_email text := exigir_socio();
   v_id uuid := nullif(p ->> 'id', '')::uuid;
   v_inicial int := coalesce(nullif(p ->> 'stock_inicial', '')::int, 0);
+  v_rubro uuid := nullif(p ->> 'rubro_id', '')::uuid;
+  v_articulo text := trim(coalesce(p ->> 'articulo', ''));
+  v_marca text := trim(coalesce(p ->> 'marca', ''));
+  v_tamano numeric := nullif(replace(trim(coalesce(p ->> 'tamano', '')), ',', '.'), '')::numeric;
+  v_unidad text := nullif(trim(coalesce(p ->> 'unidad', '')), '');
+  v_codigo text := nullif(regexp_replace(coalesce(p ->> 'codigo_barras', ''), '\s', '', 'g'), '');
+  v_nombre text;
+  v_otro text;
 begin
-  if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre.'; end if;
+  if v_tamano is not null and v_tamano <= 0 then raise exception 'El tamaño tiene que ser mayor a 0.'; end if;
+  if v_unidad is not null and v_unidad not in ('unidades', 'ml', 'l', 'g', 'kg') then raise exception 'Unidad inválida.'; end if;
+  if v_tamano is not null and v_unidad is null then raise exception 'Elegí la unidad del tamaño (ml, l, g, kg o unidades).'; end if;
+  v_nombre := coalesce(nullif(regexp_replace(trim(coalesce(p ->> 'nombre', '')), '\s+', ' ', 'g'), ''),
+                       producto_nombre(v_articulo, v_marca, v_tamano, v_unidad));
+  if v_nombre is null then raise exception 'Poné un nombre o el artículo.'; end if;
   if coalesce((p ->> 'precio')::int, -1) < 0 then raise exception 'Poné un precio (0 o más).'; end if;
   if coalesce(nullif(p ->> 'costo', '')::int, 0) < 0 then raise exception 'El costo no puede ser negativo.'; end if;
+  if v_rubro is null then raise exception 'Elegí el rubro.'; end if;
+  if not exists (select 1 from public.rubros where id = v_rubro) then raise exception 'Ese rubro no existe. Actualizá la página.'; end if;
+  if v_codigo is not null then
+    select nombre into v_otro from public.productos where codigo_barras = v_codigo and id is distinct from v_id;
+    if found then raise exception 'El código de barras % ya es de "%".', v_codigo, v_otro; end if;
+  end if;
   if v_id is null then
-    insert into public.productos (nombre, categoria, precio, costo, controla_stock, stock_minimo, activo)
-    values (trim(p ->> 'nombre'), coalesce(p ->> 'categoria', 'otros'), (p ->> 'precio')::int,
+    insert into public.productos (nombre, rubro_id, articulo, marca, tamano, unidad, codigo_barras, precio, costo,
+                                  controla_stock, stock_minimo, activo)
+    values (v_nombre, v_rubro, v_articulo, v_marca, v_tamano, v_unidad, v_codigo, (p ->> 'precio')::int,
             nullif(p ->> 'costo', '')::int,
             coalesce((p ->> 'controla_stock')::boolean, true), coalesce(nullif(p ->> 'stock_minimo', '')::int, 0),
             coalesce((p ->> 'activo')::boolean, true))
@@ -1480,12 +1682,18 @@ begin
     end if;
   else
     update public.productos set
-      nombre = trim(p ->> 'nombre'), categoria = coalesce(p ->> 'categoria', categoria), precio = (p ->> 'precio')::int,
+      nombre = v_nombre, rubro_id = v_rubro, precio = (p ->> 'precio')::int,
+      articulo = case when p ? 'articulo' then v_articulo else articulo end,
+      marca = case when p ? 'marca' then v_marca else marca end,
+      tamano = case when p ? 'tamano' then v_tamano else tamano end,
+      unidad = case when p ? 'unidad' then v_unidad else unidad end,
+      codigo_barras = case when p ? 'codigo_barras' then v_codigo else codigo_barras end,
       costo = case when p ? 'costo' then nullif(p ->> 'costo', '')::int else costo end,
       controla_stock = coalesce((p ->> 'controla_stock')::boolean, controla_stock),
       stock_minimo = coalesce(nullif(p ->> 'stock_minimo', '')::int, stock_minimo),
       activo = coalesce((p ->> 'activo')::boolean, activo)
     where id = v_id;
+    if not found then raise exception 'No encontramos ese producto.'; end if;
   end if;
   return v_id;
 end $$;
@@ -1544,14 +1752,15 @@ begin
     if v_prod.controla_stock and v_prod.stock < v_cant then
       raise exception 'No alcanza el stock de % (quedan %).', v_prod.nombre, v_prod.stock;
     end if;
-    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'categoria', v_prod.categoria,
+    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'rubro_id', v_prod.rubro_id,
+                                               'rubro_padre', (select padre_id from public.rubros where id = v_prod.rubro_id),
                                                'cantidad', v_cant, 'precio', v_precio);
   end loop;
 
   -- 2) Cupón: cuánto se descuenta en cada línea.
   if v_cod is not null then
     select * into v_cupon from cupon_controlar(v_cod, 'ventas', normalizar_celular(p_celular));
-    v_descs := cupon_descuento_lineas(v_cupon.tipo, v_cupon.valor, v_cupon.tope, v_cupon.categoria, v_cupon.producto_id, v_lineas);
+    v_descs := cupon_descuento_lineas(v_cupon.tipo, v_cupon.valor, v_cupon.tope, v_cupon.rubro_id, v_cupon.producto_id, v_lineas);
   end if;
 
   insert into public.ventas (vendido_por, metodo, total, nota, cupon) values (v_email, p_metodo, 0, coalesce(trim(p_nota), ''), v_cod)
@@ -1644,10 +1853,17 @@ begin
       -- Por persona sólo el efectivo; las transferencias van a la cuenta del club.
       'por_socio',  coalesce((select json_agg(json_build_object('socio', vendido_por, 'total', t) order by t desc)
                                 from (select vendido_por, sum(total) t from v where metodo = 'efectivo' group by vendido_por) x), '[]'),
-      'por_categoria', coalesce((select json_agg(json_build_object('categoria', categoria, 'total', t) order by t desc) from (
-                                  select coalesce(p.categoria, 'otros') categoria, sum(i.subtotal) t
-                                    from v join public.venta_items i on i.venta_id = v.id
-                                    left join public.productos p on p.id = i.producto_id group by 1) x), '[]'),
+      -- Por rubro y subrubro (subrubro vacío = productos cargados directo en el rubro).
+      'por_rubro', coalesce((select json_agg(json_build_object('rubro', rubro, 'subrubro', subrubro, 'total', t)
+                                             order by orden_rubro, rubro, subrubro nulls first) from (
+                              select coalesce(pa.nombre, r.nombre, 'Sin rubro') rubro,
+                                     case when pa.id is not null then r.nombre end subrubro,
+                                     min(coalesce(pa.orden, r.orden, 999999)) orden_rubro, sum(i.subtotal) t
+                                from v join public.venta_items i on i.venta_id = v.id
+                                left join public.productos p on p.id = i.producto_id
+                                left join public.rubros r on r.id = p.rubro_id
+                                left join public.rubros pa on pa.id = r.padre_id
+                               group by 1, 2) x), '[]'),
       'top',        coalesce((select json_agg(json_build_object('nombre', nombre, 'cantidad', c, 'total', t) order by c desc) from (
                                   select i.nombre, sum(i.cantidad) c, sum(i.subtotal) t
                                     from v join public.venta_items i on i.venta_id = v.id
@@ -1666,10 +1882,13 @@ begin
 end $$;
 
 grant execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_rubros(), public.admin_guardar_rubro(jsonb), public.admin_mover_rubro(uuid, int),
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text, text, text),
   public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
   public.admin_resumen_ventas(int, int) to authenticated;
 revoke execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_rubros(), public.admin_guardar_rubro(jsonb), public.admin_mover_rubro(uuid, int),
+  public.rubro_ruta(uuid),
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text, text, text),
   public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
   public.admin_resumen_ventas(int, int) from public, anon;
@@ -3589,7 +3808,6 @@ create table if not exists public.cupones (
   valor          int  not null default 0 check (valor >= 0),     -- % (1 a 100) · $ · unidades gratis (artículo)
   tope           int  check (tope > 0),                          -- porcentaje: descuento máximo en $ (vacío = sin tope)
   aplica_a       text not null default 'ambos' check (aplica_a in ('turnos', 'ventas', 'ambos')),
-  categoria      text,                                           -- ventas: sólo esta categoría de productos (vacío = todas)
   producto_id    uuid references public.productos(id) on delete set null, -- artículo: este producto
   usos_max       int  check (usos_max > 0),                      -- usos en total entre todos (vacío = sin límite)
   limite_persona int  check (limite_persona > 0),                -- veces por persona en el período (vacío = sin límite)
@@ -3605,6 +3823,26 @@ create table if not exists public.cupones (
     (tipo = 'porcentaje' and valor between 1 and 100) or (tipo = 'monto' and valor > 0)
     or (tipo = 'articulo' and valor > 0) or tipo = 'turno')
 );
+-- Ventas: sólo productos de este rubro (y sus subrubros) o de este subrubro. Vacío = todos.
+alter table public.cupones add column if not exists rubro_id uuid references public.rubros(id) on delete set null;
+
+-- Migración desde la categoría fija vieja (texto) al rubro del mismo nombre. Sólo corre si existe la columna vieja.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'public' and table_name = 'cupones' and column_name = 'categoria') then
+    insert into public.rubros (nombre, orden)
+    select initcap(c.categoria), (select coalesce(max(orden), 0) from public.rubros where padre_id is null) + row_number() over (order by c.categoria)
+      from (select distinct categoria from public.cupones where categoria is not null) c
+     where not exists (select 1 from public.rubros r where r.padre_id is null and lower(r.nombre) = lower(c.categoria));
+    alter table public.cupones disable trigger user;
+    update public.cupones c set rubro_id = r.id
+      from public.rubros r
+     where r.padre_id is null and lower(r.nombre) = lower(c.categoria) and c.rubro_id is null;
+    alter table public.cupones enable trigger user;
+    alter table public.cupones drop column categoria;
+  end if;
+end $$;
 
 create table if not exists public.cupon_codigos (
   codigo    text primary key check (codigo ~ '^[A-Z0-9-]{3,30}$'),
@@ -3743,21 +3981,24 @@ language sql immutable as $$
     else 0 end))
 $$;
 
--- Líneas de una venta que coinciden con el producto o la categoría del cupón (i = posición, desde 1).
-create or replace function public.cupon_lineas(p_lineas jsonb, p_categoria text, p_producto uuid)
+-- Líneas de una venta que coinciden con el producto o el rubro del cupón (i = posición, desde 1).
+-- Un cupón de un rubro vale también para los productos de sus subrubros.
+drop function if exists public.cupon_lineas(jsonb, text, uuid);
+create or replace function public.cupon_lineas(p_lineas jsonb, p_rubro uuid, p_producto uuid)
 returns table (i int, precio int, cantidad int)
 language sql immutable as $$
   select e.i::int, (e.v ->> 'precio')::int, (e.v ->> 'cantidad')::int
     from jsonb_array_elements(p_lineas) with ordinality e(v, i)
    where (p_producto is null or (e.v ->> 'producto_id')::uuid = p_producto)
-     and (p_categoria is null or e.v ->> 'categoria' = p_categoria)
+     and (p_rubro is null or e.v ->> 'rubro_id' = p_rubro::text or e.v ->> 'rubro_padre' = p_rubro::text)
 $$;
 
--- Descuento de cada línea de una venta. p_lineas = [{producto_id, categoria, cantidad, precio}]
+-- Descuento de cada línea de una venta. p_lineas = [{producto_id, rubro_id, rubro_padre, cantidad, precio}]
 -- Devuelve un array con el descuento de cada línea, en el mismo orden.
 --   artículo: las unidades gratis van a las más baratas que coincidan.
 --   porcentaje / monto: sobre las líneas que coinciden, repartido en proporción a cada subtotal.
-create or replace function public.cupon_descuento_lineas(p_tipo text, p_valor int, p_tope int, p_categoria text,
+drop function if exists public.cupon_descuento_lineas(text, int, int, text, uuid, jsonb);
+create or replace function public.cupon_descuento_lineas(p_tipo text, p_valor int, p_tope int, p_rubro uuid,
                                                          p_producto uuid, p_lineas jsonb) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -3771,25 +4012,25 @@ declare
 begin
   if p_tipo = 'articulo' then
     v_resto := greatest(p_valor, 1);
-    for l in select * from cupon_lineas(p_lineas, p_categoria, p_producto) x where x.precio > 0 order by x.precio, x.i loop
+    for l in select * from cupon_lineas(p_lineas, p_rubro, p_producto) x where x.precio > 0 order by x.precio, x.i loop
       exit when v_resto = 0;
       v_unid := least(v_resto, l.cantidad);
       v_desc[l.i] := v_unid * l.precio;
       v_resto := v_resto - v_unid;
     end loop;
   elsif p_tipo in ('porcentaje', 'monto') then
-    select coalesce(sum(x.cantidad * x.precio), 0) into v_base from cupon_lineas(p_lineas, p_categoria, p_producto) x;
+    select coalesce(sum(x.cantidad * x.precio), 0) into v_base from cupon_lineas(p_lineas, p_rubro, p_producto) x;
     if v_base > 0 then
       v_total := case when p_tipo = 'porcentaje'
                       then least(round(v_base * p_valor / 100.0)::int, coalesce(p_tope, v_base))
                       else least(p_valor, v_base) end;
       v_resto := v_total;
-      for l in select * from cupon_lineas(p_lineas, p_categoria, p_producto) x order by x.i loop
+      for l in select * from cupon_lineas(p_lineas, p_rubro, p_producto) x order by x.i loop
         v_desc[l.i] := floor(v_total::numeric * l.cantidad * l.precio / v_base);
         v_resto := v_resto - v_desc[l.i];
       end loop;
       -- Lo que quedó por redondeo, a las primeras líneas que tengan lugar.
-      for l in select * from cupon_lineas(p_lineas, p_categoria, p_producto) x order by x.i loop
+      for l in select * from cupon_lineas(p_lineas, p_rubro, p_producto) x order by x.i loop
         exit when v_resto = 0;
         v_unid := least(v_resto, l.cantidad * l.precio - v_desc[l.i]);
         v_desc[l.i] := v_desc[l.i] + v_unid;
@@ -3801,8 +4042,8 @@ begin
   if (select coalesce(sum(x), 0) from unnest(v_desc) x) = 0 then
     if p_tipo = 'articulo' and p_producto is not null then
       raise exception 'Este cupón es para %: agregalo a la venta.', (select nombre from public.productos where id = p_producto);
-    elsif p_categoria is not null then
-      raise exception 'Este cupón es sólo para productos de la categoría %: agregá alguno a la venta.', p_categoria;
+    elsif p_rubro is not null then
+      raise exception 'Este cupón es sólo para productos de %: agregá alguno a la venta.', rubro_ruta(p_rubro);
     end if;
     raise exception 'El cupón no descuenta nada en esta venta.';
   end if;
@@ -3856,11 +4097,12 @@ begin
   for v_item in select * from jsonb_array_elements(p_items) loop
     select * into v_prod from public.productos where id = (v_item ->> 'producto_id')::uuid;
     if not found then raise exception 'Un producto ya no existe. Actualizá la página.'; end if;
-    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'categoria', v_prod.categoria,
+    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'rubro_id', v_prod.rubro_id,
+                  'rubro_padre', (select padre_id from public.rubros where id = v_prod.rubro_id),
                   'cantidad', (v_item ->> 'cantidad')::int,
                   'precio', coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio));
   end loop;
-  v_descs := cupon_descuento_lineas(c.tipo, c.valor, c.tope, c.categoria, c.producto_id, v_lineas);
+  v_descs := cupon_descuento_lineas(c.tipo, c.valor, c.tope, c.rubro_id, c.producto_id, v_lineas);
   return json_build_object('nombre', c.nombre, 'para', c.para, 'limite_persona', c.limite_persona,
                            'descuento', (select sum(x::int) from jsonb_array_elements_text(v_descs) x), 'lineas', v_descs);
 end $$;
@@ -3913,7 +4155,7 @@ begin
   return coalesce((
     select json_agg(json_build_object(
              'id', c.id, 'nombre', c.nombre, 'tipo', c.tipo, 'valor', c.valor, 'tope', c.tope,
-             'aplica_a', c.aplica_a, 'categoria', c.categoria, 'periodo', c.periodo, 'limite_persona', c.limite_persona,
+             'aplica_a', c.aplica_a, 'rubro', rubro_ruta(c.rubro_id), 'periodo', c.periodo, 'limite_persona', c.limite_persona,
              'codigo', (select min(codigo) from public.cupon_codigos where cupon_id = c.id),
              'usados', u.n,
              'quedan', case when c.limite_persona is null then null else greatest(c.limite_persona - u.n, 0) end)
@@ -3935,6 +4177,7 @@ begin
   return coalesce((
     select json_agg(to_jsonb(c) || jsonb_build_object(
              'producto', (select nombre from public.productos where id = c.producto_id),
+             'rubro', rubro_ruta(c.rubro_id),
              'codigo', case when not c.codigos_unicos then (select min(codigo) from public.cupon_codigos where cupon_id = c.id) end,
              'codigos', k.total, 'codigos_usados', k.usados,
              'usos', u.n, 'descontado', u.total,
@@ -3979,7 +4222,7 @@ begin
 end $$;
 
 -- Alta o edición de un cupón (sólo socios).
--- p = {id?, nombre, para, tipo, valor, tope?, aplica_a, categoria?, producto_id?, usos_max?, limite_persona?, periodo,
+-- p = {id?, nombre, para, tipo, valor, tope?, aplica_a, rubro_id?, producto_id?, usos_max?, limite_persona?, periodo,
 --      desde?, vence?, activo, codigos_unicos, codigo (si es un código para todos) | cantidad + prefijo (si son únicos)}
 -- Los códigos no se cambian al editar: se agregan más con admin_cupon_agregar_codigos.
 create or replace function public.admin_guardar_cupon(p jsonb) returns uuid
@@ -3996,7 +4239,7 @@ declare
   v_cant int := coalesce(nullif(p ->> 'cantidad', '')::int, 0);
   v_desde date := nullif(p ->> 'desde', '')::date;
   v_vence date := nullif(p ->> 'vence', '')::date;
-  v_cat text := nullif(p ->> 'categoria', '');
+  v_cat uuid := nullif(p ->> 'rubro_id', '')::uuid;
   v_prod uuid := nullif(p ->> 'producto_id', '')::uuid;
 begin
   if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre (ej. "Verano 20 %%").'; end if;
@@ -4005,12 +4248,15 @@ begin
   if v_tipo = 'monto' and v_valor <= 0 then raise exception 'Poné el monto a descontar.'; end if;
   if v_tipo = 'articulo' then
     v_valor := greatest(v_valor, 1);
-    if v_prod is null and v_cat is null then raise exception 'Elegí el producto o la categoría que se regala.'; end if;
+    if v_prod is null and v_cat is null then raise exception 'Elegí el producto o el rubro que se regala.'; end if;
   end if;
   if v_tipo = 'turno' then v_aplica := 'turnos'; v_valor := 0; v_cat := null; v_prod := null; end if;
   if v_tipo = 'articulo' then v_aplica := 'ventas'; end if;
   if v_tipo in ('porcentaje', 'monto') then v_prod := null; end if;
   if v_aplica = 'turnos' then v_cat := null; end if;
+  if v_cat is not null and not exists (select 1 from public.rubros where id = v_cat) then
+    raise exception 'Ese rubro no existe. Actualizá la página.';
+  end if;
   if v_desde is not null and v_vence is not null and v_vence < v_desde then
     raise exception 'La fecha de vencimiento es anterior a la de inicio.';
   end if;
@@ -4030,7 +4276,7 @@ begin
         raise exception 'Ya existe un cupón con el código %.', v_cod;
       end if;
     end if;
-    insert into public.cupones (nombre, para, tipo, valor, tope, aplica_a, categoria, producto_id, usos_max,
+    insert into public.cupones (nombre, para, tipo, valor, tope, aplica_a, rubro_id, producto_id, usos_max,
                                 limite_persona, periodo, desde, vence, codigos_unicos, prefijo, activo, creado_por)
     values (trim(p ->> 'nombre'), coalesce(nullif(p ->> 'para', ''), 'clientes'), v_tipo, v_valor,
             nullif(p ->> 'tope', '')::int, v_aplica, v_cat, v_prod,
@@ -4044,7 +4290,7 @@ begin
   else
     update public.cupones set
       nombre = trim(p ->> 'nombre'), para = coalesce(nullif(p ->> 'para', ''), para), tipo = v_tipo, valor = v_valor,
-      tope = nullif(p ->> 'tope', '')::int, aplica_a = v_aplica, categoria = v_cat, producto_id = v_prod,
+      tope = nullif(p ->> 'tope', '')::int, aplica_a = v_aplica, rubro_id = v_cat, producto_id = v_prod,
       usos_max = case when codigos_unicos then null else nullif(p ->> 'usos_max', '')::int end,
       limite_persona = nullif(p ->> 'limite_persona', '')::int, periodo = coalesce(nullif(p ->> 'periodo', ''), periodo),
       desde = v_desde, vence = v_vence, activo = coalesce((p ->> 'activo')::boolean, activo)
@@ -4115,7 +4361,7 @@ revoke execute on function public.admin_ver_cupon(text, text, int, jsonb), publi
   from public, anon;
 -- Funciones internas: sólo las usan las de arriba.
 revoke execute on function public.cupon_controlar(text, text, text, boolean), public.cupon_registrar_uso(uuid, text, text, int, uuid, uuid),
-  public.cupon_generar_codigos(uuid, text, int), public.cupon_descuento_lineas(text, int, int, text, uuid, jsonb),
+  public.cupon_generar_codigos(uuid, text, int), public.cupon_descuento_lineas(text, int, int, uuid, uuid, jsonb),
   public.cupon_persona(text, text), public.cupon_uso_vale(timestamptz, uuid, uuid)
   from public, anon, authenticated;
 
