@@ -270,6 +270,19 @@ Un Google Sheet que baja solo (todas las mañanas o con un botón) los números 
 
 La web se puede **instalar como app** (PWA): ícono en la pantalla de inicio, se abre a pantalla completa con los colores del club.
 
+### Pantalla de entrada animada (splash)
+
+Al abrir la web (o la app instalada) aparece un instante el **fondo azul cancha con la pelota que cae, rebota dos veces y se agranda**, y debajo *VILLARS PADEL CLUB*; después se desvanece y se ve la página, que ya cargó por debajo. Dura 1,2 s y **tocar la pantalla la saltea**.
+
+- Se ve **una sola vez por sesión** (pestaña o app abierta), en la primera carga; no en cada cambio de página.
+- **No aparece** si se entra directo por un link compartido (`/reserva/…`, `/partidos/…`).
+- Con *Reducir movimiento* activado en el teléfono: sólo el logo quieto 0,4 s y un fundido.
+- Durante la animación la barra de estado / del navegador queda azul; al terminar vuelve a `#03102E`. En Android la pantalla nativa de la app ya es azul (`background_color` en `app/manifest.ts`) y en iPhone hay imágenes de inicio (`public/inicio/`), así empalman sin salto de color.
+
+**Dónde se ajusta o se desactiva:** `components/Entrada.tsx`, arriba de todo: `DURACION_MS` (duración total; las etapas son proporcionales), `DURACION_QUIETA_MS` (con reducir movimiento) y `ENTRADA_ACTIVA = false` para apagarla. Ahí también están los colores y las rutas donde no se muestra. Las imágenes de inicio del iPhone se regeneran (si cambia el diseño o se agrega un tamaño en `IPHONES`, en `app/layout.tsx`) con la web corriendo: `node scripts/pantallas-inicio.mjs http://localhost:3000` (usa Playwright con Chromium).
+
+**Para volver a verla** (se guarda en `sessionStorage`, clave `vpc-entrada`): cerrar la pestaña y abrir la web en una nueva; en la app instalada, cerrarla del todo (deslizarla en el selector de apps) y volver a abrirla. Si no: iPhone → *Ajustes → Apps → Safari → Avanzado → Datos de sitios web* → borrar el del club; Android → Chrome → candado de la barra de direcciones → *Configuración del sitio → Borrar datos*. En la computadora: herramientas de desarrollo (F12) → *Application/Almacenamiento → Session Storage* → borrar `vpc-entrada` y recargar.
+
 **Notificaciones (socios y empleados, los dos perfiles reciben lo mismo):** llega un aviso a todos los dispositivos activados con cada novedad de una reserva (de cliente, turno fijo o partido), con nombre, día y horario. Al tocarlo se abre el panel en ese día con la reserva resaltada.
 
 | Novedad | Aviso (ejemplo) |
@@ -340,6 +353,8 @@ lib/admin.ts                   ← funciones comunes del panel
 app/ingresar/page.tsx          ← ingreso de clientes
 app/mis-reservas/page.tsx      ← historial del cliente
 components/Ingreso.tsx         ← formulario de ingreso (Google / email)
+components/Entrada.tsx         ← pantalla de entrada animada (duración, activarla o no)
+scripts/pantallas-inicio.mjs   ← genera las imágenes de inicio del iPhone (public/inicio/)
 components/MenuUsuario.tsx     ← botón "Ingresar" / "Hola, …" de arriba
 lib/sesion.ts                  ← sesión del usuario
 app/admin/estadisticas/        ← sección Estadísticas
@@ -483,6 +498,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 
 | Fecha | Decisión |
 |---|---|
+| 17/12/2026 | **Pantalla de entrada animada**: sólo CSS (transform y opacity) en `components/Entrada.tsx`, con el overlay en el HTML del layout y un script inline en el `<head>` que decide antes del primer pintado (sin destellos ni librerías). Una vez por sesión (`sessionStorage`), nunca en `/reserva/*` ni `/partidos/*`, no bloquea y se saltea tocando. `background_color`/`theme_color` del manifest en azul `#0060d0`; el `<meta theme-color>` pasa a azul durante la animación y vuelve a `#03102E`. Imágenes de inicio del iPhone sacadas del último cuadro de la animación. |
 | 17/12/2026 | **Caja y gastos**: ¿quién pagó? (efectivo de una caja, cuenta del club o **de su bolsillo**, que queda *a reintegrar*); **reintegros** desde la cuenta o el efectivo de una caja, con historial; los empleados cargan con su caja o de su bolsillo y ven sólo lo suyo (entran desde *Gastos*), los socios ven todo y son los únicos que anulan; **categorías de gastos editables** (tabla `categorias_gasto`, la clave no cambia así los gastos y costos fijos viejos la conservan); historial con filtros, buscador, total filtrado y CSV; pestaña **Balance** armada con `est_resultado` (nueva `est_balance`, sin repetir cálculos). Migración `20261217200000_caja_gastos.sql`. |
 | 17/12/2026 | **Cupón al costo para socios**: tipo `al_costo` y destinatario `socios` (en una migración nueva; la de cupones ya aplicada no se toca). Sólo lo aplica un socio para sí mismo (`exigir_socio` en la base). Precio = costo actual, nunca más que el de venta; productos sin costo o fuera de los rubros elegidos se rechazan nombrándolos. Topes opcionales de unidades y de $ pagados por socio y período. Se paga por transferencia o a la cuenta del socio (`ventas.metodo = 'cuenta_socio'`), nunca en efectivo. `costo_unit` = lo pagado para que la ganancia dé margen 0. Anular la venta anula el uso (queda en Cambios con un trigger de `cupon_usos` sólo para cambios). Vista *Consumos de socios* con CSV. Migración `20261217180000_cupon_al_costo.sql`. |
 | 17/12/2026 | **Carga por código de barras** en Ventas → Productos → 📷 Escanear (socios): cámara con `BarcodeDetector` y, donde no existe (iPhone), `@zxing/browser` cargado sólo al abrir la cámara; siempre un campo que sirve con lectoras USB/Bluetooth. Código nuevo → alta con stock y costo; código existente → ingreso de mercadería con cantidad, costo unitario o pack. El costo del producto es siempre el último y cada ingreso guarda su `costo_unit` (historial de costos). Si sube el costo se ofrece actualizar el precio con el margen anterior, nunca automático. Carga continua con resumen. En Vender, 📷 suma al carrito y la lectora funciona en el buscador. El código ya era único en la base. Migración `20261217150000_carga_por_codigo.sql`. |
