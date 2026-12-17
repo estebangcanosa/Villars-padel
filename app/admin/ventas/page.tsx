@@ -11,6 +11,7 @@ import Escaner, { prepararSonido, senalLectura } from "@/components/admin/Escane
 import CargaPorCodigo from "@/components/admin/CargaPorCodigo";
 import { buscarPorCodigo, limpiarCodigo, pareceCodigo } from "@/lib/lector";
 import { descargarCSV } from "@/lib/csv";
+import { motivoNoAlCosto, precioAlCosto, quedaDelTope, resumenAlCosto } from "@/lib/alCosto";
 import {
   armarNombre, filtrarProductos, ordenarRubros, posicionRubro, rubroDe, rutaRubro, textoTamano, UNIDADES,
   type Filtro, type ProductoVenta, type Rubro,
@@ -25,12 +26,20 @@ const margen = (precio: number, costo?: number | null) =>
   costo == null || !precio ? null : Math.round(((precio - costo) / precio) * 100);
 type Venta = {
   id: string; creado_at: string; vendido_por: string; metodo: string; total: number; nota: string;
-  anulada_at: string | null; anulada_por: string | null; descuento: number; cupon: string | null;
+  anulada_at: string | null; anulada_por: string | null; descuento: number; cupon: string | null; consumo_socio?: boolean;
   por_confirmar?: boolean; // sólo llega en true a los socios: transferencia de un empleado sin confirmar
   items: { nombre: string; cantidad: number; precio_unit: number; subtotal: number }[];
 };
 type Movimiento = { id: string; cantidad: number; motivo: string; quien: string; nota: string; creado_at: string; costo_unit: number | null };
 type Costo = { fecha: string; costo: number; origen: "ingreso" | "inicial" | "edicion"; cantidad: number | null; quien: string };
+
+// Cupón al costo vigente para el socio que usa el panel, con lo que ya consumió en el período.
+type CuponSocio = {
+  id: string; nombre: string; codigo: string; rubros: string[]; rubros_nombres: string | null; periodo: string;
+  tope_unidades: number | null; tope_monto: number | null; limite_persona: number | null; vence: string | null;
+  usos: number; unidades: number; monto: number;
+};
+const EN_PERIODO: Record<string, string> = { dia: "hoy", semana: "esta semana", mes: "este mes", total: "en total" };
 
 const MOTIVOS: Record<string, string> = { venta: "Venta", ingreso: "Ingreso", ajuste: "Ajuste", anulacion: "Venta anulada", inicial: "Stock inicial" };
 
@@ -157,6 +166,15 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   const [verCupon, setVerCupon] = useState(false);
   const [errorCupon, setErrorCupon] = useState("");
   const [celCupon, setCelCupon] = useState("");
+  // Consumo de socio al costo (sólo socios): con el cupón elegido, cada producto cuesta su costo.
+  const [cuponesSocio, setCuponesSocio] = useState<CuponSocio[] | null>(null);
+  const [alCosto, setAlCosto] = useState<CuponSocio | null>(null);
+  const [eligiendoCosto, setEligiendoCosto] = useState(false);
+  const cargarCuponesSocio = useCallback(() => {
+    if (!esSocio) return Promise.resolve([] as CuponSocio[]);
+    return rpc<CuponSocio[]>("mis_cupones_socio").then((l) => { setCuponesSocio(l); return l; }).catch(() => { setCuponesSocio([]); return [] as CuponSocio[]; });
+  }, [esSocio]);
+  useEffect(() => { cargarCuponesSocio(); }, [cargarCuponesSocio]);
 
   const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
   const [agregado, setAgregado] = useState("");
@@ -177,14 +195,36 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
 
   const lineas = Object.entries(carrito).filter(([, c]) => c > 0).map(([id, c]) => {
     const p = productos.find((x) => x.id === id)!;
-    const precio = precios[id] ?? p.precio;
+    const precio = alCosto ? precioAlCosto(p) ?? p.precio : precios[id] ?? p.precio;
     return { p, cantidad: c, precio, subtotal: c * precio };
   });
+  const consumo = alCosto ? resumenAlCosto(lineas) : null;
   const total = lineas.reduce((a, l) => a + l.subtotal, 0);
-  const items = lineas.map((l) => ({ producto_id: l.p.id, cantidad: l.cantidad, precio_unit: l.precio }));
+  // Al costo, la base usa el precio de lista y descuenta hasta el costo: no se manda precio.
+  const items = lineas.map((l) => (alCosto ? { producto_id: l.p.id, cantidad: l.cantidad } : { producto_id: l.p.id, cantidad: l.cantidad, precio_unit: l.precio }));
   const claveItems = JSON.stringify(items);
-  const descuento = cupon?.descuento ?? 0;
+  const descuento = alCosto ? 0 : cupon?.descuento ?? 0;
   const aCobrar = total - descuento;
+
+  // Por qué no se puede sumar este producto en el consumo al costo ("" = se puede).
+  const noAlCosto = (p: Producto) => (alCosto ? motivoNoAlCosto(p, alCosto.rubros, rubros) : "");
+
+  function entrarAlCosto(c: CuponSocio) {
+    setEligiendoCosto(false);
+    // Lo que ya estaba en la venta y no entra (sin costo o de otro rubro) se saca, avisando cuál.
+    const fuera = lineas.filter((l) => motivoNoAlCosto(l.p, c.rubros, rubros));
+    if (fuera.length) {
+      setCarrito((x) => { const n = { ...x }; fuera.forEach((l) => delete n[l.p.id]); return n; });
+      avisar(`Saqué de la venta lo que no se puede comprar al costo: ${fuera.map((l) => `${l.p.nombre} (${precioAlCosto(l.p) === null ? "sin costo cargado" : "otro rubro"})`).join(", ")}.`, "importante");
+    }
+    setPrecios({}); setCupon(null); setVerCupon(false); setErrorCupon(""); setMsj(""); setError("");
+    setAlCosto(c);
+  }
+  async function consumoDeSocio() {
+    const l = cuponesSocio ?? (await cargarCuponesSocio());
+    if (!l.length) { avisar("No hay ningún cupón al costo vigente para socios. Crealo en Cupones → Nuevo cupón → Al costo.", "importante"); return; }
+    if (l.length === 1) entrarAlCosto(l[0]); else setEligiendoCosto(true);
+  }
 
   async function probarCupon(codigo: string) {
     setErrorCupon("");
@@ -212,6 +252,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
     const p = buscarPorCodigo(productos, codigo);
     if (!p) return { ok: false, texto: `No hay ningún producto con el código ${codigo}.${esSocio ? " Cargalo en Productos → Escanear." : " Avisale a un socio para que lo cargue."}` };
     if (!p.activo) return { ok: false, texto: `${p.nombre} está desactivado (código ${codigo}).` };
+    if (noAlCosto(p)) return { ok: false, texto: noAlCosto(p) };
     const ya = refCarrito.current[p.id] ?? 0;
     if (p.controla_stock && ya + 1 > p.stock) return { ok: false, texto: `No hay más stock de ${p.nombre} (quedan ${p.stock}).` };
     refCarrito.current = { ...refCarrito.current, [p.id]: ya + 1 };
@@ -227,6 +268,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
 
   const sumar = (p: Producto, n: number) => {
     setMsj(""); setError("");
+    if (n > 0 && noAlCosto(p)) { setError(noAlCosto(p)); avisar(noAlCosto(p), "error"); return; }
     setCarrito((c) => {
       const nueva = Math.max(0, (c[p.id] ?? 0) + n);
       if (p.controla_stock && nueva > p.stock) { setError(`No hay más stock de ${p.nombre} (quedan ${p.stock}).`); return c; }
@@ -238,11 +280,14 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
     setEnviando(true); setError("");
     try {
       await rpc("admin_vender", {
-        p_items: items, p_metodo: metodo, p_nota: nota, p_cupon: cupon?.codigo ?? null, p_celular: celCupon || null,
+        p_items: items, p_metodo: metodo, p_nota: nota, p_cupon: alCosto?.codigo ?? cupon?.codigo ?? null, p_celular: alCosto ? null : celCupon || null,
       });
-      setMsj(`✓ Venta de ${pesos(aCobrar)} registrada (${metodo})${cupon ? ` con el cupón ${cupon.codigo}` : ""}.`);
+      setMsj(alCosto
+        ? `✓ Consumo de socio al costo: ${pesos(aCobrar)} (${metodo}). Ahorraste ${pesos(consumo?.descuento ?? 0)}.`
+        : `✓ Venta de ${pesos(aCobrar)} registrada (${metodo})${cupon ? ` con el cupón ${cupon.codigo}` : ""}.`);
       setCarrito({}); setPrecios({}); setNota(""); setAbierto(false);
       setCupon(null); setVerCupon(false); setCelCupon(""); setErrorCupon("");
+      if (alCosto) { setAlCosto(null); cargarCuponesSocio(); }
       onVenta();
     } catch (e) { setError((e as Error).message); }
     setEnviando(false);
@@ -261,6 +306,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
     }
     if (visibles.length !== 1 || !filtro.texto.trim()) return;
     const p = visibles[0];
+    if (noAlCosto(p)) { setError(noAlCosto(p)); avisar(noAlCosto(p), "error"); return; }
     if (p.controla_stock && (carrito[p.id] ?? 0) + 1 > p.stock) { setError(`No hay más stock de ${p.nombre} (quedan ${p.stock}).`); return; }
     sumar(p, 1);
     setAgregado(`+1 ${p.nombre} (${(carrito[p.id] ?? 0) + 1} en la venta)`);
@@ -279,6 +325,19 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   return (
     <>
       {msj ? <p className="ok-msj" style={{ marginTop: 0, marginBottom: 12 }}>{msj}</p> : null}
+      {esSocio && !alCosto ? (
+        <button className="btn btn-chico btn-secundario" style={{ marginBottom: 10 }} onClick={consumoDeSocio}>Consumo de socio (al costo)</button>
+      ) : null}
+      {esSocio && eligiendoCosto && cuponesSocio ? (
+        <div className="caja" style={{ marginBottom: 12 }}>
+          <div className="mini" style={{ marginBottom: 6 }}>¿Con qué cupón al costo?</div>
+          <div className="chips">
+            {cuponesSocio.map((c) => <button key={c.id} type="button" className="chip" onClick={() => entrarAlCosto(c)}>{c.nombre}{c.rubros_nombres ? ` · ${c.rubros_nombres}` : ""}</button>)}
+            <button type="button" className="chip" onClick={() => setEligiendoCosto(false)}>Cancelar</button>
+          </div>
+        </div>
+      ) : null}
+      {alCosto ? <BandaAlCosto c={alCosto} consumo={consumo} onSalir={() => { setAlCosto(null); setError(""); }} /> : null}
       <Buscador productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
         onFiltro={(f) => { setFiltro(f); setAgregado(""); }} onEnter={sumarConEnter}
         extra={<button type="button" className="btn btn-chico btn-secundario" style={{ height: 46, flex: "none" }} aria-label="Escanear con la cámara"
@@ -299,12 +358,17 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
             {lista.map((p) => {
               const c = carrito[p.id] ?? 0;
               const sinStock = p.controla_stock && p.stock <= 0;
+              const motivo = noAlCosto(p);
+              const costo = alCosto ? precioAlCosto(p) : null;
               return (
-                <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock ? "sin-stock" : ""}`}>
-                  <button className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)}>
+                <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock || motivo ? "sin-stock" : ""}`}>
+                  <button className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)} title={motivo || undefined}>
                     <b>{p.nombre}</b>
-                    <span>{pesos(p.precio)}</span>
-                    <small>{p.controla_stock ? (sinStock ? "Sin stock" : `Quedan ${p.stock}`) : "Sin control de stock"}</small>
+                    {alCosto ? (
+                      costo === null ? <span>Sin costo</span>
+                        : <span>{pesos(costo)} <s style={{ opacity: 0.6, fontSize: "0.85em" }}>{pesos(p.precio)}</s></span>
+                    ) : <span>{pesos(p.precio)}</span>}
+                    <small>{motivo ? (costo === null ? "Falta cargar el costo" : "No entra en el cupón") : p.controla_stock ? (sinStock ? "Sin stock" : `Quedan ${p.stock}`) : "Sin control de stock"}</small>
                   </button>
                   {c ? (
                     <div className="producto-cant">
@@ -343,7 +407,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
       {lineas.length ? <div style={{ height: 90 }} /> : null}
       {lineas.length && !abierto ? (
         <button className="ticket ticket-cerrado" onClick={() => setAbierto(true)}>
-          <span>{lineas.reduce((a, l) => a + l.cantidad, 0)} productos · <b>{pesos(aCobrar)}</b>{cupon ? " (con cupón)" : ""}</span>
+          <span>{lineas.reduce((a, l) => a + l.cantidad, 0)} productos · <b>{pesos(aCobrar)}</b>{alCosto ? " (al costo)" : cupon ? " (con cupón)" : ""}</span>
           <span className="btn btn-chico">Ver y cobrar ▴</span>
         </button>
       ) : null}
@@ -354,7 +418,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
             <div key={l.p.id} className="fila" style={{ alignItems: "center" }}>
               <span>{l.cantidad} × {l.p.nombre}</span>
               <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                {esSocio ? (
+                {alCosto ? <span className="mini">al costo ({pesos(l.precio)} c/u)</span> : esSocio ? (
                   <button className="link" style={{ fontSize: 12 }} onClick={async () => {
                     const v = await pedirMonto({ titulo: `Precio de ${l.p.nombre}`, texto: `Precio de lista ${pesos(l.p.precio)} por unidad.`, etiqueta: "Precio por unidad", valor: l.precio, si: "Usar este precio", no: "No cambiar el precio" });
                     if (v !== null) setPrecios((x) => ({ ...x, [l.p.id]: v }));
@@ -364,7 +428,12 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
               </span>
             </div>
           ))}
-          {cupon ? (
+          {alCosto && consumo ? (
+            <div className="mini" style={{ margin: "6px 0" }}>
+              <span className="insignia ok">Consumo de socio</span>
+              A precio de venta {pesos(consumo.venta)} · ahorrás <b style={{ color: "var(--lima)" }}>{pesos(consumo.descuento)}</b>
+            </div>
+          ) : cupon ? (
             <>
               <div className="fila" style={{ alignItems: "center" }}>
                 <span>
@@ -393,12 +462,37 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <button className="btn btn-chico btn-secundario" onClick={() => { setCarrito({}); setPrecios({}); setCupon(null); }}>Vaciar</button>
             <button className="btn" style={{ flex: 1 }} disabled={enviando} onClick={cobrar}>
-              {enviando ? "Guardando…" : `Cobrar ${pesos(aCobrar)}`}
+              {enviando ? "Guardando…" : `${alCosto ? "Cobrar al costo" : "Cobrar"} ${pesos(aCobrar)}`}
             </button>
           </div>
         </div>
       ) : error ? <p className="error">{error}</p> : null}
     </>
+  );
+}
+
+// Aviso arriba mientras se arma un consumo de socio al costo: cupón, rubros y cuánto le queda de los topes.
+function BandaAlCosto({ c, consumo, onSalir }: {
+  c: CuponSocio; consumo: { pagado: number; unidades: number } | null; onSalir: () => void;
+}) {
+  const quedanU = quedaDelTope(c.tope_unidades, c.unidades + (consumo?.unidades ?? 0));
+  const quedanM = quedaDelTope(c.tope_monto, c.monto + (consumo?.pagado ?? 0));
+  const periodo = EN_PERIODO[c.periodo] ?? "";
+  return (
+    <div className="caja" style={{ marginBottom: 12, borderColor: "var(--lima)" }} role="status">
+      <div className="fila" style={{ alignItems: "center" }}>
+        <span>
+          <b style={{ color: "var(--lima)" }}>Consumo de socio al costo</b>
+          <span className="mini" style={{ display: "block" }}>
+            {c.nombre}{c.rubros_nombres ? ` · sólo ${c.rubros_nombres}` : ""}
+            {c.tope_unidades !== null ? ` · te quedan ${quedanU} u. ${periodo}` : ""}
+            {c.tope_monto !== null ? ` · te quedan ${pesos(quedanM ?? 0)} ${periodo}` : ""}
+          </span>
+        </span>
+        <button className="btn btn-chico btn-secundario" onClick={onSalir}>Salir</button>
+      </div>
+      <p className="mini" style={{ margin: "6px 0 0" }}>Cada producto cuesta su costo actual. Los que no tienen costo cargado no se pueden agregar.</p>
+    </div>
   );
 }
 
@@ -448,7 +542,8 @@ function Historial({ onCambio }: { onCambio: () => void }) {
               <b style={{ textDecoration: v.anulada_at ? "line-through" : undefined }}>{pesos(v.total)}</b>
             </div>
             <div className="mini">{v.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}{v.nota ? ` · ${v.nota}` : ""}</div>
-            {v.cupon ? <div className="mini"><span className="insignia ok">Cupón {v.cupon}</span>descuento {pesos(v.descuento)}</div> : null}
+            {v.consumo_socio ? <div className="mini"><span className="insignia ok">Consumo de socio al costo</span>ahorro {pesos(v.descuento)}</div>
+              : v.cupon ? <div className="mini"><span className="insignia ok">Cupón {v.cupon}</span>descuento {pesos(v.descuento)}</div> : null}
             {v.por_confirmar && !v.anulada_at ? (
               <div className="mini" style={{ marginTop: 4 }}>
                 <span className="insignia pendiente">Transferencia por confirmar</span>

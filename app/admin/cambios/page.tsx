@@ -14,7 +14,7 @@ const TABLAS: Record<string, string> = {
   reservas: "Reserva", pagos: "Cobro", configuracion: "Configuración", horarios: "Horario",
   tarifas: "Tarifa", turnos_fijos: "Turno fijo", admins: "Socio",
   productos: "Producto", rubros: "Rubro", ventas: "Venta", movimientos_stock: "Stock",
-  partidos: "Partido", jugadores: "Jugador",
+  partidos: "Partido", jugadores: "Jugador", cupones: "Cupón", cupon_usos: "Uso de cupón",
 };
 const CAMPOS: Record<string, string> = {
   estado: "Estado", precio: "Precio", sena: "Seña", nombre: "Nombre", celular: "Celular", nota: "Nota", tipo: "Tipo",
@@ -26,9 +26,10 @@ const CAMPOS: Record<string, string> = {
   activa: "Activa", activo: "Activo", categoria: "Categoría", stock: "Stock", stock_minimo: "Stock mínimo",
   controla_stock: "Controla stock", costo: "Costo", cantidad: "Cantidad", motivo: "Motivo", quien: "Quién", total: "Total",
   vendido_por: "Vendió", anulada_por: "Anulada por", rubro_id: "Rubro", padre_id: "Rubro padre", orden: "Orden",
-  articulo: "Artículo", marca: "Marca", tamano: "Tamaño", unidad: "Unidad", codigo_barras: "Código de barras", costo_unit: "Costo unitario", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
+  articulo: "Artículo", marca: "Marca", tamano: "Tamaño", unidad: "Unidad", codigo_barras: "Código de barras", costo_unit: "Costo unitario", rubros: "Rubros", tope_unidades: "Tope de unidades", tope_monto: "Tope en $",
+  consumo_socio: "Consumo de socio", para: "Para", periodo: "Período", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
 };
-const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total", "costo", "costo_unit"]);
+const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total", "costo", "costo_unit", "tope_monto"]);
 const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };
 
 function valor(campo: string, v: unknown): string {

@@ -6,15 +6,17 @@ import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 import { PERIODOS, textoDescuento } from "@/components/admin/Cupon";
 import { avisarError, confirmar } from "@/components/Dialogos";
 import OpcionesRubro from "@/components/admin/OpcionesRubro";
-import { normalizar, type Rubro } from "@/lib/productos";
+import { normalizar, ordenarRubros, type Rubro } from "@/lib/productos";
+import ConsumosSocios from "@/components/admin/ConsumosSocios";
 
 type Cupon = {
-  id: string; nombre: string; para: "clientes" | "equipo"; tipo: "porcentaje" | "monto" | "turno" | "articulo";
+  id: string; nombre: string; para: "clientes" | "equipo" | "socios"; tipo: "porcentaje" | "monto" | "turno" | "articulo" | "al_costo";
   valor: number; tope: number | null; aplica_a: "turnos" | "ventas" | "ambos"; rubro_id: string | null; rubro: string | null;
   producto_id: string | null; producto: string | null; usos_max: number | null; limite_persona: number | null;
   periodo: string; desde: string | null; vence: string | null; codigos_unicos: boolean; prefijo: string; activo: boolean;
   codigo: string | null; codigos: number; codigos_usados: number; usos: number; descontado: number;
   estado: "activo" | "inactivo" | "vencido" | "programado" | "agotado";
+  rubros: string[]; rubros_nombres: string | null; tope_unidades: number | null; tope_monto: number | null;
 };
 type Producto = { id: string; nombre: string; activo: boolean };
 type Detalle = {
@@ -31,7 +33,7 @@ const DONDE: Record<string, string> = { turnos: "turnos", ventas: "el buffet", a
 const vacio = {
   id: "", nombre: "", para: "clientes", tipo: "porcentaje", valor: "", tope: "", aplica_a: "turnos", rubro_id: "", producto_id: "",
   codigos_unicos: false, codigo: "", cantidad: "10", prefijo: "", usos_max: "", limite_persona: "", periodo: "total",
-  desde: "", vence: "", activo: true,
+  desde: "", vence: "", activo: true, rubros: [] as string[], tope_unidades: "", tope_monto: "",
 };
 type Form = typeof vacio;
 
@@ -41,6 +43,7 @@ const PLANTILLAS: { texto: string; form: Partial<Form>; rubro?: string }[] = [
   { texto: "Empleados: 15 %, 2 veces por día", form: { nombre: "Descuento empleados", para: "equipo", tipo: "porcentaje", valor: "15", aplica_a: "ambos", codigo: "EQUIPO15", limite_persona: "2", periodo: "dia" } },
   { texto: "Turno gratis (sorteo)", form: { nombre: "Turno gratis sorteo", tipo: "turno", aplica_a: "turnos", codigos_unicos: true, cantidad: "1", prefijo: "SORTEO" } },
   { texto: "Bebida de regalo", form: { nombre: "Bebida de regalo", tipo: "articulo", valor: "1", aplica_a: "ventas", codigo: "BEBIDAGRATIS", limite_persona: "1", periodo: "total" }, rubro: "Bebidas" },
+  { texto: "Socios: compras al costo", form: { nombre: "Socios al costo", para: "socios", tipo: "al_costo", aplica_a: "ventas", codigo: "SOCIOSALCOSTO", periodo: "mes" } },
   { texto: "10 % para clientes", form: { nombre: "10 % de descuento", tipo: "porcentaje", valor: "10", aplica_a: "turnos", codigo: "VILLARS10", limite_persona: "1", periodo: "mes" } },
 ];
 
@@ -56,6 +59,7 @@ export default function Cupones() {
   const [guardando, setGuardando] = useState(false);
   const [detalleDe, setDetalleDe] = useState<Cupon | null>(null);
   const [filtro, setFiltro] = useState<"vigentes" | "todos">("vigentes");
+  const [vista, setVista] = useState<"cupones" | "consumos">("cupones");
   const refForm = useRef<HTMLFormElement>(null);
 
   const cargar = useCallback(() => rpc<Cupon[]>("admin_cupones").then(setCupones).catch(avisarError), []);
@@ -85,7 +89,8 @@ export default function Cupones() {
       aplica_a: c.aplica_a, rubro_id: c.rubro_id ?? "", producto_id: c.producto_id ?? "", codigos_unicos: c.codigos_unicos,
       codigo: c.codigo ?? "", cantidad: "", prefijo: c.prefijo, usos_max: c.usos_max ? String(c.usos_max) : "",
       limite_persona: c.limite_persona ? String(c.limite_persona) : "", periodo: c.periodo, desde: c.desde ?? "", vence: c.vence ?? "",
-      activo: c.activo,
+      activo: c.activo, rubros: c.rubros ?? [], tope_unidades: c.tope_unidades ? String(c.tope_unidades) : "",
+      tope_monto: c.tope_monto ? String(c.tope_monto) : "",
     });
   }
 
@@ -118,22 +123,26 @@ export default function Cupones() {
       <div className="campo">
         <label>¿Para quién?</label>
         <div className="segmentado" role="group" style={{ width: "fit-content" }}>
-          <button type="button" aria-pressed={f.para === "clientes"} onClick={() => set({ para: "clientes" })}>Clientes</button>
-          <button type="button" aria-pressed={f.para === "equipo"} onClick={() => set({ para: "equipo" })}>Equipo (empleados)</button>
+          <button type="button" aria-pressed={f.para === "clientes"} disabled={f.tipo === "al_costo"} onClick={() => set({ para: "clientes" })}>Clientes</button>
+          <button type="button" aria-pressed={f.para === "equipo"} disabled={f.tipo === "al_costo"} onClick={() => set({ para: "equipo" })}>Equipo (empleados)</button>
+          <button type="button" aria-pressed={f.para === "socios"} onClick={() => set({ para: "socios" })}>Socios</button>
         </div>
         <span className="ayuda">
           {f.para === "clientes"
             ? "Lo usa el cliente al reservar por la web, o se lo aplican en la agenda o en Ventas. El límite por persona cuenta por celular."
-            : "Lo aplica cada empleado para sí mismo en Ventas o en la agenda. El límite por persona cuenta por usuario del panel."}
+            : f.para === "equipo"
+              ? "Lo aplica cada empleado para sí mismo en Ventas o en la agenda. El límite por persona cuenta por usuario del panel."
+              : "Sólo lo puede usar un socio, para sí mismo (lo controla la base). Los empleados no lo ven."}
         </span>
       </div>
 
       <div className="campo">
         <label>Tipo de descuento</label>
         <div className="chips">
-          {([["porcentaje", "% Porcentaje"], ["monto", "$ Monto fijo"], ["turno", "Turno gratis"], ["articulo", "Artículo gratis"]] as const).map(([k, t]) => (
-            <button key={k} type="button" className={`chip ${f.tipo === k ? "activo" : ""}`}
-              onClick={() => set({ tipo: k, aplica_a: k === "turno" ? "turnos" : k === "articulo" ? "ventas" : f.aplica_a, valor: k === "articulo" && !f.valor ? "1" : f.valor })}>{t}</button>
+          {([["porcentaje", "% Porcentaje"], ["monto", "$ Monto fijo"], ["turno", "Turno gratis"], ["articulo", "Artículo gratis"], ["al_costo", "Al costo (socios)"]] as const).map(([k, t]) => (
+            <button key={k} type="button" className={`chip ${f.tipo === k ? "activo" : ""}`} disabled={!!f.id && f.codigos_unicos && k === "al_costo"}
+              onClick={() => set({ tipo: k, aplica_a: k === "turno" ? "turnos" : k === "articulo" || k === "al_costo" ? "ventas" : f.aplica_a,
+                valor: k === "articulo" && !f.valor ? "1" : f.valor, ...(k === "al_costo" ? { para: "socios", codigos_unicos: false } : {}) })}>{t}</button>
           ))}
         </div>
       </div>
@@ -175,6 +184,44 @@ export default function Cupones() {
         </>
       ) : null}
 
+      {f.tipo === "al_costo" ? (
+        <>
+          <p className="ayuda" style={{ marginTop: 0 }}>
+            En Ventas → “Consumo de socio (al costo)”, cada producto cuesta su costo actual (nunca más que el precio de venta).
+            Los productos sin costo cargado no se pueden agregar. La venta se cobra igual y en la ganancia cuenta como margen 0.
+          </p>
+          <div className="campo">
+            <label>Sólo estos rubros (opcional)</label>
+            <div className="chips">
+              {ordenarRubros(rubros).filter((r) => r.activo || f.rubros.includes(r.id)).map((r) => {
+                const sel = f.rubros.includes(r.id);
+                const padre = r.padre_id ? rubros.find((x) => x.id === r.padre_id) : null;
+                return (
+                  <button key={r.id} type="button" className={`chip ${sel ? "activo" : ""}`} aria-pressed={sel}
+                    onClick={() => set({ rubros: sel ? f.rubros.filter((x) => x !== r.id) : [...f.rubros, r.id] })}>
+                    {padre ? `${padre.nombre} › ` : ""}{r.nombre}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="ayuda">{f.rubros.length ? "Un rubro incluye sus subrubros." : "Sin elegir = todos los productos."}</span>
+          </div>
+          <div className="rejilla-2">
+            <div className="campo"><label htmlFor="cu-tu">Tope de unidades</label>
+              <input id="cu-tu" inputMode="numeric" value={f.tope_unidades} onChange={(e) => set({ tope_unidades: sinNoDigitos(e.target.value) })} placeholder="Sin tope" />
+            </div>
+            <div className="campo"><label htmlFor="cu-tm">Tope en $ (lo que paga al costo)</label>
+              <input id="cu-tm" inputMode="numeric" value={f.tope_monto} onChange={(e) => set({ tope_monto: sinNoDigitos(e.target.value) })} placeholder="Sin tope" />
+            </div>
+          </div>
+          <div className="campo"><label htmlFor="cu-per">Los topes son por socio y</label>
+            <select id="cu-per" value={f.periodo} onChange={(e) => set({ periodo: e.target.value })} style={{ width: "auto" }}>
+              {Object.entries(PERIODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+        </>
+      ) : null}
+
       {f.tipo === "porcentaje" || f.tipo === "monto" ? (
         <div className="campo">
           <label>Se usa en</label>
@@ -196,10 +243,12 @@ export default function Cupones() {
       <h3 style={{ fontSize: 16, margin: "18px 0 8px" }}>Códigos</h3>
       {!f.id ? (
         <>
-          <div className="segmentado" role="group" style={{ width: "fit-content", marginBottom: 10 }}>
-            <button type="button" aria-pressed={!f.codigos_unicos} onClick={() => set({ codigos_unicos: false })}>Un código para todos</button>
-            <button type="button" aria-pressed={f.codigos_unicos} onClick={() => set({ codigos_unicos: true })}>Códigos únicos</button>
-          </div>
+          {f.tipo !== "al_costo" ? (
+            <div className="segmentado" role="group" style={{ width: "fit-content", marginBottom: 10 }}>
+              <button type="button" aria-pressed={!f.codigos_unicos} onClick={() => set({ codigos_unicos: false })}>Un código para todos</button>
+              <button type="button" aria-pressed={f.codigos_unicos} onClick={() => set({ codigos_unicos: true })}>Códigos únicos</button>
+            </div>
+          ) : null}
           {f.codigos_unicos ? (
             <div className="rejilla-2">
               <div className="campo"><label htmlFor="cu-q">Cantidad de códigos</label>
@@ -231,11 +280,11 @@ export default function Cupones() {
         </div>
       ) : null}
       <div className="campo">
-        <label htmlFor="cu-lp">Cada {f.para === "equipo" ? "empleado" : "persona"} lo puede usar</label>
+        <label htmlFor="cu-lp">Cada {f.para === "equipo" ? "empleado" : f.para === "socios" ? "socio" : "persona"} lo puede usar</label>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input id="cu-lp" inputMode="numeric" value={f.limite_persona} onChange={(e) => set({ limite_persona: sinNoDigitos(e.target.value) })} placeholder="Sin límite" style={{ maxWidth: 110 }} />
           <span>{f.limite_persona === "1" ? "vez" : "veces"}</span>
-          <select value={f.periodo} onChange={(e) => set({ periodo: e.target.value })} style={{ width: "auto" }} aria-label="Período">
+          <select value={f.periodo} onChange={(e) => set({ periodo: e.target.value })} style={{ width: "auto" }} aria-label="Período" disabled={f.tipo === "al_costo"}>
             {Object.entries(PERIODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </div>
@@ -265,13 +314,20 @@ export default function Cupones() {
     <>
       <div className="cabecera-admin">
         <h1>Cupones</h1>
-        <div className="segmentado" role="group" aria-label="Mostrar">
-          <button aria-pressed={filtro === "vigentes"} onClick={() => setFiltro("vigentes")}>Vigentes</button>
-          <button aria-pressed={filtro === "todos"} onClick={() => setFiltro("todos")}>Todos</button>
-        </div>
+        {vista === "cupones" ? (
+          <div className="segmentado" role="group" aria-label="Mostrar">
+            <button aria-pressed={filtro === "vigentes"} onClick={() => setFiltro("vigentes")}>Vigentes</button>
+            <button aria-pressed={filtro === "todos"} onClick={() => setFiltro("todos")}>Todos</button>
+          </div>
+        ) : null}
       </div>
+      <div className="segmentado" role="tablist" aria-label="Vista" style={{ marginBottom: 12 }}>
+        <button role="tab" aria-pressed={vista === "cupones"} aria-selected={vista === "cupones"} onClick={() => setVista("cupones")}>Cupones</button>
+        <button role="tab" aria-pressed={vista === "consumos"} aria-selected={vista === "consumos"} onClick={() => setVista("consumos")}>Consumos de socios</button>
+      </div>
+      {vista === "consumos" ? <ConsumosSocios /> : <>
       <p className="ayuda" style={{ marginTop: 0 }}>
-        Descuentos para clientes (se usan al reservar por la web, en la agenda o en Ventas) y para el equipo (cada empleado los aplica para sí en Ventas o en la agenda).
+        Descuentos para clientes (se usan al reservar por la web, en la agenda o en Ventas) para el equipo (cada empleado los aplica para sí en Ventas o en la agenda) y para socios (compras al costo en el buffet).
       </p>
 
       {!form ? <button className="btn btn-chico" style={{ marginBottom: 14 }} onClick={() => { setError(""); setForm({ ...vacio }); }}>+ Nuevo cupón</button> : null}
@@ -290,8 +346,9 @@ export default function Cupones() {
                 <span>
                   <b style={{ color: "var(--blanco)" }}>{c.nombre}</b>
                   <span className="mini" style={{ display: "block" }}>
-                    {c.para === "equipo" ? "👥 Equipo" : "🙋 Clientes"} · {textoDescuento(c)} · en {DONDE[c.aplica_a]}
+                    {c.para === "equipo" ? "👥 Equipo" : c.para === "socios" ? "🤝 Socios" : "🙋 Clientes"} · {textoDescuento(c)} · en {DONDE[c.aplica_a]}
                     {c.rubro && c.tipo !== "articulo" ? ` (sólo ${c.rubro})` : ""}
+                    {c.tipo === "al_costo" && c.rubros_nombres ? ` (sólo ${c.rubros_nombres})` : ""}
                   </span>
                 </span>
                 <span className={`insignia ${est.clase}`} style={{ height: "fit-content" }}>{est.texto}</span>
@@ -302,7 +359,9 @@ export default function Cupones() {
                   : <>Código <b style={{ color: "var(--blanco)", letterSpacing: 1 }}>{c.codigo}</b>
                       {c.codigo ? <button className="link" style={{ fontSize: 12, marginLeft: 6 }} onClick={() => navigator.clipboard?.writeText(c.codigo!)}>copiar</button> : null}
                       {" · "}{c.usos}{c.usos_max ? ` de ${c.usos_max}` : ""} usos</>}
-                {c.limite_persona ? ` · máx. ${c.limite_persona} ${PERIODOS[c.periodo]} por ${c.para === "equipo" ? "empleado" : "persona"}` : ""}
+                {c.limite_persona ? ` · máx. ${c.limite_persona} ${PERIODOS[c.periodo]} por ${c.para === "equipo" ? "empleado" : c.para === "socios" ? "socio" : "persona"}` : ""}
+                {c.tope_unidades ? ` · hasta ${c.tope_unidades} u. ${PERIODOS[c.periodo]}` : ""}
+                {c.tope_monto ? ` · hasta ${pesos(c.tope_monto)} ${PERIODOS[c.periodo]}` : ""}
                 {c.desde ? ` · desde ${fechaCorta(c.desde)}` : ""}
                 {c.vence ? ` · vence ${fechaCorta(c.vence)}` : ""}
                 {c.descontado ? ` · descontado ${pesos(c.descontado)}` : ""}
@@ -317,6 +376,7 @@ export default function Cupones() {
         })}
       </div>
       {detalleDe ? <HojaDetalle c={detalleDe} onCerrar={() => setDetalleDe(null)} onCambio={cargar} /> : null}
+      </>}
     </>
   );
 }
@@ -370,7 +430,7 @@ function HojaDetalle({ c, onCerrar, onCambio }: { c: Cupon; onCerrar: () => void
                 <span>
                   {u.detalle || "—"}{c.codigos_unicos ? <> · <span style={{ fontFamily: "monospace" }}>{u.codigo}</span></> : null}
                   <span className="mini" style={{ display: "block" }}>
-                    {fechaCortaDeInstante(u.creado_at)} {horaDeInstante(u.creado_at)} · {c.para === "equipo" ? u.persona.split("@")[0] : u.persona}
+                    {fechaCortaDeInstante(u.creado_at)} {horaDeInstante(u.creado_at)} · {c.para === "clientes" ? u.persona : u.persona.split("@")[0]}
                     {" · "}aplicó {u.aplicado_por.split("@")[0]}{u.vale ? "" : " · no cuenta"}
                   </span>
                 </span>

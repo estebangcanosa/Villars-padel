@@ -483,3 +483,9 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .cantidad-pm button { width: 48px; height: 46px; border: 0; background: var(--profundo); color: var(--lima); font-size: 24px; font-weight: 800; }
 .cantidad-pm input { width: 76px; height: 46px; border: 0; background: var(--noche); color: var(--blanco); text-align: center; font-size: 20px; font-weight: 800; }
 .resumen-carga { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
+
+/* ===== Consumos de socios (Cupones) ===== */
+.tabla-consumo { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.tabla-consumo th { text-align: left; font-weight: 600; opacity: .7; padding: 2px 4px; border-bottom: 1px solid rgba(255,255,255,.12); }
+.tabla-consumo td { padding: 3px 4px; }
+.tabla-consumo th:not(:first-child), .tabla-consumo td:not(:first-child) { text-align: right; white-space: nowrap; }
