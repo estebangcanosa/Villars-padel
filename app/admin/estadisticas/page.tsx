@@ -46,7 +46,14 @@ type Resultado = {
 const DIAS = [{ dow: 1, nombre: "Lun" }, { dow: 2, nombre: "Mar" }, { dow: 3, nombre: "Mié" }, { dow: 4, nombre: "Jue" }, { dow: 5, nombre: "Vie" }, { dow: 6, nombre: "Sáb" }, { dow: 0, nombre: "Dom" }];
 const nombreDia = (dow: number) => DIAS.find((d) => d.dow === dow)!.nombre;
 const MOTIVOS: Record<string, string> = { lluvia: "Lluvia", cliente: "Cliente", club: "Club", otro: "Otro", torneo: "Torneo", cancha_abierta: "Cancha abierta", socios: "Uso de socios" };
-const CATEGORIAS: Record<string, string> = { alquiler: "Alquiler", luz: "Luz", mantenimiento: "Mantenimiento", insumos: "Insumos", otros: "Otros" };
+// Nombres de las categorías de gastos (las editan los socios en Caja y gastos). Mientras cargan, la clave.
+function useNombresCategorias() {
+  const [n, setN] = useState<Record<string, string>>({});
+  useEffect(() => {
+    rpc<{ clave: string; nombre: string }[]>("admin_categorias_gasto").then((l) => setN(Object.fromEntries(l.map((c) => [c.clave, c.nombre])))).catch(() => {});
+  }, []);
+  return n;
+}
 const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const fechaCorta = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
 const pct = (n: number) => `${n.toLocaleString("es-AR", { maximumFractionDigits: 1 })} %`;
@@ -478,6 +485,7 @@ function SecIngresos({ desde, hasta, sufijo }: { desde: string; hasta: string; s
 /* ------------------------------ RESULTADO ------------------------------ */
 function SecResultado({ desde, hasta, sufijo }: { desde: string; hasta: string; sufijo: string }) {
   const { d: r, error } = useDatos<Resultado>("est_resultado", { p_desde: desde, p_hasta: hasta });
+  const CATEGORIAS = useNombresCategorias();
   if (!r) return <Cargando error={error} />;
   const cats = Object.entries(r.gastos_por_categoria).sort((a, b) => b[1] - a[1]);
   const res = r.ingresos - r.gastos;

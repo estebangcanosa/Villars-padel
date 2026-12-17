@@ -15,15 +15,17 @@ const SocioCtx = createContext<{ email: string; rol: Rol; esSocio: boolean }>({ 
 // Datos de quien está usando el panel. esSocio = acceso total; los empleados ven menos opciones.
 export const useSocio = () => useContext(SocioCtx);
 
-// Secciones del panel. Los grupos con soloSocio no los ven los empleados (además, la base de datos se lo impide).
+// Secciones del panel. Los grupos con soloSocio no los ven los empleados (además, la base de datos se lo impide);
+// los de soloEmpleado, sólo los empleados (ej. Gastos: cargan los suyos en Caja y gastos, que los socios ven en Números).
 // En el celular: barra inferior con Agenda · Ventas · Partidos y, para socios, los menús "Club" y "Números".
 // En pantallas anchas (más de 900 px): barra lateral con los mismos grupos.
 type Seccion = { href: string; texto: string };
-type Grupo = { id: string; texto: string; soloSocio: boolean; icono: keyof typeof ICONOS; secciones: Seccion[] };
+type Grupo = { id: string; texto: string; soloSocio: boolean; soloEmpleado?: boolean; icono: keyof typeof ICONOS; secciones: Seccion[] };
 const GRUPOS: Grupo[] = [
   { id: "agenda", texto: "Agenda", soloSocio: false, icono: "agenda", secciones: [{ href: "/admin", texto: "Agenda" }] },
   { id: "ventas", texto: "Ventas", soloSocio: false, icono: "ventas", secciones: [{ href: "/admin/ventas", texto: "Ventas" }] },
   { id: "partidos", texto: "Partidos", soloSocio: false, icono: "partidos", secciones: [{ href: "/admin/partidos", texto: "Partidos" }] },
+  { id: "gastos", texto: "Gastos", soloSocio: false, soloEmpleado: true, icono: "gastos", secciones: [{ href: "/admin/caja", texto: "Gastos" }] },
   { id: "club", texto: "Club", soloSocio: true, icono: "club", secciones: [
     { href: "/admin/fijos", texto: "Turnos fijos" },
     { href: "/admin/configuracion", texto: "Precios y horarios" },
@@ -37,7 +39,8 @@ const GRUPOS: Grupo[] = [
     { href: "/admin/cambios", texto: "Cambios" },
   ] },
 ];
-const SOLO_SOCIO = GRUPOS.filter((g) => g.soloSocio).flatMap((g) => g.secciones.map((x) => x.href));
+const DE_EMPLEADOS = GRUPOS.filter((g) => !g.soloSocio).flatMap((g) => g.secciones.map((x) => x.href));
+const SOLO_SOCIO = GRUPOS.filter((g) => g.soloSocio).flatMap((g) => g.secciones.map((x) => x.href)).filter((h) => !DE_EMPLEADOS.includes(h));
 
 // Íconos simples (trazo) para la barra inferior.
 const ICONOS = {
@@ -46,6 +49,7 @@ const ICONOS = {
   partidos: <><circle cx="9" cy="8" r="3" /><circle cx="17" cy="9" r="2.5" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 5.5 2 5.5 5" /></>,
   club: <><path d="M4 21V10l8-6 8 6v11" /><path d="M9 21v-6h6v6" /></>,
   numeros: <><path d="M4 20V4M4 20h16" /><path d="M8 16v-4M12 16V8M16 16v-6" /></>,
+  gastos: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></>,
   campana: <><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 20a2 2 0 0 0 4 0" /></>,
 };
 const Icono = ({ n }: { n: keyof typeof ICONOS }) => (
@@ -81,8 +85,8 @@ export default function Panel({ children }: { children: React.ReactNode }) {
   const salir = () => supabase.auth.signOut();
   const email = session?.user.email ?? "";
   const esSocio = rol === "socio";
-  const grupos = GRUPOS.filter((g) => esSocio || !g.soloSocio);
-  const grupoActual = GRUPOS.find((g) => g.secciones.some((x) => x.href === ruta));
+  const grupos = GRUPOS.filter((g) => (esSocio ? !g.soloEmpleado : !g.soloSocio));
+  const grupoActual = grupos.find((g) => g.secciones.some((x) => x.href === ruta));
 
   // Pendientes (ícono de la barra superior): efectivo en tu caja y notificaciones de este dispositivo.
   const caja = useMiCaja(ruta, esSocio, estado === "dentro");
@@ -137,7 +141,7 @@ export default function Panel({ children }: { children: React.ReactNode }) {
               <div className="contenedor-admin" style={{ paddingTop: 20 }}>
                 <SocioCtx.Provider value={{ email, rol, esSocio }}>
                   {!esSocio && SOLO_SOCIO.includes(ruta) ? (
-                    <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b> y <b>Partidos</b>.</div>
+                    <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b>, <b>Partidos</b> y <b>Gastos</b>.</div>
                   ) : children}
                 </SocioCtx.Provider>
               </div>
