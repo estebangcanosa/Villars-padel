@@ -11,7 +11,7 @@ import Escaner, { prepararSonido, senalLectura } from "@/components/admin/Escane
 import CargaPorCodigo from "@/components/admin/CargaPorCodigo";
 import { buscarPorCodigo, limpiarCodigo, pareceCodigo } from "@/lib/lector";
 import { descargarCSV } from "@/lib/csv";
-import { motivoNoAlCosto, precioAlCosto, quedaDelTope, resumenAlCosto } from "@/lib/alCosto";
+import { motivoNoAlCosto, precioAlCosto, quedaDelTope, resumenAlCosto, textoMetodo } from "@/lib/alCosto";
 import {
   armarNombre, filtrarProductos, ordenarRubros, posicionRubro, rubroDe, rutaRubro, textoTamano, UNIDADES,
   type Filtro, type ProductoVenta, type Rubro,
@@ -218,6 +218,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
       avisar(`Saqué de la venta lo que no se puede comprar al costo: ${fuera.map((l) => `${l.p.nombre} (${precioAlCosto(l.p) === null ? "sin costo cargado" : "otro rubro"})`).join(", ")}.`, "importante");
     }
     setPrecios({}); setCupon(null); setVerCupon(false); setErrorCupon(""); setMsj(""); setError("");
+    setMetodo("transferencia"); // los socios no pagan sus consumos en efectivo
     setAlCosto(c);
   }
   async function consumoDeSocio() {
@@ -283,11 +284,11 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
         p_items: items, p_metodo: metodo, p_nota: nota, p_cupon: alCosto?.codigo ?? cupon?.codigo ?? null, p_celular: alCosto ? null : celCupon || null,
       });
       setMsj(alCosto
-        ? `✓ Consumo de socio al costo: ${pesos(aCobrar)} (${metodo}). Ahorraste ${pesos(consumo?.descuento ?? 0)}.`
+        ? `✓ Consumo de socio al costo: ${pesos(aCobrar)} (${metodo === "cuenta_socio" ? "cargado a tu cuenta" : "transferencia"}). Ahorraste ${pesos(consumo?.descuento ?? 0)}.`
         : `✓ Venta de ${pesos(aCobrar)} registrada (${metodo})${cupon ? ` con el cupón ${cupon.codigo}` : ""}.`);
       setCarrito({}); setPrecios({}); setNota(""); setAbierto(false);
       setCupon(null); setVerCupon(false); setCelCupon(""); setErrorCupon("");
-      if (alCosto) { setAlCosto(null); cargarCuponesSocio(); }
+      if (alCosto) { setAlCosto(null); setMetodo("efectivo"); cargarCuponesSocio(); }
       onVenta();
     } catch (e) { setError((e as Error).message); }
     setEnviando(false);
@@ -337,7 +338,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
           </div>
         </div>
       ) : null}
-      {alCosto ? <BandaAlCosto c={alCosto} consumo={consumo} onSalir={() => { setAlCosto(null); setError(""); }} /> : null}
+      {alCosto ? <BandaAlCosto c={alCosto} consumo={consumo} onSalir={() => { setAlCosto(null); setError(""); setMetodo("efectivo"); }} /> : null}
       <Buscador productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
         onFiltro={(f) => { setFiltro(f); setAgregado(""); }} onEnter={sumarConEnter}
         extra={<button type="button" className="btn btn-chico btn-secundario" style={{ height: 46, flex: "none" }} aria-label="Escanear con la cámara"
@@ -454,8 +455,17 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
           )}
           <div className="separador" />
           <div className="segmentado" role="group" aria-label="Método de pago" style={{ margin: "6px 0 10px" }}>
-            <button aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
-            <button aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+            {alCosto ? (
+              <>
+                <button aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+                <button aria-pressed={metodo === "cuenta_socio"} onClick={() => setMetodo("cuenta_socio")}>A mi cuenta</button>
+              </>
+            ) : (
+              <>
+                <button aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
+                <button aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
+              </>
+            )}
           </div>
           <input className="input-simple" placeholder="Nota (opcional), ej. cancha 19:30" value={nota} onChange={(e) => setNota(e.target.value)} />
           {error ? <p className="error" style={{ margin: "8px 0 0" }}>{error}</p> : null}
@@ -538,7 +548,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
         {ventas?.map((v) => (
           <div key={v.id} className="caja" style={{ opacity: v.anulada_at ? 0.55 : 1 }}>
             <div className="fila">
-              <span>{horaDeInstante(v.creado_at)} · {v.vendido_por.split("@")[0]} · {v.metodo === "efectivo" ? "Efectivo" : "Transferencia"}</span>
+              <span>{horaDeInstante(v.creado_at)} · {v.vendido_por.split("@")[0]} · {textoMetodo(v.metodo)}</span>
               <b style={{ textDecoration: v.anulada_at ? "line-through" : undefined }}>{pesos(v.total)}</b>
             </div>
             <div className="mini">{v.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}{v.nota ? ` · ${v.nota}` : ""}</div>

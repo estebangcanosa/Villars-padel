@@ -1477,7 +1477,7 @@ create table if not exists public.ventas (
   id          uuid primary key default gen_random_uuid(),
   creado_at   timestamptz not null default now(),
   vendido_por text not null default '',
-  metodo      text not null check (metodo in ('efectivo', 'transferencia')),
+  metodo      text not null check (metodo in ('efectivo', 'transferencia', 'cuenta_socio')),
   total       int  not null check (total >= 0),
   nota        text not null default '',
   anulada_at  timestamptz,
@@ -1493,6 +1493,9 @@ alter table public.ventas add column if not exists verificada_por text;
 alter table public.ventas add column if not exists verificada_at timestamptz;
 -- Consumo de un socio con un cupón al costo (se paga el costo: en la ganancia cuenta como margen 0).
 alter table public.ventas add column if not exists consumo_socio boolean not null default false;
+-- Los socios no pagan sus consumos en efectivo: transferencia o "a su cuenta" (cuenta_socio, sólo en consumos de socio).
+alter table public.ventas drop constraint if exists ventas_metodo_check;
+alter table public.ventas add constraint ventas_metodo_check check (metodo in ('efectivo', 'transferencia', 'cuenta_socio'));
 
 create table if not exists public.venta_items (
   id          uuid primary key default gen_random_uuid(),
@@ -1807,13 +1810,20 @@ declare
   v_costo int;
   n int := 0;
 begin
-  if p_metodo not in ('efectivo', 'transferencia') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'cuenta_socio') then raise exception 'Elegí efectivo o transferencia.'; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Agregá al menos un producto.'; end if;
   if v_cod is not null then
     select cu.tipo = 'al_costo' into v_al_costo
       from public.cupon_codigos cc join public.cupones cu on cu.id = cc.cupon_id where cc.codigo = v_cod;
     v_al_costo := coalesce(v_al_costo, false);
     if v_al_costo then perform exigir_socio(); end if;
+  end if;
+  -- Consumo de socio: por transferencia o a su cuenta, nunca en efectivo. "A su cuenta" es sólo para eso.
+  if v_al_costo and p_metodo = 'efectivo' then
+    raise exception 'Los consumos de socio no se pagan en efectivo: elegí transferencia o cargarlo a tu cuenta.';
+  end if;
+  if not v_al_costo and p_metodo = 'cuenta_socio' then
+    raise exception 'Cargar a la cuenta del socio es sólo para consumos de socio al costo.';
   end if;
 
   -- 1) Controla cada producto (precio, stock) y arma las líneas.
@@ -4613,10 +4623,13 @@ begin
                                  from public.venta_items i where i.venta_id = c.venta_id))
                      order by c.creado_at desc) from c), '[]'),
       'totales', coalesce((select json_agg(json_build_object('socio', socio, 'nombre', nombre, 'consumos', n, 'unidades', unid,
-                                                             'precio_venta', pv, 'pagado', pg, 'descuento', d) order by pg desc)
+                                                             'precio_venta', pv, 'pagado', pg, 'descuento', d,
+                                                             'transferencia', tr, 'a_cuenta', ac) order by pg desc)
                              from (select c.socio, min(c.nombre) nombre, count(*) n,
                                           sum((select sum(i.cantidad) from public.venta_items i where i.venta_id = c.venta_id)) unid,
-                                          sum(c.precio_venta) pv, sum(c.pagado) pg, sum(c.descuento) d
+                                          sum(c.precio_venta) pv, sum(c.pagado) pg, sum(c.descuento) d,
+                                          coalesce(sum(c.pagado) filter (where c.metodo = 'transferencia'), 0) tr,
+                                          coalesce(sum(c.pagado) filter (where c.metodo = 'cuenta_socio'), 0) ac
                                      from c where not c.anulado group by c.socio) t), '[]')));
 end $$;
 

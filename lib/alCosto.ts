@@ -40,3 +40,7 @@ export function resumenAlCosto(lineas: { p: ProductoCosto; cantidad: number }[])
 
 // Cuánto le queda de un tope (null = sin tope). Nunca negativo.
 export const quedaDelTope = (tope: number | null, usado: number) => (tope === null ? null : Math.max(0, tope - usado));
+
+// Cómo se pagó una venta. Los consumos de socio no se pagan en efectivo: transferencia o a su cuenta.
+export const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", cuenta_socio: "A cuenta del socio" };
+export const textoMetodo = (m: string) => METODOS[m] ?? m;

@@ -74,7 +74,7 @@ async function como(quien, consulta, params = []) {
   }
 }
 const uno = async (consulta, params = []) => (await db.query(consulta, params)).rows[0];
-const vender = (quien, items, cupon = CODIGO, metodo = "efectivo") =>
+const vender = (quien, items, cupon = CODIGO, metodo = "transferencia") =>
   como(quien, "select admin_vender($1, $2, '', $3, null)", [JSON.stringify(items), metodo, cupon]);
 const hoy = async () => (await uno("select extract(year from hoy_ar())::int anio, extract(month from hoy_ar())::int mes"));
 
@@ -144,6 +144,13 @@ test("cálculo al costo: paga el costo (nunca más que el precio), venta marcada
   assert.equal(r.vendido_sin_costo, 0);
 });
 
+test("el socio no paga en efectivo: transferencia o a su cuenta (y 'a su cuenta' es sólo para consumos de socio)", async () => {
+  await assert.rejects(vender(socio, [{ producto_id: agua, cantidad: 1 }], CODIGO, "efectivo"), /no se pagan en efectivo/);
+  await assert.rejects(vender(socio, [{ producto_id: agua, cantidad: 1 }], null, "cuenta_socio"), /sólo para consumos de socio/);
+  await assert.rejects(vender(empleado, [{ producto_id: agua, cantidad: 1 }], null, "cuenta_socio"), /sólo para consumos de socio/);
+  assert.equal((await uno("select count(*)::int n from ventas where metodo = 'efectivo' or metodo = 'cuenta_socio'")).n, 0);
+});
+
 test("tope de unidades por período", async () => {
   // Ya lleva 3 de 6 este mes.
   const mios = await como(socio, "select mis_cupones_socio()");
@@ -153,7 +160,9 @@ test("tope de unidades por período", async () => {
   assert.equal(mios[0].monto, 5400);
   await assert.rejects(vender(socio, [{ producto_id: agua, cantidad: 4 }]), /tope de 6 unidades por mes: ya llevás 3 y esta compra suma 4/);
   // El tope es por socio: otra socia arranca de cero.
-  const v2 = await vender(socia2, [{ producto_id: agua, cantidad: 4 }]);
+  const v2 = await vender(socia2, [{ producto_id: agua, cantidad: 4 }], CODIGO, "cuenta_socio");
+  // A su cuenta: no entra en ninguna caja de efectivo.
+  assert.equal((await uno("select count(*)::int n from v_caja where ref = $1", [v2])).n, 0);
   assert.equal((await uno("select persona from cupon_usos where venta_id = $1", [v2])).persona, SOCIA2);
   // Y tope de $ también.
   await como(socio, "select admin_guardar_cupon($1)", [{ id: cuponId, nombre: "Socios al costo", tipo: "al_costo", rubros: [bebidas], tope_monto: "6000", periodo: "mes" }]);
@@ -173,6 +182,9 @@ test("consumos de socios: detalle por ítem, filtros y totales por socio", async
   const tAna = todo.totales.find((t) => t.socio === SOCIO);
   assert.deepEqual({ consumos: tAna.consumos, unidades: tAna.unidades, pagado: tAna.pagado, descuento: tAna.descuento }, { consumos: 1, unidades: 3, pagado: 5400, descuento: 1600 });
 
+  const tCaro = todo.totales.find((t) => t.socio === SOCIA2);
+  assert.deepEqual({ transferencia: tCaro.transferencia, a_cuenta: tCaro.a_cuenta }, { transferencia: 0, a_cuenta: 4800 });
+  assert.deepEqual({ transferencia: tAna.transferencia, a_cuenta: tAna.a_cuenta }, { transferencia: 5400, a_cuenta: 0 });
   const soloCaro = await como(socio, "select admin_consumos_socios($1, $2, $3)", [anio, mes, SOCIA2]);
   assert.deepEqual(soloCaro.consumos.map((c) => c.socio), [SOCIA2]);
   const otroMes = await como(socio, "select admin_consumos_socios($1, $2, null)", [anio - 1, mes]);
@@ -201,7 +213,7 @@ test("anular la venta anula el uso del cupón (no se borra), libera el tope y qu
 });
 
 test("los cupones de siempre siguen andando igual", async () => {
-  const v = await vender(empleado, [{ producto_id: alfajor, cantidad: 2 }], "VIEJO10");
+  const v = await vender(empleado, [{ producto_id: alfajor, cantidad: 2 }], "VIEJO10", "efectivo");
   const r = await uno("select total, descuento, consumo_socio from ventas where id = $1", [v]);
   assert.deepEqual(r, { total: 2700, descuento: 300, consumo_socio: false });
   assert.equal((await uno("select costo_unit from venta_items where venta_id = $1", [v])).costo_unit, 900);

@@ -94,6 +94,7 @@ export default function Ingresos() {
               <div className="num"><small>Transferencia</small><b>{pesos(r.por_metodo.transferencia ?? 0)}</b></div>
               <div className="num"><small>Efectivo</small><b>{pesos(r.por_metodo.efectivo ?? 0)}</b></div>
               {r.por_metodo.otro ? <div className="num"><small>Sin método (cobros viejos)</small><b>{pesos(r.por_metodo.otro)}</b></div> : null}
+              {r.por_metodo.cuenta_socio ? <div className="num"><small>A cuenta de socios</small><b>{pesos(r.por_metodo.cuenta_socio)}</b></div> : null}
             </div>
             {r.por_socio.length ? (
               <div className="caja" style={{ marginTop: 10 }}>
@@ -113,6 +114,7 @@ export default function Ingresos() {
                 <div className="num"><small>Vendido ({v.cantidad} ventas)</small><b>{pesos(v.total)}</b></div>
                 <div className="num"><small>Efectivo</small><b>{pesos(v.por_metodo.efectivo ?? 0)}</b></div>
                 <div className="num"><small>Transferencia</small><b>{pesos(v.por_metodo.transferencia ?? 0)}</b></div>
+                {v.por_metodo.cuenta_socio ? <div className="num"><small>A cuenta de socios (consumos al costo)</small><b>{pesos(v.por_metodo.cuenta_socio)}</b></div> : null}
                 <div className="num"><small>Ganancia (ventas − costo)</small><b>{pesos(v.ganancia)}</b>
                   <small>{v.costo ? `costo ${pesos(v.costo)}` : ""}{v.vendido_sin_costo ? ` · ${pesos(v.vendido_sin_costo)} vendidos sin costo cargado` : ""}</small></div>
                 <div className="num"><small>Mercadería en stock (a costo)</small><b>{pesos(v.valor_stock)}</b></div>

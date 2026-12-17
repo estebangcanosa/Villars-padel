@@ -5,6 +5,7 @@ import { rpc } from "@/lib/admin";
 import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 import { avisarError } from "@/components/Dialogos";
 import { descargarCSV } from "@/lib/csv";
+import { textoMetodo } from "@/lib/alCosto";
 
 // Consumos de socios al costo (Cupones → Consumos de socios). Sólo socios: la base lo controla.
 type Item = { nombre: string; cantidad: number; precio_unit: number; pagado: number; descuento: number };
@@ -12,7 +13,7 @@ type Consumo = {
   id: string; venta_id: string; creado_at: string; socio: string; nombre: string; codigo: string; cupon: string; metodo: string;
   precio_venta: number; pagado: number; descuento: number; anulado: boolean; anulado_por: string | null; items: Item[] | null;
 };
-type Total = { socio: string; nombre: string; consumos: number; unidades: number; precio_venta: number; pagado: number; descuento: number };
+type Total = { socio: string; nombre: string; consumos: number; unidades: number; precio_venta: number; pagado: number; descuento: number; transferencia: number; a_cuenta: number };
 type Datos = { socios: { email: string; nombre: string }[]; consumos: Consumo[]; totales: Total[] };
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -34,8 +35,8 @@ export default function ConsumosSocios() {
     const f = new Date(Date.UTC(anio, m - 1 + n, 1));
     setMes(f.toISOString().slice(0, 7));
   };
-  const sumaTot = (d?.totales ?? []).reduce((a, t) => ({ pagado: a.pagado + t.pagado, descuento: a.descuento + t.descuento, venta: a.venta + t.precio_venta }),
-    { pagado: 0, descuento: 0, venta: 0 });
+  const sumaTot = (d?.totales ?? []).reduce((a, t) => ({ pagado: a.pagado + t.pagado, descuento: a.descuento + t.descuento, venta: a.venta + t.precio_venta, a_cuenta: a.a_cuenta + t.a_cuenta }),
+    { pagado: 0, descuento: 0, venta: 0, a_cuenta: 0 });
 
   function csv() {
     if (!d) return;
@@ -52,7 +53,7 @@ export default function ConsumosSocios() {
       { clave: ({ i }) => i.cantidad * i.precio_unit, titulo: "Precio de venta" },
       { clave: ({ i }) => i.pagado, titulo: "Costo pagado" },
       { clave: ({ i }) => i.descuento, titulo: "Descuento" },
-      { clave: ({ c }) => (c.metodo === "efectivo" ? "Efectivo" : "Transferencia"), titulo: "Medio" },
+      { clave: ({ c }) => textoMetodo(c.metodo), titulo: "Medio" },
       { clave: ({ c }) => (c.anulado ? "Anulado" : ""), titulo: "Estado" },
     ]);
   }
@@ -78,6 +79,7 @@ export default function ConsumosSocios() {
             <div className="num"><small>A precio de venta</small><b>{pesos(sumaTot.venta)}</b></div>
             <div className="num"><small>Pagado al costo</small><b>{pesos(sumaTot.pagado)}</b></div>
             <div className="num"><small>Descuento obtenido</small><b>{pesos(sumaTot.descuento)}</b></div>
+            <div className="num"><small>Cargado a cuentas de socios</small><b>{pesos(sumaTot.a_cuenta)}</b></div>
           </div>
 
           {d.totales.length ? (
@@ -85,7 +87,8 @@ export default function ConsumosSocios() {
               <h2 style={{ fontSize: 16, marginBottom: 6 }}>Por socio</h2>
               {d.totales.map((t) => (
                 <div key={t.socio} className="fila">
-                  <span>{t.nombre}<span className="mini" style={{ display: "block" }}>{t.consumos} {t.consumos === 1 ? "consumo" : "consumos"} · {t.unidades} u. · a precio de venta {pesos(t.precio_venta)}</span></span>
+                  <span>{t.nombre}<span className="mini" style={{ display: "block" }}>{t.consumos} {t.consumos === 1 ? "consumo" : "consumos"} · {t.unidades} u. · a precio de venta {pesos(t.precio_venta)}
+                    {" · "}transferencia {pesos(t.transferencia)}{t.a_cuenta ? <> · <b style={{ color: "var(--alerta)" }}>a su cuenta {pesos(t.a_cuenta)}</b></> : null}</span></span>
                   <span style={{ textAlign: "right" }}><b>{pesos(t.pagado)}</b><span className="mini" style={{ display: "block", color: "var(--lima)" }}>ahorro {pesos(t.descuento)}</span></span>
                 </div>
               ))}
@@ -98,7 +101,7 @@ export default function ConsumosSocios() {
               <div key={c.id} className="caja" style={{ opacity: c.anulado ? 0.55 : 1 }}>
                 <div className="fila">
                   <span>{fechaCortaDeInstante(c.creado_at)} {horaDeInstante(c.creado_at)} · <b style={{ color: "var(--blanco)" }}>{c.nombre}</b>
-                    <span className="mini" style={{ display: "block" }}>{c.cupon} · {c.metodo === "efectivo" ? "Efectivo" : "Transferencia"}</span>
+                    <span className="mini" style={{ display: "block" }}>{c.cupon} · {textoMetodo(c.metodo)}</span>
                   </span>
                   <b style={{ textDecoration: c.anulado ? "line-through" : undefined }}>{pesos(c.pagado)}</b>
                 </div>
