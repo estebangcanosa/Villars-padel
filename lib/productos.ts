@@ -8,6 +8,13 @@ export type ProductoBuscable = {
   articulo?: string | null; marca?: string | null; codigo_barras?: string | null;
 };
 
+// Producto como lo devuelve admin_productos (costo: sólo llega para socios).
+export type ProductoVenta = {
+  id: string; nombre: string; rubro_id: string | null; precio: number; controla_stock: boolean;
+  articulo: string; marca: string; tamano: number | null; unidad: string | null; codigo_barras: string | null;
+  stock: number; stock_minimo: number; activo: boolean; costo?: number | null;
+};
+
 export const UNIDADES = ["unidades", "ml", "l", "g", "kg"] as const;
 
 // Minúsculas, sin acentos ni diéresis y con un solo espacio entre palabras: "Agua  Sin GÁS" → "agua sin gas".

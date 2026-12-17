@@ -463,3 +463,44 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .chip-resumen.debe { border-color: var(--peligro); background: rgba(255,107,107,.1); }
 .chip-resumen.debe b { color: var(--peligro); }
 .turno-admin.resaltada, .caja.resaltada { outline: 3px solid var(--lima); outline-offset: 2px; scroll-margin-top: 140px; }
+
+/* ===== Lector de códigos de barras ===== */
+.hoja-grande { max-width: 620px; min-height: min(92dvh, 760px); }
+.escaner-video { position: relative; background: #000; border-radius: var(--radio); overflow: hidden; aspect-ratio: 4 / 3; max-height: 46dvh; width: 100%; margin-bottom: 10px; }
+.escaner-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.escaner-guia { position: absolute; left: 10%; right: 10%; top: 32%; bottom: 32%; border: 3px solid var(--lima); border-radius: 12px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); pointer-events: none; }
+.escaner-guia::after { content: ""; position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: rgba(255, 80, 80, .85); animation: barrido 1.6s ease-in-out infinite alternate; }
+@keyframes barrido { from { transform: translateY(-28px); } to { transform: translateY(28px); } }
+.escaner-estado { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: var(--blanco); font-size: 15px; }
+.escaner-leido { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: var(--lima); color: var(--profundo); font-weight: 800; border-radius: 999px; padding: 6px 14px; font-size: 14px; white-space: nowrap; max-width: 92%; overflow: hidden; text-overflow: ellipsis; }
+.escaner-permiso { background: var(--tarjeta); border: 1px solid var(--alerta); border-radius: var(--radio); padding: 14px; margin-bottom: 10px; }
+.escaner-permiso ol { margin: 6px 0 0; padding-left: 20px; }
+.escaner-permiso li { margin: 3px 0; }
+.escaner-manual { display: flex; gap: 8px; }
+.escaner-manual input { flex: 1; min-width: 0; padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.2); background: var(--noche); color: var(--blanco); font-size: 17px; letter-spacing: .04em; }
+.escaner-manual input:focus { outline: 2px solid var(--lima); outline-offset: 1px; border-color: transparent; }
+.cantidad-pm { display: flex; align-items: center; gap: 0; border: 1px solid var(--linea); border-radius: 12px; overflow: hidden; width: fit-content; }
+.cantidad-pm button { width: 48px; height: 46px; border: 0; background: var(--profundo); color: var(--lima); font-size: 24px; font-weight: 800; }
+.cantidad-pm input { width: 76px; height: 46px; border: 0; background: var(--noche); color: var(--blanco); text-align: center; font-size: 20px; font-weight: 800; }
+.resumen-carga { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
+
+/* ===== Consumos de socios (Cupones) ===== */
+.tabla-consumo { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.tabla-consumo th { text-align: left; font-weight: 600; opacity: .7; padding: 2px 4px; border-bottom: 1px solid rgba(255,255,255,.12); }
+.tabla-consumo td { padding: 3px 4px; }
+.tabla-consumo th:not(:first-child), .tabla-consumo td:not(:first-child) { text-align: right; white-space: nowrap; }
+
+/* ===== Caja y gastos ===== */
+.segmentado-scroll { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.segmentado-scroll::-webkit-scrollbar { display: none; }
+.segmentado-scroll button { white-space: nowrap; flex: none; }
+.filtros-gastos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.filtros-gastos input[type="search"] { grid-column: 1 / -1; }
+@media (min-width: 700px) { .filtros-gastos { grid-template-columns: 2fr 1fr 1fr 1fr; } .filtros-gastos input[type="search"] { grid-column: auto; } }
+.anulado { opacity: .55; }
+.anulado .tachable { text-decoration: line-through; }
+.barra-balance { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; margin-top: 3px; }
+.barra-balance span { display: block; height: 100%; background: var(--lima); border-radius: 3px; }
+.fila-mes { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; text-align: left; width: 100%;
+  background: var(--tarjeta); color: inherit; border: 1px solid var(--linea); border-radius: 10px; padding: 9px 12px; font: inherit; cursor: pointer; }
+.fila-mes.actual { border-color: var(--lima); }

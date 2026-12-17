@@ -12,8 +12,10 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: "/",
     display: "standalone",
     orientation: "portrait",
-    background_color: "#061A47",
-    theme_color: "#03102E",
+    // Azul cancha: la pantalla nativa de Android empalma sin salto con la entrada animada (components/Entrada.tsx).
+    // Ya con la página cargada manda el <meta name="theme-color">, que vuelve a #03102E al terminar la animación.
+    background_color: "#0060d0",
+    theme_color: "#0060d0",
     lang: "es-AR",
     icons: [
       { src: "/iconos/icono-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

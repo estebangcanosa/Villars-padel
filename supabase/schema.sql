@@ -1281,6 +1281,19 @@ begin
       if v_viejo ? k then v_viejo := jsonb_set(v_viejo, array[k], coalesce(to_jsonb(rubro_ruta((v_viejo ->> k)::uuid)), 'null')); end if;
       if v_nuevo ? k then v_nuevo := jsonb_set(v_nuevo, array[k], coalesce(to_jsonb(rubro_ruta((v_nuevo ->> k)::uuid)), 'null')); end if;
     end loop;
+    -- Varios rubros (cupón al costo): "Bebidas, Golosinas › Chocolates".
+    if jsonb_typeof(v_viejo -> 'rubros') = 'array' then v_viejo := jsonb_set(v_viejo, '{rubros}', coalesce(to_jsonb(
+         (select string_agg(rubro_ruta(x::uuid), ', ') from jsonb_array_elements_text(v_viejo -> 'rubros') x)), 'null')); end if;
+    if jsonb_typeof(v_nuevo -> 'rubros') = 'array' then v_nuevo := jsonb_set(v_nuevo, '{rubros}', coalesce(to_jsonb(
+         (select string_agg(rubro_ruta(x::uuid), ', ') from jsonb_array_elements_text(v_nuevo -> 'rubros') x)), 'null')); end if;
+    v_fila := coalesce(v_nuevo, v_viejo);
+  end if;
+  -- La categoría de un gasto o costo fijo, con su nombre.
+  if tg_table_name in ('gastos', 'costos_fijos') then
+    if v_viejo ? 'categoria' then v_viejo := jsonb_set(v_viejo, '{categoria}', to_jsonb(coalesce(
+         (select nombre from public.categorias_gasto where clave = v_viejo ->> 'categoria'), v_viejo ->> 'categoria'))); end if;
+    if v_nuevo ? 'categoria' then v_nuevo := jsonb_set(v_nuevo, '{categoria}', to_jsonb(coalesce(
+         (select nombre from public.categorias_gasto where clave = v_nuevo ->> 'categoria'), v_nuevo ->> 'categoria'))); end if;
     v_fila := coalesce(v_nuevo, v_viejo);
   end if;
   -- En reservas, el total cobrado se ve en los pagos: no se repite acá.
@@ -1320,8 +1333,19 @@ begin
     when 'productos' then v_fila ->> 'nombre'
     when 'rubros' then coalesce((v_fila ->> 'padre_id') || ' › ', '') || (v_fila ->> 'nombre')
     when 'cupones' then 'Cupón ' || (v_fila ->> 'nombre')
+    when 'cupon_usos' then 'Uso del cupón ' || (v_fila ->> 'codigo') || ' · ' || (v_fila ->> 'persona')
+                           || coalesce((select ' · venta $' || v.total from public.ventas v where v.id = (v_fila ->> 'venta_id')::uuid), '')
     when 'ventas' then 'Venta $' || (v_fila ->> 'total') || ' · ' || (v_fila ->> 'metodo')
+                       || case when (v_fila ->> 'consumo_socio')::boolean then ' · consumo de socio' else '' end
     when 'gastos' then (v_fila ->> 'concepto') || ' · $' || (v_fila ->> 'monto')
+                       || case v_fila ->> 'medio' when 'caja' then ' · caja de ' || (v_fila ->> 'pagado_por')
+                                                  when 'bolsillo' then ' · de su bolsillo: ' || (v_fila ->> 'pagado_por')
+                                                  when 'cuenta' then ' · cuenta del club' else '' end
+    when 'reintegros' then 'Reintegro a ' || (v_fila ->> 'persona') || ' · $' || (v_fila ->> 'monto')
+                           || case when v_fila ->> 'medio' = 'caja' then ' · de la caja de ' || (v_fila ->> 'caja_de') else ' · de la cuenta del club' end
+    when 'categorias_gasto' then 'Categoría de gasto ' || (v_fila ->> 'nombre')
+    when 'pagos_cuenta_socio' then 'Pago de la cuenta de ' || (v_fila ->> 'socio') || ' · $' || (v_fila ->> 'monto')
+                                   || case when v_fila ->> 'medio' = 'compensacion' then ' · compensado con lo que el club le debe' else ' · transferencia' end
     when 'senas_fijos' then 'Seña del fijo de ' || (select nombre from public.turnos_fijos where id = (v_fila ->> 'turno_fijo_id')::uuid)
                             || ' · ' || (v_fila ->> 'tipo') || ' $' || (v_fila ->> 'monto')
     when 'costos_fijos' then (v_fila ->> 'concepto') || ' desde ' || (v_fila ->> 'vigente_desde')
@@ -1334,7 +1358,7 @@ begin
   insert into public.cambios (quien, tabla, operacion, registro, referencia, detalle)
   values (v_quien, tg_table_name,
           case tg_op when 'INSERT' then 'alta' when 'UPDATE' then 'cambio' else 'baja' end,
-          coalesce(v_fila ->> 'id', v_fila ->> 'dia', v_fila ->> 'email', ''), coalesce(v_ref, ''), v_detalle);
+          coalesce(v_fila ->> 'id', v_fila ->> 'dia', v_fila ->> 'email', v_fila ->> 'clave', ''), coalesce(v_ref, ''), v_detalle);
   return coalesce(new, old);
 end $$;
 
@@ -1469,7 +1493,7 @@ create table if not exists public.ventas (
   id          uuid primary key default gen_random_uuid(),
   creado_at   timestamptz not null default now(),
   vendido_por text not null default '',
-  metodo      text not null check (metodo in ('efectivo', 'transferencia')),
+  metodo      text not null check (metodo in ('efectivo', 'transferencia', 'cuenta_socio')),
   total       int  not null check (total >= 0),
   nota        text not null default '',
   anulada_at  timestamptz,
@@ -1483,6 +1507,11 @@ alter table public.ventas add column if not exists verificacion text not null de
   check (verificacion in ('no_aplica', 'pendiente', 'confirmada', 'rechazada'));
 alter table public.ventas add column if not exists verificada_por text;
 alter table public.ventas add column if not exists verificada_at timestamptz;
+-- Consumo de un socio con un cupón al costo (se paga el costo: en la ganancia cuenta como margen 0).
+alter table public.ventas add column if not exists consumo_socio boolean not null default false;
+-- Los socios no pagan sus consumos en efectivo: transferencia o "a su cuenta" (cuenta_socio, sólo en consumos de socio).
+alter table public.ventas drop constraint if exists ventas_metodo_check;
+alter table public.ventas add constraint ventas_metodo_check check (metodo in ('efectivo', 'transferencia', 'cuenta_socio'));
 
 create table if not exists public.venta_items (
   id          uuid primary key default gen_random_uuid(),
@@ -1511,6 +1540,8 @@ create table if not exists public.movimientos_stock (
   creado_at   timestamptz not null default now()
 );
 create index if not exists movimientos_producto_idx on public.movimientos_stock (producto_id, creado_at desc);
+-- Costo unitario de la mercadería que entró (ingresos y stock inicial). Con esto se arma el historial de costos.
+alter table public.movimientos_stock add column if not exists costo_unit int check (costo_unit >= 0);
 
 -- Seguridad: sólo socios
 grant select, insert, update, delete on public.rubros, public.productos, public.ventas, public.venta_items, public.movimientos_stock to authenticated;
@@ -1678,7 +1709,9 @@ begin
             coalesce((p ->> 'activo')::boolean, true))
     returning id into v_id;
     if v_inicial <> 0 then
-      perform admin_mover_stock(v_id, v_inicial, 'inicial', 'Stock inicial');
+      update public.productos set stock = stock + v_inicial where id = v_id;
+      insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota, costo_unit)
+      values (v_id, v_inicial, 'inicial', v_email, 'Stock inicial', nullif(p ->> 'costo', '')::int);
     end if;
   else
     update public.productos set
@@ -1713,6 +1746,62 @@ begin
   values (p_producto, p_cantidad, p_motivo, v_email, coalesce(trim(p_nota), ''));
 end $$;
 
+-- Ingreso de mercadería con su costo (carga por código de barras y botón Stock). Sólo socios.
+-- Suma el stock, el costo del producto pasa a ser el de esta compra (siempre se muestra el último)
+-- y queda el movimiento con cantidad, costo unitario y quién lo cargó. p_costo_unit vacío = no cambia el costo.
+-- Devuelve el stock nuevo, el costo anterior y el nuevo, y el precio (para avisar si bajó el margen).
+create or replace function public.admin_ingresar_mercaderia(p_producto uuid, p_cantidad int, p_costo_unit int default null,
+                                                           p_nota text default '') returns json
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_prod public.productos;
+begin
+  if coalesce(p_cantidad, 0) <= 0 then raise exception 'Poné cuántas unidades entraron (1 o más).'; end if;
+  if p_cantidad > 100000 then raise exception 'Revisá la cantidad: % unidades es demasiado.', p_cantidad; end if;
+  if p_costo_unit is not null and p_costo_unit < 0 then raise exception 'El costo no puede ser negativo.'; end if;
+  select * into v_prod from public.productos where id = p_producto for update;
+  if not found then raise exception 'No encontramos ese producto. Actualizá la página.'; end if;
+  if not v_prod.controla_stock then raise exception '% no controla stock: activalo en Editar para cargarle mercadería.', v_prod.nombre; end if;
+  update public.productos set stock = stock + p_cantidad, costo = coalesce(p_costo_unit, costo) where id = p_producto;
+  insert into public.movimientos_stock (producto_id, cantidad, motivo, quien, nota, costo_unit)
+  values (p_producto, p_cantidad, 'ingreso', v_email, coalesce(trim(p_nota), ''), p_costo_unit);
+  return json_build_object('stock', v_prod.stock + p_cantidad, 'costo_anterior', v_prod.costo,
+                           'costo', coalesce(p_costo_unit, v_prod.costo), 'precio', v_prod.precio);
+end $$;
+
+-- Cambia sólo el precio de venta (ej. después de un ingreso con costo más alto). Sólo socios. Queda en Cambios.
+create or replace function public.admin_precio_producto(p_producto uuid, p_precio int) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  if coalesce(p_precio, -1) < 0 then raise exception 'Poné un precio (0 o más).'; end if;
+  update public.productos set precio = p_precio where id = p_producto;
+  if not found then raise exception 'No encontramos ese producto.'; end if;
+end $$;
+
+-- Historial de costos de un producto, más nuevo primero (sólo socios):
+-- cada ingreso de mercadería con costo, el stock inicial, y los cambios de costo hechos a mano en Editar.
+create or replace function public.admin_historial_costos(p_producto uuid) returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return coalesce((select json_agg(x order by x.fecha desc) from (
+    select m.creado_at fecha, m.costo_unit costo, m.motivo origen, m.cantidad, m.quien
+      from public.movimientos_stock m
+     where m.producto_id = p_producto and m.costo_unit is not null and m.motivo in ('ingreso', 'inicial')
+    union all
+    -- Costo cargado o cambiado en el formulario (los que vienen de un ingreso ya están arriba: misma transacción).
+    select c.creado_at, case when c.operacion = 'alta' then (c.detalle ->> 'costo')::int
+                             else (c.detalle -> 'costo' ->> 'despues')::int end, 'edicion', null, c.quien
+      from public.cambios c
+     where c.tabla = 'productos' and c.registro = p_producto::text and c.detalle ? 'costo'
+       and case when c.operacion = 'alta' then c.detalle ->> 'costo' else c.detalle -> 'costo' ->> 'despues' end is not null
+       and not exists (select 1 from public.movimientos_stock m
+                        where m.producto_id = p_producto and m.creado_at = c.creado_at and m.costo_unit is not null)
+  ) x), '[]');
+end $$;
+
 -- Registra una venta. p_items = [{producto_id, cantidad, precio_unit?}]  (precio_unit vacío = precio del producto)
 -- p_cupon: código de descuento opcional · p_celular: de quien lo usa (clientes con límite por persona).
 drop function if exists public.admin_vender(jsonb, text, text);
@@ -1732,11 +1821,26 @@ declare
   v_desc int;
   v_desc_total int := 0;
   v_cupon record;
-  v_cod text := nullif(upper(trim(coalesce(p_cupon, ''))), '');
+  v_cod text := nullif(upper(regexp_replace(coalesce(p_cupon, ''), '\s', '', 'g')), '');
+  v_al_costo boolean := false;
+  v_costo int;
   n int := 0;
 begin
-  if p_metodo not in ('efectivo', 'transferencia') then raise exception 'Elegí efectivo o transferencia.'; end if;
+  if p_metodo not in ('efectivo', 'transferencia', 'cuenta_socio') then raise exception 'Elegí efectivo o transferencia.'; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then raise exception 'Agregá al menos un producto.'; end if;
+  if v_cod is not null then
+    select cu.tipo = 'al_costo' into v_al_costo
+      from public.cupon_codigos cc join public.cupones cu on cu.id = cc.cupon_id where cc.codigo = v_cod;
+    v_al_costo := coalesce(v_al_costo, false);
+    if v_al_costo then perform exigir_socio(); end if;
+  end if;
+  -- Consumo de socio: por transferencia o a su cuenta, nunca en efectivo. "A su cuenta" es sólo para eso.
+  if v_al_costo and p_metodo = 'efectivo' then
+    raise exception 'Los consumos de socio no se pagan en efectivo: elegí transferencia o cargarlo a tu cuenta.';
+  end if;
+  if not v_al_costo and p_metodo = 'cuenta_socio' then
+    raise exception 'Cargar a la cuenta del socio es sólo para consumos de socio al costo.';
+  end if;
 
   -- 1) Controla cada producto (precio, stock) y arma las líneas.
   for v_item in select * from jsonb_array_elements(p_items) loop
@@ -1744,7 +1848,8 @@ begin
     if not found then raise exception 'Un producto ya no existe. Actualizá la página.'; end if;
     v_cant := (v_item ->> 'cantidad')::int;
     if coalesce(v_cant, 0) <= 0 then raise exception 'Cantidad inválida para %.', v_prod.nombre; end if;
-    v_precio := coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio);
+    -- Al costo, el precio de venta es siempre el de lista (el descuento es la diferencia con el costo).
+    v_precio := case when v_al_costo then v_prod.precio else coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio) end;
     if v_precio < 0 then raise exception 'Precio inválido para %.', v_prod.nombre; end if;
     if v_precio <> v_prod.precio and not es_socio() then
       raise exception 'Sólo un socio puede cambiar el precio de %.', v_prod.nombre;
@@ -1752,18 +1857,23 @@ begin
     if v_prod.controla_stock and v_prod.stock < v_cant then
       raise exception 'No alcanza el stock de % (quedan %).', v_prod.nombre, v_prod.stock;
     end if;
-    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'rubro_id', v_prod.rubro_id,
+    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'nombre', v_prod.nombre, 'rubro_id', v_prod.rubro_id,
                                                'rubro_padre', (select padre_id from public.rubros where id = v_prod.rubro_id),
-                                               'cantidad', v_cant, 'precio', v_precio);
+                                               'cantidad', v_cant, 'precio', v_precio, 'costo', v_prod.costo);
   end loop;
 
   -- 2) Cupón: cuánto se descuenta en cada línea.
   if v_cod is not null then
     select * into v_cupon from cupon_controlar(v_cod, 'ventas', normalizar_celular(p_celular));
-    v_descs := cupon_descuento_lineas(v_cupon.tipo, v_cupon.valor, v_cupon.tope, v_cupon.rubro_id, v_cupon.producto_id, v_lineas);
+    if v_al_costo then
+      v_descs := cupon_al_costo(v_cupon.id, cupon_persona(v_cupon.para, null), v_lineas) -> 'lineas';
+    else
+      v_descs := cupon_descuento_lineas(v_cupon.tipo, v_cupon.valor, v_cupon.tope, v_cupon.rubro_id, v_cupon.producto_id, v_lineas);
+    end if;
   end if;
 
-  insert into public.ventas (vendido_por, metodo, total, nota, cupon) values (v_email, p_metodo, 0, coalesce(trim(p_nota), ''), v_cod)
+  insert into public.ventas (vendido_por, metodo, total, nota, cupon, consumo_socio)
+  values (v_email, p_metodo, 0, coalesce(trim(p_nota), ''), v_cod, v_al_costo)
   returning id into v_venta;
 
   -- 3) Guarda las líneas y descuenta el stock.
@@ -1773,9 +1883,11 @@ begin
     v_precio := (v_lineas -> n ->> 'precio')::int;
     v_desc := coalesce((v_descs ->> n)::int, 0);
     n := n + 1;
+    -- Al costo, el costo de la línea es lo que pagó el socio: margen 0.
+    v_costo := case when v_al_costo then v_precio - v_desc / v_cant else v_prod.costo end;
 
     insert into public.venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, subtotal, costo_unit, descuento)
-    values (v_venta, v_prod.id, v_prod.nombre, v_cant, v_precio, v_cant * v_precio - v_desc, v_prod.costo, v_desc);
+    values (v_venta, v_prod.id, v_prod.nombre, v_cant, v_precio, v_cant * v_precio - v_desc, v_costo, v_desc);
     v_total := v_total + v_cant * v_precio - v_desc;
     v_desc_total := v_desc_total + v_desc;
 
@@ -1793,7 +1905,7 @@ begin
   return v_venta;
 end $$;
 
--- Anula una venta y devuelve el stock. Queda registrada (no se borra).
+-- Anula una venta y devuelve el stock. Queda registrada (no se borra), y el uso del cupón queda anulado.
 create or replace function public.admin_anular_venta(p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_email text := exigir_socio(); m record;
@@ -1805,6 +1917,7 @@ begin
     insert into public.movimientos_stock (producto_id, cantidad, motivo, venta_id, quien, nota)
     values (m.producto_id, -m.cantidad, 'anulacion', p_id, v_email, 'Venta anulada');
   end loop;
+  update public.cupon_usos set anulado_at = now(), anulado_por = v_email where venta_id = p_id and anulado_at is null;
 end $$;
 
 -- Ventas de un día (hora argentina), con sus productos.
@@ -1816,7 +1929,7 @@ begin
     select json_agg(json_build_object(
              'id', v.id, 'creado_at', v.creado_at, 'vendido_por', v.vendido_por, 'metodo', v.metodo,
              'total', v.total, 'nota', v.nota, 'anulada_at', v.anulada_at, 'anulada_por', v.anulada_por,
-             'descuento', v.descuento, 'cupon', v.cupon,
+             'descuento', v.descuento, 'cupon', v.cupon, 'consumo_socio', v.consumo_socio,
              'por_confirmar', v.verificacion = 'pendiente' and es_socio(),
              'items', (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad,
                                                          'precio_unit', i.precio_unit, 'subtotal', i.subtotal))
@@ -1882,11 +1995,13 @@ begin
 end $$;
 
 grant execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_ingresar_mercaderia(uuid, int, int, text), public.admin_precio_producto(uuid, int), public.admin_historial_costos(uuid),
   public.admin_rubros(), public.admin_guardar_rubro(jsonb), public.admin_mover_rubro(uuid, int),
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text, text, text),
   public.admin_anular_venta(uuid), public.admin_ventas_dia(date), public.admin_movimientos(uuid),
   public.admin_resumen_ventas(int, int) to authenticated;
 revoke execute on function public.admin_productos(), public.admin_guardar_producto(jsonb),
+  public.admin_ingresar_mercaderia(uuid, int, int, text), public.admin_precio_producto(uuid, int), public.admin_historial_costos(uuid),
   public.admin_rubros(), public.admin_guardar_rubro(jsonb), public.admin_mover_rubro(uuid, int),
   public.rubro_ruta(uuid),
   public.admin_mover_stock(uuid, int, text, text), public.admin_vender(jsonb, text, text, text, text),
@@ -1899,14 +2014,15 @@ revoke execute on function public.admin_productos(), public.admin_guardar_produc
 --     historial de horarios y las definiciones únicas de "turno" y "caja".
 -- ---------------------------------------------------------------------
 
--- Gastos del club. medio: caja (efectivo de la caja de pagado_por) | cuenta (cuenta del club) | otro
+-- Gastos del club. medio: caja (efectivo de la caja de pagado_por) | cuenta (cuenta del club) |
+-- bolsillo (lo puso pagado_por de su bolsillo: queda a reintegrarle) | otro (gastos viejos)
 create table if not exists public.gastos (
   id          uuid primary key default gen_random_uuid(),
   fecha       date not null default hoy_ar(),
   concepto    text not null,
-  categoria   text not null check (categoria in ('alquiler', 'luz', 'mantenimiento', 'insumos', 'otros')),
+  categoria   text not null,                    -- clave de categorias_gasto
   monto       int  not null check (monto > 0),
-  medio       text not null default 'cuenta' check (medio in ('caja', 'cuenta', 'otro')),
+  medio       text not null default 'cuenta',   -- ver gastos_medio_check
   pagado_por  text not null default '',
   nota        text not null default '',
   creado_por  text not null default '',
@@ -1920,7 +2036,7 @@ create index if not exists gastos_fecha_idx on public.gastos (fecha);
 create table if not exists public.costos_fijos (
   id            uuid primary key default gen_random_uuid(),
   concepto      text not null,                  -- ej. "Alquiler del terreno"
-  categoria     text not null default 'alquiler' check (categoria in ('alquiler', 'luz', 'mantenimiento', 'insumos', 'otros')),
+  categoria     text not null default 'alquiler', -- clave de categorias_gasto
   monto         int  not null check (monto >= 0), -- 0 = deja de existir desde ese mes
   vigente_desde date not null,                  -- primer día del mes
   creado_por    text not null default '',
@@ -1950,6 +2066,91 @@ alter table public.liquidaciones drop constraint if exists liquidaciones_destino
 alter table public.liquidaciones add constraint liquidaciones_destino_check check (destino in ('cuenta', 'socio'));
 alter table public.liquidaciones drop constraint if exists liquidaciones_estado_check;
 alter table public.liquidaciones add constraint liquidaciones_estado_check check (estado in ('pendiente', 'confirmada'));
+
+-- Categorías de gastos (editables por los socios), quién pagó y reintegros.
+-- 1) Categorías de gastos ----------------------------------------------------------------------------
+create table if not exists public.categorias_gasto (
+  clave     text primary key check (clave ~ '^[a-z0-9_-]{1,40}$'),
+  nombre    text not null check (trim(nombre) <> ''),
+  orden     int  not null default 0,
+  activo    boolean not null default true,
+  creado_at timestamptz not null default now()
+);
+create unique index if not exists categorias_gasto_nombre on public.categorias_gasto (lower(nombre));
+insert into public.categorias_gasto (clave, nombre, orden) values
+  ('alquiler', 'Alquiler', 1), ('luz', 'Luz', 2), ('mantenimiento', 'Mantenimiento', 3), ('insumos', 'Insumos', 4), ('otros', 'Otros', 5)
+on conflict (clave) do nothing;
+-- Por las dudas, cualquier categoría que ya estuviera usada y no esté en la lista.
+insert into public.categorias_gasto (clave, nombre, orden)
+select c, initcap(c), 100 from (select categoria c from public.gastos union select categoria from public.costos_fijos) x
+ where c ~ '^[a-z0-9_-]{1,40}$' and not exists (select 1 from public.categorias_gasto k where k.clave = x.c)
+on conflict do nothing;
+
+alter table public.gastos drop constraint if exists gastos_categoria_check;
+alter table public.gastos drop constraint if exists gastos_categoria_fk;
+alter table public.gastos add constraint gastos_categoria_fk foreign key (categoria) references public.categorias_gasto(clave) on update cascade;
+alter table public.costos_fijos drop constraint if exists costos_fijos_categoria_check;
+alter table public.costos_fijos drop constraint if exists costos_fijos_categoria_fk;
+alter table public.costos_fijos add constraint costos_fijos_categoria_fk foreign key (categoria) references public.categorias_gasto(clave) on update cascade;
+
+-- 2) Quién pagó y reintegros ----------------------------------------------------------------------
+alter table public.gastos drop constraint if exists gastos_medio_check;
+alter table public.gastos add constraint gastos_medio_check check (medio in ('caja', 'cuenta', 'bolsillo', 'otro'));
+create index if not exists gastos_pagado_por_idx on public.gastos (pagado_por) where medio = 'bolsillo';
+
+create table if not exists public.reintegros (
+  id          uuid primary key default gen_random_uuid(),
+  persona     text not null,                     -- a quién se le devuelve (email)
+  monto       int  not null check (monto > 0),
+  medio       text not null check (medio in ('cuenta', 'caja')),
+  caja_de     text not null default '',          -- medio caja: de qué caja salió el efectivo
+  nota        text not null default '',
+  creado_por  text not null default '',
+  creado_at   timestamptz not null default now(),
+  anulado_at  timestamptz,
+  anulado_por text,
+  constraint reintegros_caja check (medio = 'cuenta' or caja_de <> '')
+);
+create index if not exists reintegros_persona_idx on public.reintegros (persona);
+
+-- Seguridad: sólo socios leen las tablas; lo demás pasa por las funciones de abajo. Todo queda en Cambios.
+revoke all on public.categorias_gasto, public.reintegros from anon;
+do $$
+declare t text;
+begin
+  foreach t in array array['categorias_gasto', 'reintegros'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists socios_todo on public.%I', t);
+    execute format('create policy socios_todo on public.%I for all to authenticated using (public.es_socio()) with check (public.es_socio())', t);
+    execute format('drop trigger if exists registrar_cambio on public.%I', t);
+    execute format('create trigger registrar_cambio after insert or update or delete on public.%I
+                    for each row execute function public.registrar_cambio()', t);
+  end loop;
+end $$;
+
+-- Cuentas de los socios: pagos de lo que cargaron "a su cuenta" en el buffet (transferencia o compensación con reintegros).
+create table if not exists public.pagos_cuenta_socio (
+  id          uuid primary key default gen_random_uuid(),
+  socio       text not null,                      -- email del socio que paga
+  monto       int  not null check (monto > 0),
+  medio       text not null check (medio in ('transferencia', 'compensacion')),
+  nota        text not null default '',
+  creado_por  text not null default '',
+  creado_at   timestamptz not null default now(),
+  anulado_at  timestamptz,
+  anulado_por text
+);
+create index if not exists pagos_cuenta_socio_socio_idx on public.pagos_cuenta_socio (socio);
+
+revoke all on public.pagos_cuenta_socio from anon;
+alter table public.pagos_cuenta_socio enable row level security;
+drop policy if exists socios_todo on public.pagos_cuenta_socio;
+create policy socios_todo on public.pagos_cuenta_socio for all to authenticated using (public.es_socio()) with check (public.es_socio());
+drop trigger if exists registrar_cambio on public.pagos_cuenta_socio;
+create trigger registrar_cambio after insert or update or delete on public.pagos_cuenta_socio
+  for each row execute function public.registrar_cambio();
+
+
 
 -- Historial de la grilla de horarios, para calcular la ocupación de meses pasados con la grilla de ese momento.
 create table if not exists public.horarios_historial (
@@ -2031,6 +2232,7 @@ select r.id, r.codigo, r.tipo, r.inicio, r.fin,
 
 -- *** DEFINICIÓN ÚNICA DE CAJA (efectivo en manos de cada persona) ***
 -- + cobros en efectivo de turnos y ventas · − devoluciones en efectivo · − gastos pagados con la caja · − liquidaciones
+-- − reintegros pagados con el efectivo de la caja
 create or replace view public.v_caja as
 select p.cobrado_por as persona, p.monto, p.creado_at as fecha,
        case when p.monto > 0 then 'cobro_turno' else 'devolucion' end as concepto, p.id::text as ref
@@ -2051,7 +2253,10 @@ select l.recibido_por, l.monto, coalesce(l.confirmado_at, l.creado_at), 'recibid
 union all
 select sf.quien, case when sf.tipo = 'cobro' then sf.monto else -sf.monto end, sf.creado_at, 'sena_fijo', sf.id::text
   from public.senas_fijos sf
- where sf.metodo = 'efectivo' and sf.tipo in ('cobro', 'devolucion') and sf.anulado_at is null and sf.quien <> '';
+ where sf.metodo = 'efectivo' and sf.tipo in ('cobro', 'devolucion') and sf.anulado_at is null and sf.quien <> ''
+union all
+select r.caja_de, -r.monto, r.creado_at, 'reintegro', r.id::text
+  from public.reintegros r where r.medio = 'caja' and r.anulado_at is null;
 
 -- Las vistas sólo se usan desde funciones (no se leen directo desde la web).
 revoke all on public.v_turnos, public.v_caja from anon, authenticated;
@@ -2344,7 +2549,8 @@ begin
   return coalesce((select json_agg(json_build_object(
             'persona', x.persona, 'nombre', coalesce(a.nombre, ''), 'rol', coalesce(a.rol, ''),
             'cobros_turnos', x.cobros, 'ventas', x.ventas, 'devoluciones', x.devoluciones,
-            'gastos', x.gastos, 'liquidado', x.liquidado, 'senas_fijos', x.senas_fijos, 'recibido', x.recibido, 'saldo', x.saldo,
+            'gastos', x.gastos, 'liquidado', x.liquidado, 'senas_fijos', x.senas_fijos, 'recibido', x.recibido,
+            'reintegros', x.reintegros, 'saldo', x.saldo,
             'pendiente_confirmar', coalesce((select sum(l.monto) from public.liquidaciones l
                                               where l.persona = x.persona and l.estado = 'pendiente' and l.anulado_at is null), 0),
             'ultima_liquidacion', (select max(creado_at) from public.liquidaciones l where l.persona = x.persona and l.anulado_at is null))
@@ -2357,6 +2563,7 @@ begin
                  coalesce(-sum(monto) filter (where concepto = 'liquidacion'), 0) liquidado,
                  coalesce(sum(monto) filter (where concepto = 'sena_fijo'), 0) senas_fijos,
                  coalesce(sum(monto) filter (where concepto = 'recibido'), 0) recibido,
+                 coalesce(-sum(monto) filter (where concepto = 'reintegro'), 0) reintegros,
                  sum(monto) saldo
             from v_caja group by persona) x
     left join public.admins a on a.email = x.persona), '[]');
@@ -2483,38 +2690,66 @@ revoke execute on function public.est_uso(date, date), public.est_clientes(date,
 -- ---------------------------------------------------------------------
 create or replace function public.admin_gastos(p_desde date, p_hasta date) returns json
 language plpgsql stable security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_socio boolean := es_socio();
 begin
-  perform exigir_socio();
   return coalesce((select json_agg(json_build_object('id', g.id, 'fecha', g.fecha, 'concepto', g.concepto,
-            'categoria', g.categoria, 'monto', g.monto, 'medio', g.medio, 'pagado_por', g.pagado_por,
-            'pagado_por_nombre', coalesce(a.nombre, ''), 'nota', g.nota, 'anulado_at', g.anulado_at)
+            'categoria', g.categoria, 'categoria_nombre', coalesce(k.nombre, g.categoria), 'monto', g.monto, 'medio', g.medio,
+            'pagado_por', g.pagado_por, 'pagado_por_nombre', coalesce(a.nombre, ''), 'nota', g.nota,
+            'creado_por', g.creado_por, 'creado_at', g.creado_at, 'anulado_at', g.anulado_at, 'anulado_por', g.anulado_por)
           order by g.fecha desc, g.creado_at desc)
-    from public.gastos g left join public.admins a on a.email = g.pagado_por
-   where g.fecha between p_desde and p_hasta), '[]');
+    from public.gastos g
+    left join public.admins a on a.email = g.pagado_por
+    left join public.categorias_gasto k on k.clave = g.categoria
+   where g.fecha between p_desde and p_hasta
+     and (v_socio or g.creado_por = v_email or g.pagado_por = v_email)), '[]');
 end $$;
 
--- p = {fecha, concepto, categoria, monto, medio (caja|cuenta|otro), pagado_por, nota}
-create or replace function public.admin_guardar_gasto(p jsonb) returns void
+-- Carga un gasto. p = {fecha, concepto, categoria (clave), monto, medio (caja|cuenta|bolsillo), pagado_por, nota}
+--   caja: efectivo de la caja de pagado_por · cuenta: cuenta del club (sólo socios) · bolsillo: queda a reintegrarle.
+-- Un empleado sólo carga con su caja o de su bolsillo, y sólo a su nombre.
+drop function if exists public.admin_guardar_gasto(jsonb);
+create or replace function public.admin_guardar_gasto(p jsonb) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_socio();
+declare
+  v_email text := exigir_admin();
+  v_medio text := coalesce(nullif(p ->> 'medio', ''), 'caja');
+  v_quien text := lower(trim(coalesce(nullif(p ->> 'pagado_por', ''), v_email)));
+  v_cat text := coalesce(nullif(p ->> 'categoria', ''), 'otros');
+  v_monto int := nullif(regexp_replace(coalesce(p ->> 'monto', ''), '\D', '', 'g'), '')::int;
+  v_id uuid;
 begin
   if coalesce(trim(p ->> 'concepto'), '') = '' then raise exception 'Poné un concepto.'; end if;
-  if coalesce(nullif(p ->> 'monto', '')::int, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
-  if p ->> 'medio' = 'caja' and coalesce(p ->> 'pagado_por', '') = '' then
-    raise exception 'Elegí de qué caja salió la plata.';
+  if coalesce(v_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if v_medio not in ('caja', 'cuenta', 'bolsillo') then raise exception 'Elegí quién pagó.'; end if;
+  if not exists (select 1 from public.categorias_gasto where clave = v_cat and activo) then
+    raise exception 'Elegí una categoría.';
+  end if;
+  if not es_socio() then
+    if v_medio = 'cuenta' then raise exception 'Los gastos de la cuenta del club los carga un socio.'; end if;
+    if v_quien <> v_email then raise exception 'Sólo un socio puede cargar un gasto a nombre de otro.'; end if;
+  end if;
+  if v_medio = 'cuenta' then v_quien := '';
+  elsif not exists (select 1 from public.admins where email = v_quien) then
+    raise exception 'Elegí a alguien del equipo.';
   end if;
   insert into public.gastos (fecha, concepto, categoria, monto, medio, pagado_por, nota, creado_por)
-  values (coalesce(nullif(p ->> 'fecha', '')::date, hoy_ar()), trim(p ->> 'concepto'), coalesce(p ->> 'categoria', 'otros'),
-          (p ->> 'monto')::int, coalesce(p ->> 'medio', 'cuenta'), lower(coalesce(p ->> 'pagado_por', v_email)),
-          coalesce(trim(p ->> 'nota'), ''), v_email);
+  values (coalesce(nullif(p ->> 'fecha', '')::date, hoy_ar()), trim(p ->> 'concepto'), v_cat, v_monto, v_medio, v_quien,
+          coalesce(trim(p ->> 'nota'), ''), v_email)
+  returning id into v_id;
+  return v_id;
 end $$;
 
 create or replace function public.admin_anular_gasto(p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_email text := exigir_socio();
+declare v_email text := exigir_socio(); g public.gastos;
 begin
-  update public.gastos set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  select * into g from public.gastos where id = p_id and anulado_at is null for update;
   if not found then raise exception 'Ese gasto ya estaba anulado.'; end if;
+  if g.medio = 'bolsillo' and saldo_reintegro(g.pagado_por) < g.monto then
+    raise exception 'A % ya se le reintegró este gasto: anulá primero el reintegro.',
+      coalesce(nullif((select nombre from public.admins where email = g.pagado_por), ''), g.pagado_por);
+  end if;
+  update public.gastos set anulado_at = now(), anulado_por = v_email where id = p_id;
 end $$;
 
 create or replace function public.admin_costos_fijos() returns json
@@ -2563,6 +2798,172 @@ begin
     left join public.admins a on a.email = l.persona
     left join public.admins b on b.email = l.recibido_por), '[]');
 end $$;
+
+-- Reintegros, categorías de gastos, balance y equipo (ver Caja y gastos).
+create or replace function public.saldo_reintegro(p_persona text) returns int
+language sql stable security definer set search_path = public as $$
+  select (coalesce((select sum(monto) from public.gastos
+                     where medio = 'bolsillo' and pagado_por = p_persona and anulado_at is null), 0)
+        - coalesce((select sum(monto) from public.reintegros where persona = p_persona and anulado_at is null), 0)
+        - coalesce((select sum(monto) from public.pagos_cuenta_socio
+                     where socio = p_persona and medio = 'compensacion' and anulado_at is null), 0))::int
+$$;
+
+create or replace function public.admin_reintegros() returns json
+language plpgsql stable security definer set search_path = public as $$
+declare v_email text := exigir_admin(); v_socio boolean := es_socio();
+begin
+  return json_build_object(
+    'pendientes', coalesce((select json_agg(json_build_object('persona', x.persona, 'nombre', coalesce(a.nombre, ''),
+                     'gastado', x.gastado, 'reintegrado', x.gastado - x.saldo, 'saldo', x.saldo,
+                     'gastos', (select json_agg(json_build_object('id', g.id, 'fecha', g.fecha, 'concepto', g.concepto, 'monto', g.monto)
+                                                order by g.fecha desc)
+                                  from public.gastos g where g.medio = 'bolsillo' and g.pagado_por = x.persona and g.anulado_at is null))
+                   order by x.saldo desc)
+      from (select p persona,
+                   coalesce((select sum(monto) from public.gastos where medio = 'bolsillo' and pagado_por = p and anulado_at is null), 0)::int gastado,
+                   saldo_reintegro(p) saldo
+              from (select distinct pagado_por p from public.gastos where medio = 'bolsillo') q) x
+      left join public.admins a on a.email = x.persona
+     where x.saldo > 0 and (v_socio or x.persona = v_email)), '[]'),
+    'historial', coalesce((select json_agg(json_build_object('id', r.id, 'persona', r.persona, 'nombre', coalesce(a.nombre, ''),
+                     'monto', r.monto, 'medio', r.medio, 'caja_de', r.caja_de, 'caja_nombre', coalesce(b.nombre, ''), 'nota', r.nota,
+                     'creado_por', r.creado_por, 'creado_at', r.creado_at, 'anulado_at', r.anulado_at, 'anulado_por', r.anulado_por)
+                   order by r.creado_at desc)
+      from (select * from (
+              select id, persona, monto, medio, caja_de, nota, creado_por, creado_at, anulado_at, anulado_por from public.reintegros
+              union all
+              select id, socio, monto, 'compensacion', '', nota, creado_por, creado_at, anulado_at, anulado_por
+                from public.pagos_cuenta_socio where medio = 'compensacion') t
+             where v_socio or t.persona = v_email order by t.creado_at desc limit 200) r
+      left join public.admins a on a.email = r.persona
+      left join public.admins b on b.email = r.caja_de), '[]'));
+end $$;
+
+create or replace function public.admin_reintegrar(p_persona text, p_monto int, p_medio text, p_caja text default null,
+                                                   p_nota text default '') returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_persona text := lower(trim(coalesce(p_persona, '')));
+  v_caja text := lower(trim(coalesce(p_caja, '')));
+  v_saldo int;
+  v_id uuid;
+begin
+  perform pg_advisory_xact_lock(hashtext('reintegro:' || v_persona));
+  v_saldo := saldo_reintegro(v_persona);
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if v_saldo <= 0 then raise exception 'No hay nada para reintegrarle.'; end if;
+  if p_monto > v_saldo then raise exception 'Se le deben % : no se le puede reintegrar más.', '$' || v_saldo; end if;
+  if p_medio not in ('cuenta', 'caja') then raise exception 'Elegí desde dónde se le paga.'; end if;
+  if p_medio = 'caja' and not exists (select 1 from public.admins where email = v_caja) then
+    raise exception 'Elegí de qué caja sale el efectivo.';
+  end if;
+  insert into public.reintegros (persona, monto, medio, caja_de, nota, creado_por)
+  values (v_persona, p_monto, p_medio, case when p_medio = 'caja' then v_caja else '' end, coalesce(trim(p_nota), ''), v_email)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create or replace function public.admin_anular_reintegro(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.reintegros set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  if not found then raise exception 'Ese reintegro ya estaba anulado.'; end if;
+end $$;
+
+create or replace function public.admin_categorias_gasto() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_admin();
+  return coalesce((select json_agg(json_build_object('clave', k.clave, 'nombre', k.nombre, 'orden', k.orden, 'activo', k.activo,
+            'usos', (select count(*) from public.gastos g where g.categoria = k.clave)
+                    + (select count(*) from public.costos_fijos c where c.categoria = k.clave))
+          order by k.orden, k.nombre) from public.categorias_gasto k), '[]');
+end $$;
+
+create or replace function public.admin_guardar_categoria_gasto(p jsonb) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_clave text := nullif(trim(coalesce(p ->> 'clave', '')), '');
+  v_nombre text := regexp_replace(trim(coalesce(p ->> 'nombre', '')), '\s+', ' ', 'g');
+  v_base text;
+  n int := 1;
+begin
+  perform exigir_socio();
+  if v_nombre = '' then raise exception 'Poné un nombre.'; end if;
+  if length(v_nombre) > 40 then raise exception 'El nombre puede tener hasta 40 letras.'; end if;
+  if exists (select 1 from public.categorias_gasto where lower(nombre) = lower(v_nombre) and clave is distinct from v_clave) then
+    raise exception 'Ya hay una categoría "%".', v_nombre;
+  end if;
+  if v_clave is null then
+    v_base := left(trim(both '-' from regexp_replace(lower(translate(v_nombre, 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun')), '[^a-z0-9]+', '-', 'g')), 30);
+    if v_base = '' then v_base := 'categoria'; end if;
+    v_clave := v_base;
+    while exists (select 1 from public.categorias_gasto where clave = v_clave) loop
+      n := n + 1; v_clave := v_base || '-' || n;
+    end loop;
+    insert into public.categorias_gasto (clave, nombre, orden)
+    values (v_clave, v_nombre, (select coalesce(max(orden), 0) + 1 from public.categorias_gasto));
+  else
+    update public.categorias_gasto set nombre = v_nombre, activo = coalesce((p ->> 'activo')::boolean, activo) where clave = v_clave;
+    if not found then raise exception 'Esa categoría ya no existe. Actualizá la página.'; end if;
+  end if;
+  return v_clave;
+end $$;
+
+create or replace function public.admin_mover_categoria_gasto(p_clave text, p_dir int) returns void
+language plpgsql security definer set search_path = public as $$
+declare k public.categorias_gasto; o public.categorias_gasto;
+begin
+  perform exigir_socio();
+  -- Primero se numeran en orden, así no hay empates.
+  update public.categorias_gasto c set orden = x.n
+    from (select clave, row_number() over (order by orden, nombre) n from public.categorias_gasto) x
+   where x.clave = c.clave and c.orden is distinct from x.n;
+  select * into k from public.categorias_gasto where clave = p_clave;
+  if not found then raise exception 'Esa categoría ya no existe. Actualizá la página.'; end if;
+  select * into o from public.categorias_gasto where orden = k.orden + sign(p_dir)::int;
+  if not found then return; end if;
+  update public.categorias_gasto set orden = o.orden where clave = k.clave;
+  update public.categorias_gasto set orden = k.orden where clave = o.clave;
+end $$;
+
+create or replace function public.est_balance(p_mes date) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_mes date := date_trunc('month', p_mes)::date;
+  v_fin date := (date_trunc('month', p_mes) + interval '1 month - 1 day')::date;
+  v_inicio date;
+  r_mes json; r_doce json; r_todo json;
+begin
+  perform exigir_socio();
+  v_inicio := least(v_mes, (select min(fecha) from v_movimientos), (select min(fecha) from public.gastos where anulado_at is null));
+  r_mes := est_resultado(v_mes, v_fin);
+  r_doce := est_resultado((v_mes - interval '11 months')::date, v_fin);
+  r_todo := est_resultado(v_inicio, v_fin);
+  return json_build_object(
+    'mes', v_mes,
+    'ingresos', r_mes -> 'meses' -> 0 -> 'ingresos', 'turnos', r_mes -> 'meses' -> 0 -> 'turnos', 'ventas', r_mes -> 'meses' -> 0 -> 'ventas',
+    'gastos', r_mes -> 'meses' -> 0 -> 'gastos', 'resultado', r_mes -> 'meses' -> 0 -> 'resultado',
+    'gastos_por_categoria', coalesce((select json_agg(json_build_object('categoria', e.key, 'nombre', coalesce(k.nombre, e.key),
+                                                                        'monto', e.value::int) order by e.value::int desc)
+                                        from json_each_text(r_mes -> 'gastos_por_categoria') e
+                                        left join public.categorias_gasto k on k.clave = e.key), '[]'),
+    'acumulado', (r_todo ->> 'ingresos')::int - (r_todo ->> 'gastos')::int,
+    'desde', v_inicio,
+    'meses', r_doce -> 'meses');
+end $$;
+
+create or replace function public.admin_equipo() returns json
+language plpgsql stable security definer set search_path = public as $$
+declare v_email text := exigir_admin();
+begin
+  return coalesce((select json_agg(json_build_object('email', email, 'nombre', nombre, 'rol', rol) order by nombre, email)
+                     from public.admins where es_socio() or email = v_email), '[]');
+end $$;
+
 
 grant execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
   public.admin_costos_fijos(), public.admin_guardar_costo_fijo(text, text, int, date), public.admin_borrar_costo_fijo(uuid),
@@ -3561,6 +3962,7 @@ begin
                        where l.estado = 'pendiente' and l.anulado_at is null and l.persona <> v_email
                          and (l.destino = 'cuenta' or l.recibido_por = v_email)) else 0 end,
     'transferencias_por_confirmar', case when es_socio() then transferencias_pendientes() else 0 end,
+    'a_reintegrar', saldo_reintegro(v_email),
     'socios', coalesce((select json_agg(json_build_object('email', email, 'nombre', nombre) order by nombre)
                  from public.admins where rol = 'socio' and email <> v_email), '[]'));
 end $$;
@@ -3803,8 +4205,8 @@ grant execute on function public.push_claves_obtener(), public.push_claves_guard
 create table if not exists public.cupones (
   id             uuid primary key default gen_random_uuid(),
   nombre         text not null,                                  -- ej. "Verano 20 %", "Descuento empleados"
-  para           text not null default 'clientes' check (para in ('clientes', 'equipo')),
-  tipo           text not null check (tipo in ('porcentaje', 'monto', 'turno', 'articulo')),
+  para           text not null default 'clientes' check (para in ('clientes', 'equipo', 'socios')),
+  tipo           text not null check (tipo in ('porcentaje', 'monto', 'turno', 'articulo', 'al_costo')),
   valor          int  not null default 0 check (valor >= 0),     -- % (1 a 100) · $ · unidades gratis (artículo)
   tope           int  check (tope > 0),                          -- porcentaje: descuento máximo en $ (vacío = sin tope)
   aplica_a       text not null default 'ambos' check (aplica_a in ('turnos', 'ventas', 'ambos')),
@@ -3821,10 +4223,25 @@ create table if not exists public.cupones (
   creado_at      timestamptz not null default now(),
   constraint cupones_valor_valido check (
     (tipo = 'porcentaje' and valor between 1 and 100) or (tipo = 'monto' and valor > 0)
-    or (tipo = 'articulo' and valor > 0) or tipo = 'turno')
+    or (tipo = 'articulo' and valor > 0) or tipo in ('turno', 'al_costo'))
 );
 -- Ventas: sólo productos de este rubro (y sus subrubros) o de este subrubro. Vacío = todos.
 alter table public.cupones add column if not exists rubro_id uuid references public.rubros(id) on delete set null;
+-- Cupón al costo para socios (tipo 'al_costo', para 'socios'). En bases viejas, los checks se rehacen.
+alter table public.cupones drop constraint if exists cupones_para_check;
+alter table public.cupones add constraint cupones_para_check check (para in ('clientes', 'equipo', 'socios'));
+alter table public.cupones drop constraint if exists cupones_tipo_check;
+alter table public.cupones add constraint cupones_tipo_check check (tipo in ('porcentaje', 'monto', 'turno', 'articulo', 'al_costo'));
+alter table public.cupones drop constraint if exists cupones_valor_valido;
+alter table public.cupones add constraint cupones_valor_valido check (
+  (tipo = 'porcentaje' and valor between 1 and 100) or (tipo = 'monto' and valor > 0)
+  or (tipo = 'articulo' and valor > 0) or tipo in ('turno', 'al_costo'));
+-- Al costo: sólo productos de estos rubros o subrubros (un rubro incluye sus subrubros). Vacío = todos.
+alter table public.cupones add column if not exists rubros uuid[];
+-- Al costo: máximo de unidades y de $ (lo que paga el socio) por persona en el período. Vacío = sin tope.
+alter table public.cupones add column if not exists tope_unidades int check (tope_unidades > 0);
+alter table public.cupones add column if not exists tope_monto int check (tope_monto > 0);
+
 
 -- Migración desde la categoría fija vieja (texto) al rubro del mismo nombre. Sólo corre si existe la columna vieja.
 do $$
@@ -3882,11 +4299,16 @@ end $$;
 drop trigger if exists registrar_cambio on public.cupones;
 create trigger registrar_cambio after insert or update or delete on public.cupones
   for each row execute function public.registrar_cambio();
+-- Los usos de cupones quedan en Cambios cuando se anulan (al quitar el cupón o anular la venta).
+-- El alta no: ya queda en la venta o la reserva.
+drop trigger if exists registrar_cambio on public.cupon_usos;
+create trigger registrar_cambio after update on public.cupon_usos
+  for each row execute function public.registrar_cambio();
 
--- Quién "es" la persona que usa el cupón: el email del empleado (cupones del equipo) o el celular del cliente.
+-- Quién "es" la persona que usa el cupón: el email de quien usa el panel (equipo y socios) o el celular del cliente.
 create or replace function public.cupon_persona(p_para text, p_celular text) returns text
 language sql stable security definer set search_path = public as $$
-  select case when p_para = 'equipo' then lower(coalesce(auth.jwt() ->> 'email', ''))
+  select case when p_para in ('equipo', 'socios') then lower(coalesce(auth.jwt() ->> 'email', ''))
               else normalizar_celular(p_celular) end
 $$;
 
@@ -3924,13 +4346,15 @@ begin
   select cu.* into c from public.cupon_codigos cc join public.cupones cu on cu.id = cc.cupon_id
    where cc.codigo = v_cod for update of cu;
   if not found or not c.activo then raise exception 'El cupón % no existe o ya no está activo.', v_cod; end if;
+  -- Cupones de socios: sólo un socio, para sí mismo (la persona es siempre su propio usuario).
+  if c.para = 'socios' then perform exigir_socio(); end if;
   if c.desde is not null and hoy_ar() < c.desde then
     raise exception 'El cupón % se puede usar a partir del %.', v_cod, to_char(c.desde, 'DD/MM');
   end if;
   if c.vence is not null and hoy_ar() > c.vence then
     raise exception 'El cupón % venció el %.', v_cod, to_char(c.vence, 'DD/MM/YYYY');
   end if;
-  if p_ambito = 'turnos' and (c.tipo = 'articulo' or c.aplica_a = 'ventas') then
+  if p_ambito = 'turnos' and (c.tipo in ('articulo', 'al_costo') or c.aplica_a = 'ventas') then
     raise exception 'El cupón % no es para turnos: se usa en el buffet.', v_cod;
   end if;
   if p_ambito = 'ventas' and (c.tipo = 'turno' or c.aplica_a = 'turnos') then
@@ -3963,7 +4387,7 @@ begin
       raise exception '%', format('El cupón %s ya se usó %s %s %s (máximo %s).', v_cod, v_n,
         case when v_n = 1 then 'vez' else 'veces' end,
         case c.periodo when 'dia' then 'hoy' when 'semana' then 'esta semana' when 'mes' then 'este mes'
-                       else 'con ' || case when c.para = 'equipo' then 'tu usuario' else 'ese celular' end end,
+                       else 'con ' || case when c.para = 'clientes' then 'ese celular' else 'tu usuario' end end,
         c.limite_persona || case c.periodo when 'dia' then ' por día' when 'semana' then ' por semana'
                                            when 'mes' then ' por mes' else ' por persona' end);
     end if;
@@ -4090,20 +4514,25 @@ begin
   perform exigir_admin();
   if p_items is null then
     c := cupon_controlar(p_codigo, 'turnos', p_celular, true);
-    return json_build_object('nombre', c.nombre, 'para', c.para, 'limite_persona', c.limite_persona,
+    return json_build_object('nombre', c.nombre, 'para', c.para, 'tipo', c.tipo, 'limite_persona', c.limite_persona,
                              'descuento', cupon_descuento_turno(c.tipo, c.valor, c.tope, coalesce(p_precio, 0)));
   end if;
   c := cupon_controlar(p_codigo, 'ventas', p_celular, true);
   for v_item in select * from jsonb_array_elements(p_items) loop
     select * into v_prod from public.productos where id = (v_item ->> 'producto_id')::uuid;
     if not found then raise exception 'Un producto ya no existe. Actualizá la página.'; end if;
-    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'rubro_id', v_prod.rubro_id,
+    v_lineas := v_lineas || jsonb_build_object('producto_id', v_prod.id, 'nombre', v_prod.nombre, 'rubro_id', v_prod.rubro_id,
                   'rubro_padre', (select padre_id from public.rubros where id = v_prod.rubro_id),
-                  'cantidad', (v_item ->> 'cantidad')::int,
-                  'precio', coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio));
+                  'cantidad', (v_item ->> 'cantidad')::int, 'costo', v_prod.costo,
+                  'precio', case when c.tipo = 'al_costo' then v_prod.precio
+                                 else coalesce(nullif(v_item ->> 'precio_unit', '')::int, v_prod.precio) end);
   end loop;
-  v_descs := cupon_descuento_lineas(c.tipo, c.valor, c.tope, c.rubro_id, c.producto_id, v_lineas);
-  return json_build_object('nombre', c.nombre, 'para', c.para, 'limite_persona', c.limite_persona,
+  if c.tipo = 'al_costo' then
+    v_descs := cupon_al_costo(c.id, cupon_persona(c.para, null), v_lineas) -> 'lineas';
+  else
+    v_descs := cupon_descuento_lineas(c.tipo, c.valor, c.tope, c.rubro_id, c.producto_id, v_lineas);
+  end if;
+  return json_build_object('nombre', c.nombre, 'para', c.para, 'tipo', c.tipo, 'limite_persona', c.limite_persona,
                            'descuento', (select sum(x::int) from jsonb_array_elements_text(v_descs) x), 'lineas', v_descs);
 end $$;
 
@@ -4178,6 +4607,8 @@ begin
     select json_agg(to_jsonb(c) || jsonb_build_object(
              'producto', (select nombre from public.productos where id = c.producto_id),
              'rubro', rubro_ruta(c.rubro_id),
+             'rubros', coalesce(to_jsonb(c.rubros), '[]'),
+             'rubros_nombres', (select string_agg(rubro_ruta(x), ', ') from unnest(c.rubros) x),
              'codigo', case when not c.codigos_unicos then (select min(codigo) from public.cupon_codigos where cupon_id = c.id) end,
              'codigos', k.total, 'codigos_usados', k.usados,
              'usos', u.n, 'descontado', u.total,
@@ -4231,6 +4662,7 @@ declare
   v_email text := exigir_socio();
   v_id uuid := nullif(p ->> 'id', '')::uuid;
   v_tipo text := p ->> 'tipo';
+  v_para text := coalesce(nullif(p ->> 'para', ''), 'clientes');
   v_aplica text := coalesce(nullif(p ->> 'aplica_a', ''), 'ambos');
   v_valor int := coalesce(nullif(p ->> 'valor', '')::int, 0);
   v_unicos boolean := coalesce((p ->> 'codigos_unicos')::boolean, false);
@@ -4241,9 +4673,13 @@ declare
   v_vence date := nullif(p ->> 'vence', '')::date;
   v_cat uuid := nullif(p ->> 'rubro_id', '')::uuid;
   v_prod uuid := nullif(p ->> 'producto_id', '')::uuid;
+  v_rubros uuid[];
+  v_tope_u int := nullif(p ->> 'tope_unidades', '')::int;
+  v_tope_m int := nullif(p ->> 'tope_monto', '')::int;
 begin
   if coalesce(trim(p ->> 'nombre'), '') = '' then raise exception 'Poné un nombre (ej. "Verano 20 %%").'; end if;
-  if v_tipo is null or v_tipo not in ('porcentaje', 'monto', 'turno', 'articulo') then raise exception 'Elegí el tipo de descuento.'; end if;
+  if v_tipo is null or v_tipo not in ('porcentaje', 'monto', 'turno', 'articulo', 'al_costo') then raise exception 'Elegí el tipo de descuento.'; end if;
+  if v_para not in ('clientes', 'equipo', 'socios') then raise exception 'Elegí para quién es el cupón.'; end if;
   if v_tipo = 'porcentaje' and v_valor not between 1 and 100 then raise exception 'El porcentaje tiene que ser de 1 a 100.'; end if;
   if v_tipo = 'monto' and v_valor <= 0 then raise exception 'Poné el monto a descontar.'; end if;
   if v_tipo = 'articulo' then
@@ -4254,6 +4690,19 @@ begin
   if v_tipo = 'articulo' then v_aplica := 'ventas'; end if;
   if v_tipo in ('porcentaje', 'monto') then v_prod := null; end if;
   if v_aplica = 'turnos' then v_cat := null; end if;
+  -- Al costo: sólo para socios, en el buffet, con los rubros elegidos (o todos).
+  if v_tipo = 'al_costo' then
+    v_para := 'socios'; v_aplica := 'ventas'; v_valor := 0; v_cat := null; v_prod := null; v_unicos := false;
+    select array_agg(distinct x::uuid) into v_rubros from jsonb_array_elements_text(coalesce(p -> 'rubros', '[]')) x where x <> '';
+    if exists (select 1 from unnest(v_rubros) x where not exists (select 1 from public.rubros r where r.id = x)) then
+      raise exception 'Uno de los rubros ya no existe. Actualizá la página.';
+    end if;
+    if coalesce(v_tope_u, 1) <= 0 or coalesce(v_tope_m, 1) <= 0 then
+      raise exception 'Los topes tienen que ser mayores a 0 (o quedar vacíos = sin tope).';
+    end if;
+  else
+    v_tope_u := null; v_tope_m := null;
+  end if;
   if v_cat is not null and not exists (select 1 from public.rubros where id = v_cat) then
     raise exception 'Ese rubro no existe. Actualizá la página.';
   end if;
@@ -4277,23 +4726,29 @@ begin
       end if;
     end if;
     insert into public.cupones (nombre, para, tipo, valor, tope, aplica_a, rubro_id, producto_id, usos_max,
-                                limite_persona, periodo, desde, vence, codigos_unicos, prefijo, activo, creado_por)
-    values (trim(p ->> 'nombre'), coalesce(nullif(p ->> 'para', ''), 'clientes'), v_tipo, v_valor,
+                                limite_persona, periodo, desde, vence, codigos_unicos, prefijo, activo, creado_por,
+                                rubros, tope_unidades, tope_monto)
+    values (trim(p ->> 'nombre'), v_para, v_tipo, v_valor,
             nullif(p ->> 'tope', '')::int, v_aplica, v_cat, v_prod,
             case when v_unicos then null else nullif(p ->> 'usos_max', '')::int end,
             nullif(p ->> 'limite_persona', '')::int, coalesce(nullif(p ->> 'periodo', ''), 'total'),
-            v_desde, v_vence, v_unicos, v_prefijo, coalesce((p ->> 'activo')::boolean, true), v_email)
+            v_desde, v_vence, v_unicos, v_prefijo, coalesce((p ->> 'activo')::boolean, true), v_email,
+            v_rubros, v_tope_u, v_tope_m)
     returning id into v_id;
     if v_unicos then perform cupon_generar_codigos(v_id, v_prefijo, v_cant);
     else insert into public.cupon_codigos (codigo, cupon_id) values (v_cod, v_id);
     end if;
   else
+    if v_tipo = 'al_costo' and exists (select 1 from public.cupones where id = v_id and codigos_unicos) then
+      raise exception 'Un cupón con códigos únicos no puede pasar a ser al costo: creá uno nuevo.';
+    end if;
     update public.cupones set
-      nombre = trim(p ->> 'nombre'), para = coalesce(nullif(p ->> 'para', ''), para), tipo = v_tipo, valor = v_valor,
+      nombre = trim(p ->> 'nombre'), para = v_para, tipo = v_tipo, valor = v_valor,
       tope = nullif(p ->> 'tope', '')::int, aplica_a = v_aplica, rubro_id = v_cat, producto_id = v_prod,
       usos_max = case when codigos_unicos then null else nullif(p ->> 'usos_max', '')::int end,
       limite_persona = nullif(p ->> 'limite_persona', '')::int, periodo = coalesce(nullif(p ->> 'periodo', ''), periodo),
-      desde = v_desde, vence = v_vence, activo = coalesce((p ->> 'activo')::boolean, activo)
+      desde = v_desde, vence = v_vence, activo = coalesce((p ->> 'activo')::boolean, activo),
+      rubros = v_rubros, tope_unidades = v_tope_u, tope_monto = v_tope_m
     where id = v_id;
     if not found then raise exception 'No encontramos ese cupón.'; end if;
   end if;
@@ -4350,6 +4805,138 @@ begin
   delete from public.cupones where id = p_id;
 end $$;
 
+-- Cupón al costo (socios): lo consumido en el período, el cálculo, los cupones del socio y el detalle de consumos.
+create or replace function public.cupon_consumido(p_cupon uuid, p_persona text, p_periodo text)
+returns table (unidades int, monto int)
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum((select sum(i.cantidad) from public.venta_items i where i.venta_id = u.venta_id)), 0)::int,
+         coalesce(sum((select v.total from public.ventas v where v.id = u.venta_id)), 0)::int
+    from public.cupon_usos u
+   where u.cupon_id = p_cupon and u.persona = p_persona and u.creado_at >= cupon_inicio_periodo(p_periodo)
+     and cupon_uso_vale(u.anulado_at, u.reserva_id, u.venta_id)
+$$;
+
+create or replace function public.cupon_al_costo(p_cupon_id uuid, p_persona text, p_lineas jsonb) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  p_cupon public.cupones;
+  v_falta text;
+  v_fuera text;
+  v_desc jsonb := '[]';
+  v_pagado int := 0;
+  v_unid int := 0;
+  v_usado record;
+  l jsonb;
+  v_pago int;
+begin
+  select * into p_cupon from public.cupones where id = p_cupon_id;
+  select string_agg(distinct e ->> 'nombre', ', ') into v_falta
+    from jsonb_array_elements(p_lineas) e where e ->> 'costo' is null;
+  if v_falta is not null then
+    raise exception 'Para comprar al costo falta cargar el costo de: %.', v_falta;
+  end if;
+  if coalesce(cardinality(p_cupon.rubros), 0) > 0 then
+    select string_agg(distinct e ->> 'nombre', ', ') into v_fuera
+      from jsonb_array_elements(p_lineas) e
+     where not (coalesce((e ->> 'rubro_id')::uuid = any (p_cupon.rubros), false)
+                or coalesce((e ->> 'rubro_padre')::uuid = any (p_cupon.rubros), false));
+    if v_fuera is not null then
+      raise exception 'El cupón % es sólo para %. No entra: %.', p_cupon.nombre,
+        (select string_agg(rubro_ruta(x), ', ') from unnest(p_cupon.rubros) x), v_fuera;
+    end if;
+  end if;
+
+  for l in select * from jsonb_array_elements(p_lineas) loop
+    v_pago := least((l ->> 'costo')::int, (l ->> 'precio')::int);
+    v_desc := v_desc || to_jsonb((l ->> 'cantidad')::int * ((l ->> 'precio')::int - v_pago));
+    v_pagado := v_pagado + (l ->> 'cantidad')::int * v_pago;
+    v_unid := v_unid + (l ->> 'cantidad')::int;
+  end loop;
+
+  if p_cupon.tope_unidades is not null or p_cupon.tope_monto is not null then
+    select * into v_usado from cupon_consumido(p_cupon.id, p_persona, p_cupon.periodo);
+    if p_cupon.tope_unidades is not null and v_usado.unidades + v_unid > p_cupon.tope_unidades then
+      raise exception '%', format('Te pasás del tope de %s unidades %s: ya llevás %s y esta compra suma %s.',
+        p_cupon.tope_unidades,
+        case p_cupon.periodo when 'dia' then 'por día' when 'semana' then 'por semana' when 'mes' then 'por mes' else 'en total' end,
+        v_usado.unidades, v_unid);
+    end if;
+    if p_cupon.tope_monto is not null and v_usado.monto + v_pagado > p_cupon.tope_monto then
+      raise exception '%', format('Te pasás del tope de $%s %s: ya llevás $%s y esta compra suma $%s.',
+        p_cupon.tope_monto,
+        case p_cupon.periodo when 'dia' then 'por día' when 'semana' then 'por semana' when 'mes' then 'por mes' else 'en total' end,
+        v_usado.monto, v_pagado);
+    end if;
+  end if;
+  return jsonb_build_object('lineas', v_desc, 'pagado', v_pagado, 'unidades', v_unid);
+end $$;
+
+create or replace function public.mis_cupones_socio() returns json
+language plpgsql stable security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  return coalesce((
+    select json_agg(json_build_object(
+             'id', c.id, 'nombre', c.nombre, 'codigo', (select min(codigo) from public.cupon_codigos where cupon_id = c.id),
+             'rubros', coalesce(to_json(c.rubros), '[]'),
+             'rubros_nombres', (select string_agg(rubro_ruta(x), ', ') from unnest(c.rubros) x),
+             'periodo', c.periodo, 'tope_unidades', c.tope_unidades, 'tope_monto', c.tope_monto,
+             'limite_persona', c.limite_persona, 'vence', c.vence,
+             'usos', (select count(*) from public.cupon_usos x where x.cupon_id = c.id and x.persona = v_email
+                         and x.creado_at >= cupon_inicio_periodo(c.periodo)
+                         and cupon_uso_vale(x.anulado_at, x.reserva_id, x.venta_id)),
+             'unidades', u.unidades, 'monto', u.monto)
+           order by c.nombre)
+      from public.cupones c
+      cross join lateral cupon_consumido(c.id, v_email, c.periodo) u
+     where c.tipo = 'al_costo' and c.para = 'socios' and c.activo and not c.codigos_unicos
+       and (c.desde is null or c.desde <= hoy_ar()) and (c.vence is null or c.vence >= hoy_ar())), '[]');
+end $$;
+
+create or replace function public.admin_consumos_socios(p_anio int, p_mes int, p_socio text default null) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare
+  v_desde timestamptz := instante_ar(make_date(p_anio, p_mes, 1), '00:00');
+  v_hasta timestamptz := instante_ar((make_date(p_anio, p_mes, 1) + interval '1 month')::date, '00:00');
+  v_socio text := nullif(lower(trim(coalesce(p_socio, ''))), '');
+begin
+  perform exigir_socio();
+  return (
+    with c as (
+      select u.id uso_id, u.creado_at, u.persona socio, coalesce(nullif(a.nombre, ''), split_part(u.persona, '@', 1)) nombre,
+             u.codigo, cu.nombre cupon, v.id venta_id, v.metodo, v.total pagado, v.descuento,
+             v.total + v.descuento precio_venta,
+             not cupon_uso_vale(u.anulado_at, u.reserva_id, u.venta_id) anulado,
+             coalesce(v.anulada_por, u.anulado_por) anulado_por
+        from public.cupon_usos u
+        join public.cupones cu on cu.id = u.cupon_id and cu.tipo = 'al_costo'
+        join public.ventas v on v.id = u.venta_id
+        left join public.admins a on a.email = u.persona
+       where u.creado_at >= v_desde and u.creado_at < v_hasta and (v_socio is null or u.persona = v_socio))
+    select json_build_object(
+      'socios', coalesce((select json_agg(json_build_object('email', email, 'nombre', coalesce(nullif(nombre, ''), split_part(email, '@', 1)))
+                                           order by nombre, email)
+                            from public.admins where rol = 'socio'), '[]'),
+      'consumos', coalesce((select json_agg(json_build_object(
+                     'id', c.uso_id, 'venta_id', c.venta_id, 'creado_at', c.creado_at, 'socio', c.socio, 'nombre', c.nombre,
+                     'codigo', c.codigo, 'cupon', c.cupon, 'metodo', c.metodo, 'precio_venta', c.precio_venta,
+                     'pagado', c.pagado, 'descuento', c.descuento, 'anulado', c.anulado, 'anulado_por', c.anulado_por,
+                     'items', (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad,
+                                 'precio_unit', i.precio_unit, 'pagado', i.subtotal, 'descuento', i.descuento) order by i.nombre)
+                                 from public.venta_items i where i.venta_id = c.venta_id))
+                     order by c.creado_at desc) from c), '[]'),
+      'totales', coalesce((select json_agg(json_build_object('socio', socio, 'nombre', nombre, 'consumos', n, 'unidades', unid,
+                                                             'precio_venta', pv, 'pagado', pg, 'descuento', d,
+                                                             'transferencia', tr, 'a_cuenta', ac) order by pg desc)
+                             from (select c.socio, min(c.nombre) nombre, count(*) n,
+                                          sum((select sum(i.cantidad) from public.venta_items i where i.venta_id = c.venta_id)) unid,
+                                          sum(c.precio_venta) pv, sum(c.pagado) pg, sum(c.descuento) d,
+                                          coalesce(sum(c.pagado) filter (where c.metodo = 'transferencia'), 0) tr,
+                                          coalesce(sum(c.pagado) filter (where c.metodo = 'cuenta_socio'), 0) ac
+                                     from c where not c.anulado group by c.socio) t), '[]')));
+end $$;
+
+
 grant execute on function public.ver_cupon(text, timestamptz, text) to anon, authenticated;
 grant execute on function public.admin_ver_cupon(text, text, int, jsonb), public.admin_aplicar_cupon(uuid, text),
   public.admin_quitar_cupon(uuid), public.mis_cupones_equipo(), public.admin_cupones(), public.admin_guardar_cupon(jsonb),
@@ -4363,6 +4950,10 @@ revoke execute on function public.admin_ver_cupon(text, text, int, jsonb), publi
 revoke execute on function public.cupon_controlar(text, text, text, boolean), public.cupon_registrar_uso(uuid, text, text, int, uuid, uuid),
   public.cupon_generar_codigos(uuid, text, int), public.cupon_descuento_lineas(text, int, int, uuid, uuid, jsonb),
   public.cupon_persona(text, text), public.cupon_uso_vale(timestamptz, uuid, uuid)
+  from public, anon, authenticated;
+grant execute on function public.mis_cupones_socio(), public.admin_consumos_socios(int, int, text) to authenticated;
+revoke execute on function public.mis_cupones_socio(), public.admin_consumos_socios(int, int, text) from public, anon;
+revoke execute on function public.cupon_al_costo(uuid, text, jsonb), public.cupon_consumido(uuid, text, text)
   from public, anon, authenticated;
 
 
@@ -4478,3 +5069,113 @@ end $$;
 
 grant execute on function public.admin_transferencias_por_confirmar(), public.admin_verificar_transferencia(text, uuid, boolean) to authenticated;
 revoke execute on function public.admin_transferencias_por_confirmar(), public.admin_verificar_transferencia(text, uuid, boolean) from public, anon;
+
+-- Caja y gastos: permisos de las funciones nuevas o cambiadas.
+grant execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
+  public.admin_reintegros(), public.admin_reintegrar(text, int, text, text, text), public.admin_anular_reintegro(uuid),
+  public.admin_categorias_gasto(), public.admin_guardar_categoria_gasto(jsonb), public.admin_mover_categoria_gasto(text, int),
+  public.est_balance(date), public.est_caja(), public.mi_caja_detalle(), public.admin_equipo() to authenticated;
+revoke execute on function public.admin_gastos(date, date), public.admin_guardar_gasto(jsonb), public.admin_anular_gasto(uuid),
+  public.admin_reintegros(), public.admin_reintegrar(text, int, text, text, text), public.admin_anular_reintegro(uuid),
+  public.admin_categorias_gasto(), public.admin_guardar_categoria_gasto(jsonb), public.admin_mover_categoria_gasto(text, int),
+  public.est_balance(date), public.est_caja(), public.mi_caja_detalle(), public.admin_equipo() from public, anon;
+revoke execute on function public.saldo_reintegro(text) from public, anon, authenticated;
+
+-- Cuentas de los socios --------------------------------------------------------------------------------
+create or replace function public.cargado_cuenta_socio(p_socio text) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(v.total), 0)::int
+    from public.cupon_usos u
+    join public.ventas v on v.id = u.venta_id
+   where u.persona = p_socio and v.metodo = 'cuenta_socio' and v.anulada_at is null and u.anulado_at is null
+$$;
+
+create or replace function public.saldo_cuenta_socio(p_socio text) returns int
+language sql stable security definer set search_path = public as $$
+  select cargado_cuenta_socio(p_socio)
+       - coalesce((select sum(monto) from public.pagos_cuenta_socio where socio = p_socio and anulado_at is null), 0)::int
+$$;
+
+create or replace function public.admin_cuentas_socios() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return json_build_object(
+    'cuentas', coalesce((select json_agg(json_build_object(
+                   'socio', s.email, 'nombre', coalesce(nullif(s.nombre, ''), split_part(s.email, '@', 1)),
+                   'cargado', cargado_cuenta_socio(s.email),
+                   'pagado', cargado_cuenta_socio(s.email) - saldo_cuenta_socio(s.email),
+                   'saldo', saldo_cuenta_socio(s.email),
+                   'a_reintegrar', greatest(saldo_reintegro(s.email), 0),
+                   'movimientos', (select json_agg(m order by m.fecha desc) from (
+                       select v.creado_at fecha, 'cargo' tipo, v.total monto, u.codigo detalle, v.id
+                         from public.cupon_usos u join public.ventas v on v.id = u.venta_id
+                        where u.persona = s.email and v.metodo = 'cuenta_socio' and v.anulada_at is null and u.anulado_at is null
+                       union all
+                       select p.creado_at, 'pago', p.monto, p.medio, p.id
+                         from public.pagos_cuenta_socio p where p.socio = s.email and p.anulado_at is null) m))
+                 order by saldo_cuenta_socio(s.email) desc, s.nombre)
+      from public.admins s
+     where s.rol = 'socio'
+       and (cargado_cuenta_socio(s.email) > 0 or exists (select 1 from public.pagos_cuenta_socio p where p.socio = s.email))), '[]'),
+    'pagos', coalesce((select json_agg(json_build_object('id', p.id, 'socio', p.socio,
+                   'nombre', coalesce(nullif(a.nombre, ''), split_part(p.socio, '@', 1)), 'monto', p.monto, 'medio', p.medio,
+                   'nota', p.nota, 'creado_por', p.creado_por, 'creado_at', p.creado_at, 'anulado_at', p.anulado_at,
+                   'anulado_por', p.anulado_por) order by p.creado_at desc)
+      from (select * from public.pagos_cuenta_socio order by creado_at desc limit 200) p
+      left join public.admins a on a.email = p.socio), '[]'));
+end $$;
+
+create or replace function public.admin_pagar_cuenta_socio(p_socio text, p_monto int, p_medio text, p_nota text default '')
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text := exigir_socio();
+  v_socio text := lower(trim(coalesce(p_socio, '')));
+  v_saldo int;
+  v_id uuid;
+begin
+  if not exists (select 1 from public.admins where email = v_socio and rol = 'socio') then
+    raise exception 'Elegí el socio.';
+  end if;
+  -- Mismo candado que los reintegros: la compensación toca las dos cuentas.
+  perform pg_advisory_xact_lock(hashtext('reintegro:' || v_socio));
+  v_saldo := saldo_cuenta_socio(v_socio);
+  if coalesce(p_monto, 0) <= 0 then raise exception 'Poné un monto mayor a 0.'; end if;
+  if v_saldo <= 0 then raise exception 'Ese socio no debe nada en su cuenta.'; end if;
+  if p_monto > v_saldo then raise exception 'Debe % : no se puede pagar más.', '$' || v_saldo; end if;
+  if p_medio is null or p_medio not in ('transferencia', 'compensacion') then
+    raise exception 'Elegí cómo paga: transferencia o compensar con lo que el club le debe (en efectivo, no).';
+  end if;
+  if p_medio = 'compensacion' and p_monto > saldo_reintegro(v_socio) then
+    raise exception 'El club le debe % : no se puede compensar más.', '$' || greatest(saldo_reintegro(v_socio), 0);
+  end if;
+  insert into public.pagos_cuenta_socio (socio, monto, medio, nota, creado_por)
+  values (v_socio, p_monto, p_medio, coalesce(trim(p_nota), ''), v_email)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create or replace function public.admin_anular_pago_cuenta_socio(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.pagos_cuenta_socio set anulado_at = now(), anulado_por = v_email where id = p_id and anulado_at is null;
+  if not found then raise exception 'Ese pago ya estaba anulado.'; end if;
+end $$;
+
+create or replace function public.mi_cuenta_socio() returns int
+language plpgsql stable security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  return saldo_cuenta_socio(v_email);
+end $$;
+
+
+-- Permisos de cuentas de socios ------------------------------------------------------------------------------------------------
+grant execute on function public.admin_cuentas_socios(), public.admin_pagar_cuenta_socio(text, int, text, text),
+  public.admin_anular_pago_cuenta_socio(uuid), public.mi_cuenta_socio(), public.admin_reintegros() to authenticated;
+revoke execute on function public.admin_cuentas_socios(), public.admin_pagar_cuenta_socio(text, int, text, text),
+  public.admin_anular_pago_cuenta_socio(uuid), public.mi_cuenta_socio(), public.admin_reintegros() from public, anon;
+revoke execute on function public.cargado_cuenta_socio(text), public.saldo_cuenta_socio(text), public.saldo_reintegro(text)
+  from public, anon, authenticated;

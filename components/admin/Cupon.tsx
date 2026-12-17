@@ -18,6 +18,7 @@ export function textoDescuento(c: { tipo: string; valor: number; tope?: number |
   if (c.tipo === "porcentaje") return `${c.valor} %${c.tope ? ` (hasta ${pesos(c.tope)})` : ""}`;
   if (c.tipo === "monto") return pesos(c.valor);
   if (c.tipo === "turno") return "Turno gratis";
+  if (c.tipo === "al_costo") return "Al precio de costo";
   const que = c.producto ?? c.rubro ?? "artículo";
   return `${c.valor} × ${que} gratis`;
 }
