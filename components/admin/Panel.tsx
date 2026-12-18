@@ -26,6 +26,8 @@ const GRUPOS: Grupo[] = [
   { id: "ventas", texto: "Ventas", soloSocio: false, icono: "ventas", secciones: [{ href: "/admin/ventas", texto: "Ventas" }] },
   { id: "partidos", texto: "Partidos", soloSocio: false, icono: "partidos", secciones: [{ href: "/admin/partidos", texto: "Partidos" }] },
   { id: "gastos", texto: "Gastos", soloSocio: false, soloEmpleado: true, icono: "gastos", secciones: [{ href: "/admin/caja", texto: "Gastos" }] },
+  // Comisiones: los empleados las ven en modo lectura; los socios, en Números (y son los que cierran y pagan).
+  { id: "comisiones", texto: "Comisiones", soloSocio: false, soloEmpleado: true, icono: "comisiones", secciones: [{ href: "/admin/comisiones", texto: "Comisiones" }] },
   { id: "club", texto: "Club", soloSocio: true, icono: "club", secciones: [
     { href: "/admin/fijos", texto: "Turnos fijos" },
     { href: "/admin/configuracion", texto: "Precios y horarios" },
@@ -36,6 +38,7 @@ const GRUPOS: Grupo[] = [
     { href: "/admin/estadisticas", texto: "Estadísticas" },
     { href: "/admin/ingresos", texto: "Ingresos" },
     { href: "/admin/caja", texto: "Caja y gastos" },
+    { href: "/admin/comisiones", texto: "Comisiones" },
     { href: "/admin/cambios", texto: "Cambios" },
   ] },
 ];
@@ -50,6 +53,7 @@ const ICONOS = {
   club: <><path d="M4 21V10l8-6 8 6v11" /><path d="M9 21v-6h6v6" /></>,
   numeros: <><path d="M4 20V4M4 20h16" /><path d="M8 16v-4M12 16V8M16 16v-6" /></>,
   gastos: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></>,
+  comisiones: <><circle cx="12" cy="12" r="8.5" /><path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.5 0-2.5.8-2.5 1.9 0 2.6 5 1.4 5 4.1 0 1.1-1 2-2.5 2-1.2 0-2.1-.5-2.6-1.3M12 6.5V8M12 16v1.5" /></>,
   campana: <><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z" /><path d="M10 20a2 2 0 0 0 4 0" /></>,
 };
 const Icono = ({ n }: { n: keyof typeof ICONOS }) => (
@@ -141,7 +145,7 @@ export default function Panel({ children }: { children: React.ReactNode }) {
               <div className="contenedor-admin" style={{ paddingTop: 20 }}>
                 <SocioCtx.Provider value={{ email, rol, esSocio }}>
                   {!esSocio && SOLO_SOCIO.includes(ruta) ? (
-                    <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b>, <b>Partidos</b> y <b>Gastos</b>.</div>
+                    <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b>, <b>Partidos</b>, <b>Gastos</b> y <b>Comisiones</b>.</div>
                   ) : children}
                 </SocioCtx.Provider>
               </div>
