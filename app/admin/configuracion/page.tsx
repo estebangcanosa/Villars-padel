@@ -9,6 +9,7 @@ type Config = {
   precio_base: number; sena: number; duracion_min: number; dias_anticipacion: number; minutos_vencimiento: number;
   horas_cancelacion: number; alias: string; titular: string; whatsapp: string; aviso: string; texto_cancelacion: string;
   partido_horas_baja: number; partido_horas_limite: number; grupo_whatsapp: string;
+  comision_turno: number; comision_cuenta_ausentes: boolean;
 };
 type Horario = { dia: number; abierto: boolean; apertura: string; cierre: string };
 type Tarifa = { id: number | ""; nombre: string; dias: number[]; desde: string; hasta: string; precio: number | ""; activa: boolean };
@@ -44,6 +45,7 @@ export default function Configuracion() {
       <Reglas config={todo.config} onCambio={cargar} />
       <PagoYTextos config={todo.config} onCambio={cargar} />
       <ReglasPartidos config={todo.config} onCambio={cargar} />
+      <Comision config={todo.config} onCambio={cargar} />
     </>
   );
 }
@@ -248,6 +250,30 @@ function ReglasPartidos({ config, onCambio }: { config: Config; onCambio: () => 
         </div>
         <button className="btn btn-chico" onClick={() => guardar(async () => {
           await rpc("admin_guardar_config", { p: { partido_horas_baja: c.partido_horas_baja, partido_horas_limite: c.partido_horas_limite, grupo_whatsapp: c.grupo_whatsapp } });
+          onCambio();
+        })}>Guardar</button>
+        <Estado />
+      </div>
+    </section>
+  );
+}
+
+// Comisión de la empleada por turno efectivo (ver Números → Comisiones). Las semanas ya cerradas no cambian.
+function Comision({ config, onCambio }: { config: Config; onCambio: () => void }) {
+  const [c, setC] = useState(config);
+  const { guardar, Estado } = useGuardado();
+  return (
+    <section className="seccion">
+      <h2>Comisión de la empleada</h2>
+      <div className="caja">
+        <CampoNum id="comision" label="Comisión por turno efectivo" valor={c.comision_turno} paso={100} onChange={(n) => setC({ ...c, comision_turno: n })}
+          ayuda="Turnos de clientes, fijos y partidos confirmados y ya terminados. 0 = sin comisión. Las semanas ya cerradas no cambian." />
+        <label style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+          <input type="checkbox" checked={c.comision_cuenta_ausentes} onChange={(e) => setC({ ...c, comision_cuenta_ausentes: e.target.checked })} />
+          También cuentan los turnos en que el cliente no vino (ausente)
+        </label>
+        <button className="btn btn-chico" onClick={() => guardar(async () => {
+          await rpc("admin_guardar_config", { p: { comision_turno: c.comision_turno, comision_cuenta_ausentes: c.comision_cuenta_ausentes } });
           onCambio();
         })}>Guardar</button>
         <Estado />
