@@ -242,7 +242,7 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .turno-admin.cliente { border-left-color: var(--azul); }
 .turno-admin.fijo { border-left-color: var(--lima); }
 .turno-admin.bloqueo { border-left-color: #7d8aa8; background: repeating-linear-gradient(135deg, var(--tarjeta) 0 10px, #0e2a66 10px 20px); }
-.turno-admin.pasado { opacity: .5; }
+.turno-admin.pasado .turno-admin-cabeza, .turno-admin.pasado .detalle.mini { opacity: .6; }
 .turno-admin.elegido { outline: 2px solid var(--lima); }
 .turno-admin-cabeza { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .turno-admin .hora { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 19px; }
