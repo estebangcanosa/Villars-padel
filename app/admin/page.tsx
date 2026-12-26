@@ -7,7 +7,7 @@ import CampoCupon from "@/components/admin/Cupon";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
-type Historial = { id: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
+type Historial = { id: string; tipo: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
 type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: Historial[] };
 type DiaSemana = { fecha: string; turnos: { hora: string; estado: string; tipo: string | null; nombre: string | null; pagado: boolean | null }[] };
 
@@ -59,7 +59,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   const [dia, setDia] = useState<Dia | null>(null);
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cargarEn, setCargarEn] = useState<TurnoAdmin | null>(null);
-  const [confirmarTarde, setConfirmarTarde] = useState<{ id: string; nombre: string } | null>(null);
+  const [confirmarTarde, setConfirmarTarde] = useState<Historial | null>(null);
   const [devolverA, setDevolverA] = useState<Historial | null>(null);
   const { esSocio } = useSocio();
   const [error, setError] = useState("");
@@ -97,6 +97,16 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   if (error) return <div className="vacio">{error}</div>;
   if (!dia) return <div className="esqueleto" style={{ height: 400 }} />;
   if (!dia.turnos.length) return <div className="vacio">Este día la cancha está cerrada (ver Precios y horarios).</div>;
+
+  async function deshacerAusente(h: Historial) {
+    if (await confirmar({ titulo: `¿Deshacer "no vino" de ${h.nombre}?`, texto: "La reserva vuelve a quedar confirmada.", si: "Deshacer \"no vino\"", no: "Dejar como está" }))
+      hacer(() => rpc("admin_deshacer_ausente", { p_id: h.id }));
+  }
+  // Reservas vencidas o marcadas "no vino" de un horario que ya pasó: se corrigen desde la misma tarjeta.
+  const corregibles = (t: TurnoAdmin) => t.reserva || t.estado !== "pasado" ? [] : dia.historial.filter((h) =>
+    new Date(h.inicio).getTime() === new Date(t.inicio).getTime()
+    && (h.estado === "ausente" || (h.estado === "vencida" && h.tipo !== "partido")));
+  const tardeYaPaso = !!confirmarTarde && new Date(confirmarTarde.inicio).getTime() <= Date.now();
 
   const libres = dia.turnos.filter((t) => t.estado === "libre");
   const pendientes = dia.turnos.filter((t) => t.reserva?.estado === "pendiente").length;
@@ -159,6 +169,8 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
             elegido={elegidos.includes(t.inicio)}
             onElegir={() => setElegidos((e) => (e.includes(t.inicio) ? e.filter((x) => x !== t.inicio) : [...e, t.inicio]))}
             onCargar={() => setCargarEn(t)}
+            corregibles={corregibles(t)}
+            onCorregir={(h) => (h.estado === "ausente" ? deshacerAusente(h) : setConfirmarTarde(h))}
             hacer={hacer}
             resaltada={(!!resaltar && t.reserva?.id === resaltar) || (!!destacado && t.reserva?.id === destacado)}
           />
@@ -182,10 +194,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
                 {h.estado === "ausente" || (h.estado === "cancelada" && h.cobrado > 0 && esSocio) ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
                     {h.estado === "ausente" ? (
-                      <button className="btn btn-chico btn-secundario" onClick={async () => {
-                        if (await confirmar({ titulo: `¿Deshacer "no vino" de ${h.nombre}?`, texto: "La reserva vuelve a quedar confirmada.", si: "Deshacer \"no vino\"", no: "Dejar como está" }))
-                          hacer(() => rpc("admin_deshacer_ausente", { p_id: h.id }));
-                      }}>Deshacer</button>
+                      <button className="btn btn-chico btn-secundario" onClick={() => deshacerAusente(h)}>Deshacer</button>
                     ) : null}
                     {h.cobrado > 0 && esSocio ? (
                       <button className="btn btn-chico btn-secundario" onClick={() => setDevolverA(h)}>Registrar devolución</button>
@@ -194,7 +203,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
                 ) : null}
                 {h.estado === "vencida" ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
-                    <button className="btn btn-chico" onClick={() => setConfirmarTarde({ id: h.id, nombre: h.nombre })}>Confirmar igual</button>
+                    <button className="btn btn-chico" onClick={() => setConfirmarTarde(h)}>Confirmar igual</button>
                   </div>
                 ) : null}
               </div>
@@ -216,8 +225,10 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
       {confirmarTarde ? (
         <HojaCobro
           titulo={`Confirmar a ${confirmarTarde.nombre}`}
-          bajada="Pagó tarde: se confirma si el turno sigue libre."
-          sugerido={sena}
+          bajada={tardeYaPaso
+            ? `El turno de las ${horaDeInstante(confirmarTarde.inicio)} ya pasó: queda como jugado. Precio ${pesos(confirmarTarde.precio)}.`
+            : "Pagó tarde: se confirma si el turno sigue libre."}
+          sugerido={tardeYaPaso ? confirmarTarde.precio : sena}
           permitirCero
           onCerrar={() => setConfirmarTarde(null)}
           onGuardar={async (monto, metodo, nota) => {
@@ -252,8 +263,9 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   );
 }
 
-function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer, resaltada = false }: {
-  t: TurnoAdmin; elegido: boolean; onElegir: () => void; onCargar: () => void; hacer: (fn: () => Promise<unknown>) => void;
+function TarjetaTurno({ t, elegido, onElegir, onCargar, corregibles, onCorregir, hacer, resaltada = false }: {
+  t: TurnoAdmin; elegido: boolean; onElegir: () => void; onCargar: () => void;
+  corregibles: Historial[]; onCorregir: (h: Historial) => void; hacer: (fn: () => Promise<unknown>) => void;
   resaltada?: boolean;
 }) {
   const r = t.reserva;
@@ -281,7 +293,23 @@ function TarjetaTurno({ t, elegido, onElegir, onCargar, hacer, resaltada = false
         <span className="mini">{pesos(r?.tipo === "bloqueo" ? t.precio : r?.precio ?? t.precio)}</span>
       </div>
 
-      {!r && t.estado === "pasado" ? <div className="detalle mini">Libre (ya pasó)</div> : null}
+      {!r && t.estado === "pasado" ? (
+        <>
+          <div className="detalle mini">{corregibles.length ? "Figura como no jugado (ya pasó)" : "Libre (ya pasó)"}</div>
+          {corregibles.map((h) => (
+            <div key={h.id} className="detalle">
+              <span className={`insignia ${h.estado === "ausente" ? "debe" : ""}`}>{h.estado === "ausente" ? "No vino" : "Venció sin pagar"}</span>
+              <b>{h.nombre}</b>
+              <div className="acciones">
+                <button className="btn btn-chico" onClick={() => onCorregir(h)}>{h.estado === "ausente" ? "Sí vino" : "Se jugó"}</button>
+              </div>
+            </div>
+          ))}
+          <div className="acciones">
+            <button className="btn btn-chico btn-secundario" onClick={onCargar}>+ Cargar turno alquilado</button>
+          </div>
+        </>
+      ) : null}
 
       {r?.tipo === "bloqueo" ? (
         <>
@@ -908,6 +936,7 @@ function HojaLluvia({ fecha, turnos, onCerrar, onListo }: { fecha: string; turno
 
 function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: number; onCerrar: () => void; onListo: () => void }) {
   const { esSocio } = useSocio();
+  const yaPaso = t.estado === "pasado";
   const [nombre, setNombre] = useState("");
   const [celular, setCelular] = useState("");
   const [precio, setPrecio] = useState(String(t.precio));
@@ -945,10 +974,12 @@ function CargarReserva({ t, sena, onCerrar, onListo }: { t: TurnoAdmin; sena: nu
     <div className="fondo-modal" onClick={onCerrar}>
       <form className="hoja" onClick={(e) => e.stopPropagation()} onSubmit={guardar}>
         <div className="hoja-cabeza">
-          <h2 style={{ fontSize: 22 }}>Cargar reserva · {t.hora}</h2>
+          <h2 style={{ fontSize: 22 }}>{yaPaso ? "Cargar turno alquilado" : "Cargar reserva"} · {t.hora}</h2>
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
         </div>
-        <p className="ayuda" style={{ marginTop: 0 }}>Para alguien que pidió por teléfono o WhatsApp, o un uso de socios. Queda confirmada.</p>
+        <p className="ayuda" style={{ marginTop: 0 }}>{yaPaso
+          ? "Este horario ya pasó: queda registrado como jugado y cuenta en los números del club."
+          : "Para alguien que pidió por teléfono o WhatsApp, o un uso de socios. Queda confirmada."}</p>
         <div className="campo"><label htmlFor="cr-n">Nombre</label><input id="cr-n" required value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
         <div className="campo"><label htmlFor="cr-c">Celular (WhatsApp)</label><input id="cr-c" type="tel" required value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej. 11 7658-5684" /></div>
         {esSocio ? (
