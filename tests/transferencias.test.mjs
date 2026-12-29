@@ -1,5 +1,5 @@
 // Tests de transferencias por confirmar: lo que cobra un empleado por transferencia queda pendiente
-// hasta que un socio confirma que llegó (o lo rechaza y se anula). Para el empleado no cambia nada.
+// hasta que un socio confirma que llegó (o lo rechaza y se anula). Corregirlas: ver corregir.test.mjs.
 // Uso: npm test (necesita un Postgres local; ver README → "Tests").
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -83,7 +83,7 @@ test("el empleado cobra por transferencia: cuenta igual y queda pendiente para l
   assert.equal(item.registro_nombre, "Beto");
   assert.match(item.detalle, /Cliente Prueba · turno del/);
 
-  // El socio lo ve marcado en la agenda; el empleado no.
+  // El socio lo ve marcado en la agenda para confirmarlo; al empleado no le toca.
   const fecha = (await db.query("select (inicio at time zone 'America/Argentina/Buenos_Aires')::date::text f from reservas where id = $1", [r.id])).rows[0].f;
   const ver = async (quien) => {
     const dia = await como(quien, "select admin_dia($1)", [fecha]);
@@ -112,20 +112,20 @@ test("el socio confirma que llegó: sale de la lista y no cambia el cobro", asyn
   await como(empleado, "select admin_confirmar($1, 0, 'transferencia', '')", [r.id]);
   await como(empleado, "select admin_registrar_pago($1, 30000, 'transferencia', 'pagó todo')", [r.id]);
   const [p] = await pagosDe(r.id);
-  await como(socio, "select admin_verificar_transferencia('turno', $1, true)", [p.id]);
+  await como(socio, "select admin_verificar_transferencia('turno', $1, true, 30000)", [p.id]);
   const [p2] = await pagosDe(r.id);
   assert.equal(p2.verificacion, "confirmada");
   assert.equal(p2.verificada_por, socio.email);
   assert.equal((await reserva(r.id)).cobrado, 30000);
   assert.ok(!(await pendientes()).some((x) => x.id === p.id));
-  await assert.rejects(como(socio, "select admin_verificar_transferencia('turno', $1, false)", [p.id]), /ya no está pendiente/);
+  await assert.rejects(como(socio, "select admin_verificar_transferencia('turno', $1, false, 30000)", [p.id]), /ya no está pendiente/);
 });
 
 test("no llegó: el cobro se anula y el turno vuelve a deber esa plata", async () => {
   const r = await reservaNueva();
   await como(empleado, "select admin_confirmar($1, 10000, 'transferencia', '')", [r.id]);
   const [p] = await pagosDe(r.id);
-  await como(socio, "select admin_verificar_transferencia('turno', $1, false)", [p.id]);
+  await como(socio, "select admin_verificar_transferencia('turno', $1, false, 10000)", [p.id]);
   const [p2] = await pagosDe(r.id);
   assert.equal(p2.verificacion, "rechazada");
   assert.ok(p2.anulado_at);
@@ -146,8 +146,8 @@ test("ventas por transferencia del empleado: se confirman o se anulan devolviend
   assert.equal(item.detalle, "Venta: 2 × Gaseosa");
   assert.equal(await stock(), inicial - 3);
 
-  await como(socio, "select admin_verificar_transferencia('venta', $1, true)", [v1]);
-  await como(socio, "select admin_verificar_transferencia('venta', $1, false)", [v2]);
+  await como(socio, "select admin_verificar_transferencia('venta', $1, true, 4000)", [v1]);
+  await como(socio, "select admin_verificar_transferencia('venta', $1, false, 2000)", [v2]);
   const ventas = (await db.query("select id, verificacion, anulada_at from ventas where id = any($1)", [[v1, v2]])).rows;
   assert.equal(ventas.find((v) => v.id === v1).verificacion, "confirmada");
   const anulada = ventas.find((v) => v.id === v2);
@@ -169,7 +169,7 @@ test("seña de un turno fijo por transferencia del empleado: si no llegó, deja 
   assert.equal(s.verificacion, "pendiente");
   assert.equal((await pendientes()).find((x) => x.id === s.id).detalle, "Seña en garantía del fijo de Lucía");
   assert.equal((await db.query("select sena_fijo_saldo($1) s", [fijo])).rows[0].s, 10000);
-  await como(socio, "select admin_verificar_transferencia('sena_fijo', $1, false)", [s.id]);
+  await como(socio, "select admin_verificar_transferencia('sena_fijo', $1, false, 10000)", [s.id]);
   assert.equal((await db.query("select sena_fijo_saldo($1) s", [fijo])).rows[0].s, 0);
 });
 
@@ -178,7 +178,7 @@ test("sólo los socios ven la lista y confirman", async () => {
   await como(empleado, "select admin_confirmar($1, 10000, 'transferencia', '')", [r.id]);
   const [p] = await pagosDe(r.id);
   await assert.rejects(como(empleado, "select admin_transferencias_por_confirmar()"), /sólo un socio/);
-  await assert.rejects(como(empleado, "select admin_verificar_transferencia('turno', $1, true)", [p.id]), /sólo un socio/);
+  await assert.rejects(como(empleado, "select admin_verificar_transferencia('turno', $1, true, 10000)", [p.id]), /sólo un socio/);
   await assert.rejects(como(null, "select admin_transferencias_por_confirmar()"));
   await assert.rejects(como(empleado, "select * from v_transferencias_pendientes"));
   assert.equal((await pagosDe(r.id))[0].verificacion, "pendiente");

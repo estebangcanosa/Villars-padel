@@ -24,8 +24,9 @@ type Liquidacion = {
 type Tramo = { id: string; concepto: string; categoria: string; monto: number; vigente_desde: string };
 type Miembro = { email: string; nombre: string; rol: string };
 type Transferencia = {
-  tipo: "turno" | "venta" | "sena_fijo"; id: string; monto: number; registro: string; registro_nombre: string;
+  tipo: "turno" | "venta" | "sena_fijo" | "grupo"; id: string; monto: number; registro: string; registro_nombre: string;
   creado_at: string; nota: string; detalle: string;
+  corregido: boolean; monto_antes: number | null; metodo_antes: string | null; // cómo estaba antes de la última corrección
 };
 type Pendiente = { persona: string; nombre: string; gastado: number; reintegrado: number; saldo: number;
   gastos: { id: string; fecha: string; concepto: string; monto: number }[] | null };
@@ -95,10 +96,11 @@ export default function CajaYGastos() {
 /* ------------------------- TRANSFERENCIAS ------------------------- */
 
 // Transferencias que cargó un empleado: un socio mira la cuenta del club y confirma si llegaron.
-// (Para el empleado no cambia nada; las que carga un socio no aparecen acá.)
+// (El empleado ve si ya se la confirmaron; las que carga un socio no aparecen acá.)
 const SI_NO_LLEGO: Record<Transferencia["tipo"], string> = {
   turno: "Se anula este cobro y el turno vuelve a deber esa plata. Queda registrado en Cambios.",
   venta: "Se anula la venta y vuelve el stock. Queda registrado en Cambios.",
+  grupo: "Se anula el cobro entero: el turno y los consumos vuelven a quedar sin cobrar en la cuenta. El stock no se devuelve, porque ya se consumieron. Queda registrado en Cambios.",
   sena_fijo: "La seña deja de contar como cobrada: el turno fijo queda con la seña pendiente. Queda registrado en Cambios.",
 };
 
@@ -118,7 +120,7 @@ function TransferenciasPorConfirmar() {
     }))) return;
     setOcupado(t.id);
     try {
-      await rpc("admin_verificar_transferencia", { p_tipo: t.tipo, p_id: t.id, p_llego: llego });
+      await rpc("admin_verificar_transferencia", { p_tipo: t.tipo, p_id: t.id, p_llego: llego, p_monto: t.monto });
       avisar(llego ? `✓ Transferencia de ${pesos(t.monto)} confirmada.` : `Transferencia de ${pesos(t.monto)} anulada.`);
     } catch (e) { avisarError(e); }
     setOcupado("");
@@ -142,6 +144,13 @@ function TransferenciasPorConfirmar() {
             <div className="mini">
               Cargó {t.registro_nombre} · {fechaCortaDeInstante(t.creado_at)} {horaDeInstante(t.creado_at)}{t.nota ? ` · ${t.nota}` : ""}
             </div>
+            {t.corregido ? (
+              <div className="mini" style={{ marginTop: 4 }}>
+                <span className="insignia pendiente">
+                  Corregido: antes {pesos(t.monto_antes ?? t.monto)}{t.metodo_antes === "efectivo" ? " en efectivo" : ""}
+                </span>
+              </div>
+            ) : null}
             <div className="acciones">
               <button className="btn btn-chico" disabled={ocupado === t.id} onClick={() => verificar(t, true)}>Llegó</button>
               <button className="btn btn-chico btn-peligro" disabled={ocupado === t.id} onClick={() => verificar(t, false)}>No llegó</button>
