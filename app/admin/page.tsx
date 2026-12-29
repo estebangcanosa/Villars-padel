@@ -422,7 +422,8 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
     hacer(() => rpc("admin_cambiar_precio", { p_id: r.id, p_precio: n }));
   }
 
-  const puedeNoVino = r.estado === "confirmada" && empezo;
+  // Con el turno pagado por completo no se ofrece (en los gratis sí: no hay nada que abonar).
+  const puedeNoVino = r.estado === "confirmada" && empezo && (gratis || falta > 0);
   async function noVino() {
     const garantia = r.tipo === "fijo" ? Math.min(r.sena_fijo ?? 0, Math.max(r.precio - r.cobrado, 0)) : 0;
     const cobrado = r.cobrado > 0 ? `Se queda con lo cobrado (${pesos(r.cobrado)}) y no se le reclama el resto.` : "No se le reclama nada.";

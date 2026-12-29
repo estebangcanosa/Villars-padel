@@ -154,7 +154,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 - **Cancelar**: libera el turno. En un fijo dice **Liberar esta fecha** (sólo esa semana). Si ya había pagado algo, pregunta qué hacer con esa plata:
   - **Retener**: queda como ingreso (ej. canceló tarde).
   - **Devolver** (sólo socios): se registra una **devolución** (monto, efectivo/transferencia, quién) y se descuenta de los ingresos.
-- **No vino**: aparece cuando el turno ya empezó. Lo marca **ausente**: se queda con lo cobrado (la seña) y **no se le reclama el resto** (no figura como deuda). Se puede **Deshacer** si fue un error.
+- **No vino**: aparece cuando el turno ya empezó y todavía no está pagado por completo. Lo marca **ausente**: se queda con lo cobrado (la seña) y **no se le reclama el resto** (no figura como deuda). Se puede **Deshacer** si fue un error.
 - En *Canceladas, vencidas y ausentes* de cada día: **Registrar devolución** (socios) para devolver plata de una cancelación que se había retenido.
 - **+ Reserva**: cargar a mano a alguien que pidió por teléfono, o un uso de socios. Se puede poner **otro precio** o tocar **Gratis**, cuánto pagó ya, cómo, y una nota (ej. "partido entre socios"). Queda confirmada.
 - **Turnos que ya pasaron** (socios y empleados): un horario pasado que quedó sin reserva tiene **+ Cargar turno alquilado** para registrarlo después. Si había una reserva que venció sin pagar o quedó como *No vino*, en la misma tarjeta está **Se jugó** / **Sí vino** para corregirla. Cuentan como turno alquilado en la fecha del turno; el cobro queda con la fecha en que se carga.
