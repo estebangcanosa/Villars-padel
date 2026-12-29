@@ -24,7 +24,7 @@ type Liquidacion = {
 type Tramo = { id: string; concepto: string; categoria: string; monto: number; vigente_desde: string };
 type Miembro = { email: string; nombre: string; rol: string };
 type Transferencia = {
-  tipo: "turno" | "venta" | "sena_fijo"; id: string; monto: number; registro: string; registro_nombre: string;
+  tipo: "turno" | "venta" | "sena_fijo" | "grupo"; id: string; monto: number; registro: string; registro_nombre: string;
   creado_at: string; nota: string; detalle: string;
   corregido: boolean; monto_antes: number | null; metodo_antes: string | null; // cómo estaba antes de la última corrección
 };
@@ -100,6 +100,7 @@ export default function CajaYGastos() {
 const SI_NO_LLEGO: Record<Transferencia["tipo"], string> = {
   turno: "Se anula este cobro y el turno vuelve a deber esa plata. Queda registrado en Cambios.",
   venta: "Se anula la venta y vuelve el stock. Queda registrado en Cambios.",
+  grupo: "Se anula el cobro entero: el turno y los consumos vuelven a quedar sin cobrar en la cuenta. El stock no se devuelve, porque ya se consumieron. Queda registrado en Cambios.",
   sena_fijo: "La seña deja de contar como cobrada: el turno fijo queda con la seña pendiente. Queda registrado en Cambios.",
 };
 

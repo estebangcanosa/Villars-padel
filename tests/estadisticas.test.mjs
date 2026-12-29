@@ -307,7 +307,7 @@ test("seña en garantía de turnos fijos: no se descuenta del turno, se usa si n
   const { rows: [r] } = await db.query("select id, precio, cobrado, sena from reservas where turno_fijo_id = $1 order by inicio limit 1", [f.id]);
   assert.equal(r.cobrado, 0);
   assert.equal(r.sena, 0);
-  const turno = await comoSocio("select reserva_en(inicio, fin) from reservas where id = $1", [r.id]);
+  const { rows: [{ reserva_en: turno }] } = await db.query("select reserva_en(inicio, fin) from reservas where id = $1", [r.id]); // interna: sólo la usan las funciones del panel
   assert.equal(turno.sena_fijo, 10000);
 
   // No vino: se cobra el turno con la seña (hasta lo que falte) y el fijo queda con seña a reponer.

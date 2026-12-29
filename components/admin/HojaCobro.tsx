@@ -4,10 +4,10 @@ import { useState } from "react";
 
 // Hoja para registrar o corregir un cobro: monto + efectivo/transferencia + nota.
 export default function HojaCobro({
-  titulo, bajada, sugerido, metodoInicial = "transferencia", notaInicial = "", permitirCero = false, montoFijo = false,
+  titulo, bajada, aviso, sugerido, metodoInicial = "transferencia", notaInicial = "", permitirCero = false, montoFijo = false,
   etiquetaMonto = "Monto cobrado", etiquetaMetodo = "Cómo pagó", textoGuardar = "Guardar", onCerrar, onGuardar,
 }: {
-  titulo: string; bajada?: string; sugerido: number; metodoInicial?: string; notaInicial?: string; permitirCero?: boolean;
+  titulo: string; bajada?: string; aviso?: string; sugerido: number; metodoInicial?: string; notaInicial?: string; permitirCero?: boolean;
   montoFijo?: boolean; // ventas: el total sale de los productos, no se edita
   etiquetaMonto?: string; etiquetaMetodo?: string; textoGuardar?: string;
   onCerrar: () => void; onGuardar: (monto: number, metodo: string, nota: string) => Promise<void>;
@@ -36,6 +36,7 @@ export default function HojaCobro({
           </div>
           <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
         </div>
+        {aviso ? <div className="aviso" style={{ marginBottom: 12 }}>{aviso}</div> : null}
         <div className="campo">
           <label htmlFor="hc-monto">{etiquetaMonto}</label>
           <input id="hc-monto" inputMode="numeric" value={monto} onChange={(e) => setMonto(e.target.value)} disabled={montoFijo} autoFocus={!montoFijo} />

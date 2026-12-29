@@ -32,6 +32,9 @@ before(async () => {
   for (const f of anteriores) await db.query(sql(`../supabase/migrations/${f}`));
   await db.query(sql(`../supabase/migrations/${MIGRACION}`));
   await db.query(sql(`../supabase/migrations/${MIGRACION}`)); // idempotente
+  // Las que vinieron después (cuenta por turno): las reglas de corregir tienen que seguir igual.
+  const posteriores = readdirSync(new URL("../supabase/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql") && f > MIGRACION).sort();
+  for (const f of posteriores) await db.query(sql(`../supabase/migrations/${f}`));
   await db.query(`insert into admins (email, nombre, rol) values ('${ana.email}', 'Ana', 'socio'), ('${beto.email}', 'Beto', 'empleado'), ('${caro.email}', 'Caro', 'empleado')`);
   const bebidas = (await db.query("select id from rubros where nombre = 'Bebidas' and padre_id is null")).rows[0].id;
   gaseosa = await como(ana, "select admin_guardar_producto($1)", [{ nombre: "Gaseosa", rubro_id: bebidas, precio: 2000, costo: 1000, stock_inicial: 50 }]);

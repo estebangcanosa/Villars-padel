@@ -6,6 +6,8 @@ import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 import CampoCupon from "@/components/admin/Cupon";
 import { EstadoCobro, HojaCorregir } from "@/components/admin/CorregirCobro";
+import HojaElegirTurno from "@/components/admin/HojaElegirTurno";
+import { Buscador, SelectorProductos, SIN_FILTRO, useCarrito, type FiltroProductos } from "@/components/admin/SelectorProductos";
 import OpcionesRubro from "@/components/admin/OpcionesRubro";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import Escaner, { prepararSonido, senalLectura } from "@/components/admin/Escaner";
@@ -19,8 +21,6 @@ import {
 } from "@/lib/productos";
 
 type Producto = ProductoVenta;
-type FiltroProductos = Required<Filtro> & { texto: string };
-const SIN_FILTRO: FiltroProductos = { texto: "", rubro: null, subrubro: null };
 
 // Margen sobre el precio de venta: (precio − costo) / precio
 const margen = (precio: number, costo?: number | null) =>
@@ -29,6 +29,8 @@ type Venta = {
   id: string; creado_at: string; vendido_por: string; metodo: string; total: number; nota: string;
   anulada_at: string | null; anulada_por: string | null; descuento: number; cupon: string | null; consumo_socio?: boolean;
   por_confirmar?: boolean; // sólo llega en true a los socios: transferencia de un empleado sin confirmar
+  turno?: string | null;     // cobró consumos de la cuenta de este turno
+  junto_con?: number | null; // y en el mismo cobro, esto del turno
   items: { nombre: string; cantidad: number; precio_unit: number; subtotal: number }[];
 } & Correccion;
 type Movimiento = { id: string; cantidad: number; motivo: string; quien: string; nota: string; creado_at: string; costo_unit: number | null };
@@ -78,74 +80,6 @@ export default function Ventas() {
   );
 }
 
-/* ------------------------------ BUSCADOR ------------------------------ */
-
-// Buscador en tiempo real + chips de rubros (y, al elegir uno, sus subrubros). Sólo muestra rubros activos con productos.
-function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, refInput, extra }: {
-  productos: Producto[]; rubros: Rubro[]; filtro: FiltroProductos; onFiltro: (f: FiltroProductos) => void;
-  onEnter?: () => void; ayuda?: React.ReactNode; refInput?: React.RefObject<HTMLInputElement | null>; extra?: React.ReactNode;
-}) {
-  const propio = useRef<HTMLInputElement>(null);
-  const ref = refInput ?? propio;
-  const { padres, subs } = useMemo(() => {
-    const porId = new Map(rubros.map((r) => [r.id, r]));
-    const usados = new Set<string>();
-    productos.forEach((p) => {
-      const { rubro, subrubro } = rubroDe(p.rubro_id, porId);
-      if (rubro) usados.add(rubro.id);
-      if (subrubro) usados.add(subrubro.id);
-    });
-    const orden = ordenarRubros(rubros).filter((r) => r.activo && usados.has(r.id));
-    return { padres: orden.filter((r) => !r.padre_id), subs: orden.filter((r) => r.padre_id && r.padre_id === filtro.rubro) };
-  }, [productos, rubros, filtro.rubro]);
-  const elegido = padres.find((r) => r.id === filtro.rubro);
-
-  return (
-    <div style={{ marginBottom: 10 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-      <div className="buscador" style={{ flex: 1 }}>
-        <svg className="buscador-lupa" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
-        </svg>
-        <input ref={ref} type="search" value={filtro.texto} autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search"
-          placeholder="Buscar producto, marca, rubro o código" aria-label="Buscar productos"
-          onChange={(e) => onFiltro({ ...filtro, texto: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") { e.preventDefault(); onEnter?.(); }
-            if (e.key === "Escape" && filtro.texto) { e.preventDefault(); onFiltro({ ...filtro, texto: "" }); }
-          }} />
-        {filtro.texto ? (
-          <button type="button" className="buscador-limpiar" aria-label="Limpiar búsqueda"
-            onClick={() => { onFiltro({ ...filtro, texto: "" }); ref.current?.focus(); }}>×</button>
-        ) : null}
-      </div>
-      {extra}
-      </div>
-      {ayuda}
-      {padres.length ? (
-        <div className="chips chips-rubros" role="group" aria-label="Rubros">
-          <button type="button" className={`chip ${!filtro.rubro ? "activo" : ""}`} aria-pressed={!filtro.rubro}
-            onClick={() => onFiltro({ ...filtro, rubro: null, subrubro: null })}>Todos</button>
-          {padres.map((r) => (
-            <button key={r.id} type="button" className={`chip ${filtro.rubro === r.id ? "activo" : ""}`} aria-pressed={filtro.rubro === r.id}
-              onClick={() => onFiltro({ ...filtro, rubro: filtro.rubro === r.id ? null : r.id, subrubro: null })}>{r.nombre}</button>
-          ))}
-        </div>
-      ) : null}
-      {elegido && subs.length ? (
-        <div className="chips chips-rubros sub" role="group" aria-label={`Subrubros de ${elegido.nombre}`}>
-          <button type="button" className={`chip ${!filtro.subrubro ? "activo" : ""}`} aria-pressed={!filtro.subrubro}
-            onClick={() => onFiltro({ ...filtro, subrubro: null })}>Todo {elegido.nombre.toLowerCase()}</button>
-          {subs.map((r) => (
-            <button key={r.id} type="button" className={`chip ${filtro.subrubro === r.id ? "activo" : ""}`} aria-pressed={filtro.subrubro === r.id}
-              onClick={() => onFiltro({ ...filtro, subrubro: filtro.subrubro === r.id ? null : r.id })}>{r.nombre}</button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 const hayFiltro = (f: FiltroProductos) => !!(f.texto.trim() || f.rubro || f.subrubro);
 
 /* ------------------------------ VENDER ------------------------------ */
@@ -154,12 +88,10 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   productos: Producto[]; rubros: Rubro[]; onVenta: () => void; irAProductos: () => void;
 }) {
   const { esSocio } = useSocio();
-  const [carrito, setCarrito] = useState<Record<string, number>>({});
   const [precios, setPrecios] = useState<Record<string, number>>({});
   const [metodo, setMetodo] = useState("efectivo");
   const [nota, setNota] = useState("");
   const [msj, setMsj] = useState("");
-  const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [abierto, setAbierto] = useState(false);
   // Cupón de descuento
@@ -177,22 +109,9 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   }, [esSocio]);
   useEffect(() => { cargarCuponesSocio(); }, [cargarCuponesSocio]);
 
-  const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
-  const [agregado, setAgregado] = useState("");
-  const refBuscar = useRef<HTMLInputElement>(null);
-
-  const activos = useMemo(() => productos.filter((p) => p.activo), [productos]);
-  const visibles = useMemo(() => filtrarProductos(activos, rubros, filtro), [activos, rubros, filtro]);
-  // Agrupados por rubro › subrubro, en el orden de la pestaña Rubros.
-  const grupos = useMemo(() => {
-    const porId = new Map(rubros.map((r) => [r.id, r]));
-    const g = new Map<string, Producto[]>();
-    visibles.forEach((p) => { const k = p.rubro_id ?? ""; g.set(k, [...(g.get(k) ?? []), p]); });
-    return [...g.entries()]
-      .map(([k, lista]) => ({ clave: k, titulo: rutaRubro(k, porId) || "Sin rubro", pos: posicionRubro(k, porId),
-                             lista: lista.sort((a, b) => a.nombre.localeCompare(b.nombre, "es")) }))
-      .sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1] || a.titulo.localeCompare(b.titulo, "es"));
-  }, [visibles, rubros]);
+  // Por qué no se puede sumar este producto en el consumo al costo ("" = se puede).
+  const noAlCosto = (p: Producto) => (alCosto ? motivoNoAlCosto(p, alCosto.rubros, rubros) : "");
+  const { carrito, setCarrito, error, setError, sumar: sumarAlCarrito } = useCarrito(noAlCosto);
 
   const lineas = Object.entries(carrito).filter(([, c]) => c > 0).map(([id, c]) => {
     const p = productos.find((x) => x.id === id)!;
@@ -201,14 +120,12 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   });
   const consumo = alCosto ? resumenAlCosto(lineas) : null;
   const total = lineas.reduce((a, l) => a + l.subtotal, 0);
+  const unidades = lineas.reduce((a, l) => a + l.cantidad, 0);
   // Al costo, la base usa el precio de lista y descuenta hasta el costo: no se manda precio.
   const items = lineas.map((l) => (alCosto ? { producto_id: l.p.id, cantidad: l.cantidad } : { producto_id: l.p.id, cantidad: l.cantidad, precio_unit: l.precio }));
   const claveItems = JSON.stringify(items);
   const descuento = alCosto ? 0 : cupon?.descuento ?? 0;
   const aCobrar = total - descuento;
-
-  // Por qué no se puede sumar este producto en el consumo al costo ("" = se puede).
-  const noAlCosto = (p: Producto) => (alCosto ? motivoNoAlCosto(p, alCosto.rubros, rubros) : "");
 
   function entrarAlCosto(c: CuponSocio) {
     setEligiendoCosto(false);
@@ -243,40 +160,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [claveItems]);
 
-  // Cantidades al instante (la cámara puede leer varios códigos antes de que React actualice el carrito).
-  const refCarrito = useRef(carrito);
-  refCarrito.current = carrito;
-  const [escaneando, setEscaneando] = useState(false);
-  const [leidos, setLeidos] = useState<{ texto: string; ok: boolean }[]>([]);
-
-  // Suma 1 del producto con ese código (cámara, lectora o Enter en el buscador). Devuelve qué pasó, para mostrarlo.
-  function sumarCodigo(codigo: string): { ok: boolean; texto: string } {
-    const p = buscarPorCodigo(productos, codigo);
-    if (!p) return { ok: false, texto: `No hay ningún producto con el código ${codigo}.${esSocio ? " Cargalo en Productos → Escanear." : " Avisale a un socio para que lo cargue."}` };
-    if (!p.activo) return { ok: false, texto: `${p.nombre} está desactivado (código ${codigo}).` };
-    if (noAlCosto(p)) return { ok: false, texto: noAlCosto(p) };
-    const ya = refCarrito.current[p.id] ?? 0;
-    if (p.controla_stock && ya + 1 > p.stock) return { ok: false, texto: `No hay más stock de ${p.nombre} (quedan ${p.stock}).` };
-    refCarrito.current = { ...refCarrito.current, [p.id]: ya + 1 };
-    sumar(p, 1);
-    return { ok: true, texto: `+1 ${p.nombre} (${ya + 1} en la venta)` };
-  }
-  function leerConCamara(codigo: string) {
-    const r = sumarCodigo(codigo);
-    senalLectura(r.ok);
-    setLeidos((x) => [r, ...x].slice(0, 6));
-    if (!r.ok) setError("");
-  }
-
-  const sumar = (p: Producto, n: number) => {
-    setMsj(""); setError("");
-    if (n > 0 && noAlCosto(p)) { setError(noAlCosto(p)); avisar(noAlCosto(p), "error"); return; }
-    setCarrito((c) => {
-      const nueva = Math.max(0, (c[p.id] ?? 0) + n);
-      if (p.controla_stock && nueva > p.stock) { setError(`No hay más stock de ${p.nombre} (quedan ${p.stock}).`); return c; }
-      return { ...c, [p.id]: nueva };
-    });
-  };
+  const sumar = (p: Producto, n: number) => { setMsj(""); sumarAlCarrito(p, n); };
 
   async function cobrar() {
     setEnviando(true); setError("");
@@ -295,27 +179,16 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
     setEnviando(false);
   }
 
-  // Enter en el buscador: si quedó un solo producto, se suma (y se limpia el texto para seguir, ej. con el lector).
-  function sumarConEnter() {
-    const texto = limpiarCodigo(filtro.texto);
-    // Un código de barras (de la lectora o escrito): exacto, o avisa si no existe.
-    if (buscarPorCodigo(productos, texto) || (pareceCodigo(texto) && visibles.length !== 1)) {
-      const r = sumarCodigo(texto);
-      senalLectura(r.ok);
-      if (r.ok) { setAgregado(r.texto); setFiltro((f) => ({ ...f, texto: "" })); }
-      else { setAgregado(""); setError(r.texto); avisar(r.texto, "error"); setFiltro((f) => ({ ...f, texto: "" })); }
-      return;
-    }
-    if (visibles.length !== 1 || !filtro.texto.trim()) return;
-    const p = visibles[0];
-    if (noAlCosto(p)) { setError(noAlCosto(p)); avisar(noAlCosto(p), "error"); return; }
-    if (p.controla_stock && (carrito[p.id] ?? 0) + 1 > p.stock) { setError(`No hay más stock de ${p.nombre} (quedan ${p.stock}).`); return; }
-    sumar(p, 1);
-    setAgregado(`+1 ${p.nombre} (${(carrito[p.id] ?? 0) + 1} en la venta)`);
-    setFiltro((f) => ({ ...f, texto: "" }));
+  // Los mismos productos, sin cobrar, en la cuenta de un turno. El precio especial (socios) también va.
+  const [anotando, setAnotando] = useState(false);
+  async function anotar(t: { id: string; nombre: string }) {
+    await rpc("admin_cargar_consumos", { p_reserva: t.id, p_items: items });
+    setMsj(`✓ ${unidades} ${unidades === 1 ? "producto anotado" : "productos anotados"} en el turno de ${t.nombre}: ${pesos(total)} sin cobrar.`);
+    setCarrito({}); setPrecios({}); setNota(""); setAbierto(false); setAnotando(false);
+    onVenta();
   }
 
-  if (!activos.length) {
+  if (!productos.some((p) => p.activo)) {
     return (
       <div className="vacio">
         Todavía no hay productos cargados.
@@ -340,76 +213,12 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
         </div>
       ) : null}
       {alCosto ? <BandaAlCosto c={alCosto} consumo={consumo} onSalir={() => { setAlCosto(null); setError(""); setMetodo("efectivo"); }} /> : null}
-      <Buscador productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
-        onFiltro={(f) => { setFiltro(f); setAgregado(""); }} onEnter={sumarConEnter}
-        extra={<button type="button" className="btn btn-chico btn-secundario" style={{ height: 46, flex: "none" }} aria-label="Escanear con la cámara"
-          onClick={() => { prepararSonido(); setLeidos([]); setEscaneando(true); }}>📷</button>}
-        ayuda={filtro.texto.trim() && visibles.length === 1
-          ? <p className="mini" style={{ margin: "-2px 0 8px" }}>Enter para sumar <b>{visibles[0].nombre}</b></p>
-          : agregado ? <p className="ok-msj" style={{ margin: "-2px 0 8px" }}>{agregado}</p> : null} />
-      {!visibles.length ? (
-        <div className="vacio">
-          No hay productos que coincidan.
-          <div style={{ marginTop: 8 }}><button className="link" onClick={() => { setFiltro(SIN_FILTRO); refBuscar.current?.focus(); }}>Ver todos</button></div>
-        </div>
-      ) : null}
-      {grupos.map(({ clave, titulo, lista }) => (
-        <section key={clave} style={{ marginBottom: 18 }}>
-          <h2 className="fecha-titulo" style={{ margin: "0 0 8px" }}>{titulo}</h2>
-          <div className="grilla-productos">
-            {lista.map((p) => {
-              const c = carrito[p.id] ?? 0;
-              const sinStock = p.controla_stock && p.stock <= 0;
-              const motivo = noAlCosto(p);
-              const costo = alCosto ? precioAlCosto(p) : null;
-              return (
-                <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock || motivo ? "sin-stock" : ""}`}>
-                  <button className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)} title={motivo || undefined}>
-                    <b>{p.nombre}</b>
-                    {alCosto ? (
-                      costo === null ? <span>Sin costo</span>
-                        : <span>{pesos(costo)} <s style={{ opacity: 0.6, fontSize: "0.85em" }}>{pesos(p.precio)}</s></span>
-                    ) : <span>{pesos(p.precio)}</span>}
-                    <small>{motivo ? (costo === null ? "Falta cargar el costo" : "No entra en el cupón") : p.controla_stock ? (sinStock ? "Sin stock" : `Quedan ${p.stock}`) : "Sin control de stock"}</small>
-                  </button>
-                  {c ? (
-                    <div className="producto-cant">
-                      <button onClick={() => sumar(p, -1)} aria-label={`Quitar ${p.nombre}`}>−</button>
-                      <b>{c}</b>
-                      <button onClick={() => sumar(p, 1)} aria-label={`Agregar ${p.nombre}`}>+</button>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ))}
-
-      {escaneando ? (
-        <div className="fondo-modal" onClick={() => setEscaneando(false)}>
-          <div className="hoja" role="dialog" aria-modal="true" aria-labelledby="esc-titulo" onClick={(e) => e.stopPropagation()}>
-            <div className="hoja-cabeza">
-              <div>
-                <h2 id="esc-titulo" style={{ fontSize: 22 }}>Sumar escaneando</h2>
-                <div className="ayuda">{lineas.reduce((a, l) => a + l.cantidad, 0)} productos · {pesos(total)}</div>
-              </div>
-              <button type="button" className="cerrar" onClick={() => setEscaneando(false)} aria-label="Cerrar">×</button>
-            </div>
-            <Escaner onCodigo={leerConCamara} ayuda="Apuntá al código: cada lectura suma 1" />
-            <div style={{ display: "grid", gap: 4, margin: "10px 0" }} aria-live="polite">
-              {leidos.map((l, i) => (
-                <div key={i} className={l.ok ? "mini" : "error"} style={{ margin: 0, opacity: i ? 0.6 : 1, color: l.ok ? "var(--lima)" : undefined }}>{l.texto}</div>
-              ))}
-            </div>
-            <button className="btn btn-bloque" onClick={() => setEscaneando(false)}>Listo</button>
-          </div>
-        </div>
-      ) : null}
+      <SelectorProductos productos={productos} rubros={rubros} carrito={carrito} sumar={sumar} onError={setError} motivo={noAlCosto}
+        costo={alCosto ? precioAlCosto : undefined} lugar="en la venta" resumen={`${unidades} productos · ${pesos(total)}`} />
       {lineas.length ? <div style={{ height: 90 }} /> : null}
       {lineas.length && !abierto ? (
         <button className="ticket ticket-cerrado" onClick={() => setAbierto(true)}>
-          <span>{lineas.reduce((a, l) => a + l.cantidad, 0)} productos · <b>{pesos(aCobrar)}</b>{alCosto ? " (al costo)" : cupon ? " (con cupón)" : ""}</span>
+          <span>{unidades} productos · <b>{pesos(aCobrar)}</b>{alCosto ? " (al costo)" : cupon ? " (con cupón)" : ""}</span>
           <span className="btn btn-chico">Ver y cobrar ▴</span>
         </button>
       ) : null}
@@ -476,8 +285,13 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
               {enviando ? "Guardando…" : `${alCosto ? "Cobrar al costo" : "Cobrar"} ${pesos(aCobrar)}`}
             </button>
           </div>
+          {/* Los cupones y el consumo al costo son sólo de la venta directa. */}
+          {!alCosto && !cupon ? (
+            <button className="btn btn-bloque btn-secundario" style={{ marginTop: 8 }} disabled={enviando} onClick={() => setAnotando(true)}>Anotar en un turno</button>
+          ) : null}
         </div>
       ) : error ? <p className="error">{error}</p> : null}
+      {anotando ? <HojaElegirTurno detalle={`${unidades} ${unidades === 1 ? "producto" : "productos"} · ${pesos(total)}, sin cobrar`} onCerrar={() => setAnotando(false)} onElegir={anotar} /> : null}
     </>
   );
 }
@@ -532,7 +346,9 @@ function Historial({ onCambio }: { onCambio: () => void }) {
   const transf = validas.filter((v) => v.metodo === "transferencia").reduce((a, v) => a + v.total, 0);
 
   async function anular(v: Venta) {
-    if (!(await confirmar({ titulo: `¿Anular la venta de ${pesos(v.total)}?`, texto: "Se devuelve el stock y queda registrado en Cambios.", si: "Anular venta", no: "No anular", peligro: true }))) return;
+    if (!(await confirmar({ titulo: `¿Anular la venta de ${pesos(v.total)}?`, texto: v.turno
+      ? `Los consumos vuelven a quedar sin cobrar en la cuenta de ${v.turno}. El stock no se devuelve, porque ya se consumieron. Queda registrado en Cambios.`
+      : "Se devuelve el stock y queda registrado en Cambios.", si: "Anular venta", no: "No anular", peligro: true }))) return;
     try { await rpc("admin_anular_venta", { p_id: v.id }); cargar(); onCambio(); } catch (e) { avisarError(e); }
   }
 
@@ -558,6 +374,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
               <b style={{ textDecoration: v.anulada_at ? "line-through" : undefined }}>{pesos(v.total)}</b>
             </div>
             <div className="mini">{v.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ")}{v.nota ? ` · ${v.nota}` : ""}</div>
+            {v.turno ? <div className="mini"><span className="insignia">Cuenta del turno</span>{v.turno}</div> : null}
             {v.consumo_socio ? <div className="mini"><span className="insignia ok">Consumo de socio al costo</span>ahorro {pesos(v.descuento)}</div>
               : v.cupon ? <div className="mini"><span className="insignia ok">Cupón {v.cupon}</span>descuento {pesos(v.descuento)}</div> : null}
             {v.por_confirmar && !v.anulada_at ? (
@@ -580,7 +397,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
       </div>
       {corrigiendo ? (
         <HojaCorregir
-          c={{ tipo: "venta", id: corrigiendo.id, monto: corrigiendo.total, metodo: corrigiendo.metodo, nota: corrigiendo.nota, creado_at: corrigiendo.creado_at,
+          c={{ tipo: "venta", id: corrigiendo.id, monto: corrigiendo.total, metodo: corrigiendo.metodo, nota: corrigiendo.nota, creado_at: corrigiendo.creado_at, junto_con: corrigiendo.junto_con,
             detalle: corrigiendo.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ") ?? "Venta" }}
           onCerrar={() => setCorrigiendo(null)}
           onListo={() => { setCorrigiendo(null); cargar(); }}

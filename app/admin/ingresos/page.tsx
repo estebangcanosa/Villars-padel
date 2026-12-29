@@ -7,12 +7,12 @@ import { avisarError } from "@/components/Dialogos";
 import { descargarCSV } from "@/lib/csv";
 
 type Resumen = {
-  cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number;
+  cobrado: number; cobrado_web: number; cobrado_fijos: number; por_cobrar: number; consumos_sin_cobrar: number;
   turnos_jugados: number; turnos_reservados: number; turnos_fijos: number; cancelados: number; vencidos: number;
   turnos_totales: number; bloqueados: number; gratis: number;
   ausentes: number; senas_retenidas: number; devoluciones: number;
   por_metodo: Record<string, number>; por_socio: { socio: string; total: number }[];
-  deudas: { id: string; inicio: string; nombre: string; celular: string; falta: number }[];
+  deudas: { id: string; inicio: string; nombre: string; celular: string; falta: number; consumos: number; motivo: string }[];
 };
 
 type ResumenVentas = {
@@ -78,6 +78,7 @@ export default function Ingresos() {
             <div className="num"><small>Reservas web y a mano</small><b>{pesos(r.cobrado_web)}</b></div>
             <div className="num"><small>Turnos fijos</small><b>{pesos(r.cobrado_fijos)}</b></div>
             <div className="num"><small>Falta cobrar (turnos ya jugados)</small><b style={{ color: r.por_cobrar ? "var(--peligro)" : undefined }}>{pesos(r.por_cobrar)}</b></div>
+            <div className="num"><small>Consumos sin cobrar (cuentas de turnos)</small><b style={{ color: r.consumos_sin_cobrar ? "var(--peligro)" : undefined }}>{pesos(r.consumos_sin_cobrar)}</b></div>
             <div className="num"><small>Ocupación</small><b>{ocupacion}%</b><small>{r.turnos_reservados} de {r.turnos_totales} turnos</small></div>
             <div className="num"><small>Turnos jugados</small><b>{r.turnos_jugados}</b><small>Fijos agendados en el mes: {r.turnos_fijos}</small></div>
             <div className="num"><small>Cancelados / vencidos</small><b>{r.cancelados} / {r.vencidos}</b></div>
@@ -158,7 +159,7 @@ export default function Ingresos() {
           ) : null}
 
           <section className="seccion" style={{ marginTop: 24 }}>
-            <h2>Turnos jugados con saldo pendiente</h2>
+            <h2>Quién debe: turnos jugados y consumos</h2>
             {!r.deudas.length ? <div className="vacio" style={{ padding: 16 }}>Nadie debe nada este mes. 🙌</div> : (
               <div style={{ display: "grid", gap: 8 }}>
                 {r.deudas.map((d) => {
@@ -171,6 +172,8 @@ export default function Ingresos() {
                           {fechaCortaDeInstante(d.inicio)} {horaDeInstante(d.inicio)}
                           {d.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(d.celular)}</a> : celularLindo(d.celular)}</> : null}
                         </span>
+                        {d.consumos ? <span className="mini" style={{ display: "block" }}>Incluye {pesos(d.consumos)} de consumos</span> : null}
+                        {d.motivo ? <span className="mini" style={{ display: "block" }}>Cerrada con deuda: {d.motivo}</span> : null}
                       </span>
                       <b style={{ color: "var(--peligro)" }}>{pesos(d.falta)}</b>
                     </div>
@@ -178,7 +181,7 @@ export default function Ingresos() {
                 })}
               </div>
             )}
-            <p className="ayuda">Para registrar un cobro, andá a la Agenda de ese día y tocá “Registrar cobro”.</p>
+            <p className="ayuda">Para cobrar, andá a la Agenda de ese día y tocá el saldo del turno.</p>
           </section>
         </>
       )}

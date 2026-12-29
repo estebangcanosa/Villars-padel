@@ -11,6 +11,7 @@ import { fechaCortaDeInstante, horaDeInstante, pesos } from "@/lib/formato";
 export type ACorregir = {
   tipo: "turno" | "venta" | "sena_fijo"; id: string; monto: number; metodo: string; nota: string; creado_at: string;
   detalle: string; // de qué es: nombre del cliente o productos
+  junto_con?: number | null; // lo otro que se cobró en el mismo cobro de una cuenta (cambia de medio junto)
 };
 
 const TITULOS = { turno: "Corregir cobro", venta: "Corregir venta", sena_fijo: "Corregir seña" };
@@ -21,11 +22,12 @@ export function HojaCorregir({ c, onCerrar, onListo }: { c: ACorregir; onCerrar:
     <HojaCobro
       titulo={TITULOS[c.tipo]}
       bajada={`${c.detalle} · cargado el ${fechaCortaDeInstante(c.creado_at)} ${horaDeInstante(c.creado_at)}`}
+      aviso={c.junto_con ? `Se cobró junto con ${c.tipo === "venta" ? "el turno" : "consumos"} por ${pesos(c.junto_con)}: si cambiás cómo pagó, cambia todo el cobro (${pesos(c.monto + c.junto_con)}).` : undefined}
       sugerido={c.monto}
       metodoInicial={c.metodo}
       notaInicial={c.nota}
       montoFijo={c.tipo === "venta"}
-      etiquetaMonto={c.tipo === "venta" ? "Total de la venta" : c.tipo === "sena_fijo" ? "Monto de la seña" : "Monto cobrado"}
+      etiquetaMonto={c.tipo === "venta" ? "Total de la venta" : c.tipo === "sena_fijo" ? "Monto de la seña" : c.junto_con ? "Monto cobrado del turno" : "Monto cobrado"}
       textoGuardar="Guardar corrección"
       onCerrar={onCerrar}
       onGuardar={async (monto, metodo, nota) => {

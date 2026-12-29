@@ -157,7 +157,7 @@ main { flex: 1; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); animation: subir .2s ease-out;
 }
 /* Si hay una hoja abierta, los avisos van arriba para no tapar sus botones */
-body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-inset-top)); }
+html body:has(.fondo-modal) .avisos { bottom: auto; top: calc(16px + env(safe-area-inset-top)); }
 .toast span:first-child { flex: 1; }
 .toast-error { border-color: var(--peligro); }
 .toast-x { color: var(--texto-suave); font-size: 22px; line-height: 1; }
@@ -314,7 +314,7 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 }
 .lista-pagos { margin-top: 8px; border-top: 1px solid var(--linea); }
 .pago { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--linea); font-size: 14px; }
-.cambio { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 14px; }
+.cambio { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
 .cambio-cabeza { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--texto-suave); }
 .cambio ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
 .cambio del { color: var(--peligro); text-decoration: line-through; }
@@ -330,7 +330,7 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .producto-toque span { font-weight: 700; color: var(--lima); }
 .producto-toque small { color: var(--texto-suave); font-size: 12px; }
 .producto-cant { display: flex; align-items: center; justify-content: space-between; background: var(--profundo); padding: 4px; }
-.producto-cant button { width: 36px; height: 32px; border-radius: 8px; border: 0; background: var(--lima); color: var(--profundo); font-size: 20px; font-weight: 800; line-height: 1; }
+.producto-cant button { border-radius: 8px; border: 0; background: var(--lima); color: var(--profundo); font-size: 20px; font-weight: 800; line-height: 1; }
 .ticket { position: sticky; bottom: 0; background: var(--profundo); border: 2px solid var(--lima); border-radius: 18px 18px 0 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); margin: 16px -16px 0; z-index: 10; box-shadow: 0 -10px 30px rgba(0,0,0,.35); }
 .input-simple { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: var(--noche); color: var(--blanco); font-size: 16px; }
 .ticket { position: fixed; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 820px; max-height: 80dvh; overflow-y: auto; }
@@ -504,3 +504,39 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .fila-mes { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; text-align: left; width: 100%;
   background: var(--tarjeta); color: inherit; border: 1px solid var(--linea); border-radius: 10px; padding: 9px 12px; font: inherit; cursor: pointer; }
 .fila-mes.actual { border-color: var(--lima); }
+
+/* ---------- Cuenta de un turno ---------- */
+.producto-cant button, .cantidad-control button { width: 44px; height: 44px; } /* área tocable mínima */
+.cantidad-control { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.cantidad-control b { min-width: 28px; text-align: center; font-size: 18px; }
+.cantidad-control button { border-radius: 10px; border: 0; background: var(--lima); color: var(--profundo); font-size: 22px; font-weight: 800; line-height: 1; }
+.cantidad-control button:disabled { opacity: .3; }
+.hoja-con-pie { padding-bottom: 0; display: flex; flex-direction: column; }
+.hoja-con-pie > * { flex: none; }
+.hoja-con-pie > .pie-hoja { margin-top: auto; }
+.chips-rubros .chip, .chips-rubros.sub .chip { min-height: 44px; }
+.pie-hoja { position: sticky; bottom: 0; background: var(--noche); border-top: 1px solid var(--linea); margin: 0 -16px; padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); z-index: 5; }
+.link-pie { display: block; margin: 4px auto -6px; min-height: 44px; padding: 0 12px; text-align: center; }
+.saldo-cuenta { background: var(--tarjeta); border: 1px solid var(--lima); border-radius: var(--radio); padding: 14px; text-align: center; display: grid; gap: 4px; }
+.saldo-cuenta b { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 40px; line-height: 1.1; color: var(--lima); }
+.saldo-cuenta small { color: var(--texto-suave); font-size: 13px; }
+.saldo-cuenta.debe { border-color: var(--peligro); }
+.saldo-cuenta.debe b { color: var(--peligro); }
+.bloque-cuenta { margin-top: 16px; }
+.bloque-cuenta-titulo { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 32px; }
+.bloque-cuenta h3 { font-family: var(--cuerpo); font-style: normal; font-weight: 700; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-suave); margin: 0; }
+.renglon-cuenta { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 0; border-bottom: 1px solid var(--linea); }
+.renglon-cuenta > span:first-child { flex: 1; min-width: 0; }
+.renglon-cuenta small { display: block; color: var(--texto-suave); font-size: 13px; }
+.btn-quitar { min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: transparent; color: var(--blanco); font: inherit; font-size: 14px; flex: none; }
+.dos-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.segmentado-ancho { display: flex; width: 100%; }
+.segmentado-ancho button { flex: 1; min-height: 44px; }
+.saldo-turno { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--peligro); background: rgba(255,107,107,.1); color: var(--blanco); font: inherit; font-size: 15px; cursor: pointer; }
+.saldo-turno b { color: var(--peligro); }
+.acciones-turno .principal.sola { flex-basis: 100%; }
+.acciones-turno .btn-consumo { flex: 1; min-height: 48px; white-space: nowrap; }
+.opcion-turno { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; width: 100%; text-align: left; border-radius: var(--radio); border: 1px solid var(--linea); background: var(--tarjeta); color: var(--blanco); font: inherit; cursor: pointer; }
+.opcion-turno.en-juego { border-color: var(--lima); }
+.opcion-turno small { display: block; color: var(--texto-suave); font-size: 13px; }
+.pie-hoja:empty { border-top: 0; padding-top: 0; }

@@ -6,11 +6,14 @@ import { rpc, type Pago, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacio
 import CampoCupon from "@/components/admin/Cupon";
 import { EstadoCobro, HojaCorregir, type ACorregir } from "@/components/admin/CorregirCobro";
 import HojaCobro from "@/components/admin/HojaCobro";
+import HojaConsumo from "@/components/admin/HojaConsumo";
+import HojaCuenta from "@/components/admin/HojaCuenta";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
 type Historial = { id: string; tipo: string; estado: string; inicio: string; nombre: string; celular: string; cancelada_por: string | null; precio: number; cobrado: number };
-type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: Historial[] };
+type SinCerrar = { id: string; inicio: string; nombre: string; saldo: number };
+type Dia = { fecha: string; turnos: TurnoAdmin[]; historial: Historial[]; sin_cerrar: SinCerrar[] };
 type DiaSemana = { fecha: string; turnos: { hora: string; estado: string; tipo: string | null; nombre: string | null; pagado: boolean | null }[] };
 
 export default function Agenda() {
@@ -83,6 +86,8 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
     cargar();
   }
 
+  const [verSinCerrar, setVerSinCerrar] = useState(false);
+  const [cuentaDe, setCuentaDe] = useState("");
   const [aBloquear, setABloquear] = useState<string[] | null>(null);
   const [lluvia, setLluvia] = useState(false);
   const bloquear = (inicios: string[]) => setABloquear(inicios);
@@ -98,7 +103,29 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
 
   if (error) return <div className="vacio">{error}</div>;
   if (!dia) return <div className="esqueleto" style={{ height: 400 }} />;
-  if (!dia.turnos.length) return <div className="vacio">Este día la cancha está cerrada (ver Precios y horarios).</div>;
+
+  // De cualquier día: se puede estar mirando mañana y quedar una cancha de ayer sin cerrar.
+  const n = dia.sin_cerrar.length;
+  const chipSinCerrar = n ? (
+    <button type="button" className="chip-resumen alerta" onClick={() => setVerSinCerrar(true)}>
+      <b>{n}</b> {n === 1 ? "cancha sin cerrar" : "canchas sin cerrar"}
+    </button>
+  ) : null;
+  const hojasSinCerrar = (
+    <>
+      {verSinCerrar && !cuentaDe ? <HojaSinCerrar lista={dia.sin_cerrar} onElegir={setCuentaDe} onCerrar={() => setVerSinCerrar(false)} /> : null}
+      {cuentaDe ? <HojaCuenta reservaId={cuentaDe} onCerrar={() => { setCuentaDe(""); cargar(); }} /> : null}
+    </>
+  );
+  if (!dia.turnos.length) {
+    return (
+      <>
+        {chipSinCerrar ? <div className="resumen-dia">{chipSinCerrar}</div> : null}
+        <div className="vacio">Este día la cancha está cerrada (ver Precios y horarios).</div>
+        {hojasSinCerrar}
+      </>
+    );
+  }
 
   async function deshacerAusente(h: Historial) {
     if (await confirmar({ titulo: `¿Deshacer "no vino" de ${h.nombre}?`, texto: "La reserva vuelve a quedar confirmada.", si: "Deshacer \"no vino\"", no: "Dejar como está" }))
@@ -116,8 +143,8 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   // Resumen del día en chips: tocar uno lleva al turno correspondiente.
   const reservas = dia.turnos.map((t) => t.reserva).filter((r): r is ReservaAdmin => !!r && r.tipo !== "bloqueo");
   const esperanSena = reservas.filter((r) => r.estado === "pendiente" && r.tipo !== "partido");
-  const conSaldo = reservas.filter((r) => r.estado === "confirmada" && r.precio > r.cobrado);
-  const faltaCobrar = conSaldo.reduce((a, r) => a + (r.precio - r.cobrado), 0);
+  const conSaldo = reservas.filter((r) => r.estado === "confirmada" && r.cuenta.saldo > 0); // turno + consumos
+  const faltaCobrar = conSaldo.reduce((a, r) => a + r.cuenta.saldo, 0);
   const proximo = reservas.find((r) => new Date(r.inicio).getTime() > Date.now());
   const irA = (id: string) => {
     document.getElementById(`reserva-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -127,8 +154,9 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
 
   return (
     <>
-      {esperanSena.length || faltaCobrar || proximo ? (
+      {esperanSena.length || faltaCobrar || proximo || chipSinCerrar ? (
         <div className="resumen-dia" role="group" aria-label="Resumen del día">
+          {chipSinCerrar}
           {esperanSena.length ? (
             <button type="button" className="chip-resumen alerta" onClick={() => irA(esperanSena[0].id)}>
               <b>{esperanSena.length}</b> {esperanSena.length === 1 ? "espera seña" : "esperan seña"}
@@ -261,6 +289,8 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
         />
       ) : null}
 
+      {hojasSinCerrar}
+
       {cargarEn ? <CargarReserva t={cargarEn} sena={sena} onCerrar={() => setCargarEn(null)} onListo={() => { setCargarEn(null); cargar(); }} /> : null}
     </>
   );
@@ -328,6 +358,29 @@ function TarjetaTurno({ t, elegido, onElegir, onCargar, corregibles, onCorregir,
   );
 }
 
+// Canchas terminadas que falta cerrar, también las de otros días. Tocar una abre su cuenta.
+function HojaSinCerrar({ lista, onElegir, onCerrar }: { lista: SinCerrar[]; onElegir: (id: string) => void; onCerrar: () => void }) {
+  return (
+    <div className="fondo-modal" onClick={onCerrar}>
+      <div className="hoja" role="dialog" aria-modal="true" aria-labelledby="sc-titulo" onClick={(e) => e.stopPropagation()}>
+        <div className="hoja-cabeza">
+          <h2 id="sc-titulo" style={{ fontSize: 22 }}>Canchas sin cerrar</h2>
+          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
+        </div>
+        {!lista.length ? <div className="vacio">Están todas cerradas. 🙌</div> : null}
+        <div style={{ display: "grid", gap: 8 }}>
+          {lista.map((x) => (
+            <button key={x.id} type="button" className="opcion-turno" onClick={() => onElegir(x.id)}>
+              <span><b>{fechaCortaDeInstante(x.inicio)} {horaDeInstante(x.inicio)}</b> · {x.nombre}</span>
+              {x.saldo ? <b style={{ color: "var(--peligro)" }}>{pesos(x.saldo)}</b> : <span className="insignia ok">Pagado</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", otro: "Otro", sena_fijo: "Seña del fijo" };
 
 function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
@@ -336,7 +389,13 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   const [cancelando, setCancelando] = useState(false);
   const [moviendo, setMoviendo] = useState(false);
   const [conCupon, setConCupon] = useState(false);
+  const [verCuenta, setVerCuenta] = useState(false);
+  const [conConsumo, setConConsumo] = useState(false);
   const empezo = new Date(r.inicio).getTime() <= Date.now();
+  const termino = new Date(r.fin).getTime() <= Date.now();
+  const { saldo, consumos, sin_cerrar: sinCerrar } = r.cuenta;
+  const cerrada = r.cuenta.estado === "cerrada";
+  const admiteConsumos = r.estado === "confirmada" && !cerrada;
   const [verPagos, setVerPagos] = useState(false);
   const [verSenas, setVerSenas] = useState(false);
   const [corrigiendo, setCorrigiendo] = useState<ACorregir | null>(null);
@@ -420,11 +479,17 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         </div>
       ) : null}
 
-      {r.estado === "confirmada" && !gratis ? (
-        <div className="mini" style={{ marginTop: 4 }}>
-          {falta > 0
-            ? <><span className="insignia debe">Falta {pesos(falta)}</span>Cobrado {pesos(r.cobrado)} de {pesos(r.precio)}</>
-            : <><span className="insignia ok">Pagado</span>{pesos(r.cobrado)}</>}
+      {r.estado === "confirmada" && (!gratis || saldo > 0 || cerrada) ? (
+        <div className="mini" style={{ marginTop: 6 }}>
+          {saldo > 0 ? (
+            <>
+              <button type="button" className="saldo-turno" onClick={() => setVerCuenta(true)} aria-haspopup="dialog">Saldo <b>{pesos(saldo)}</b> ›</button>
+              <span style={{ display: "block", marginTop: 4 }}>
+                {gratis ? "Turno gratis" : `Cobrado ${pesos(r.cobrado)} de ${pesos(r.precio)}`}{consumos ? ` · Consumos sin cobrar ${pesos(consumos)}` : ""}
+              </span>
+            </>
+          ) : gratis ? null : <><span className="insignia ok">Pagado</span>{pesos(r.cobrado)}</>}
+          {cerrada ? <span className={`insignia ${saldo ? "debe" : "ok"}`} style={{ marginLeft: saldo || gratis ? 0 : 8 }}>{saldo ? "Cerrada con deuda" : "✓ Cancha cerrada"}</span> : null}
           {verPagos && r.pagos?.length ? (
             <button className="link" style={{ marginLeft: 8, fontSize: 13 }} onClick={() => setVerPagos(false)}>Ocultar cobros</button>
           ) : null}
@@ -447,7 +512,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
                   const dev = p.monto < 0;
                   if (await confirmar({
                     titulo: dev ? `¿Anular la devolución de ${pesos(-p.monto)}?` : `¿Anular el cobro de ${pesos(p.monto)}?`,
-                    texto: `${METODOS[p.metodo] ?? p.metodo} · ${fechaCortaDeInstante(p.creado_at)} ${horaDeInstante(p.creado_at)}. ${dev ? "Se vuelve a contar como cobrado." : "Deja de contar como cobrado y se suma a lo que falta."} Queda registrado en Cambios.`,
+                    texto: `${METODOS[p.metodo] ?? p.metodo} · ${fechaCortaDeInstante(p.creado_at)} ${horaDeInstante(p.creado_at)}. ${dev ? "Se vuelve a contar como cobrado." : "Deja de contar como cobrado y se suma a lo que falta."}${p.junto_con ? ` Los consumos que se cobraron en el mismo momento (${pesos(p.junto_con)}) siguen cobrados.` : ""} Queda registrado en Cambios.`,
                     si: dev ? "Anular devolución" : "Anular cobro", no: "No anular", peligro: true,
                   })) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
                 }}>Anular</button>
@@ -461,12 +526,17 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         // Una sola acción principal según el estado; el resto va en la hoja "Más".
         const principal =
           r.estado === "pendiente" && r.tipo !== "partido" ? { texto: "Confirmar pago", accion: () => setHoja("confirmar") }
+          : r.estado === "confirmada" && saldo > 0 && (empezo || falta === 0) ? { texto: "Ver cuenta", accion: () => setVerCuenta(true) }
           : r.estado === "confirmada" && falta > 0 ? { texto: "Registrar cobro", accion: () => setHoja("cobrar") }
-          : puedeNoVino ? { texto: "No vino", accion: noVino }
+          : sinCerrar ? { texto: "Cerrar cancha", accion: () => setVerCuenta(true) }
+          : puedeNoVino && !cerrada ? { texto: "No vino", accion: noVino }
           : null;
+        // En turnos viejos ya pasados "+ Consumo" queda en "Más".
+        const conBoton = admiteConsumos && (!termino || sinCerrar);
         return (
           <div className="acciones acciones-turno">
-            {principal ? <button className="btn principal" onClick={principal.accion}>{principal.texto}</button> : null}
+            {principal ? <button className={`btn principal ${conBoton ? "sola" : ""}`} onClick={principal.accion}>{principal.texto}</button> : null}
+            {conBoton ? <button className="btn btn-secundario btn-consumo" onClick={() => setConConsumo(true)} aria-haspopup="dialog">+ Consumo</button> : null}
             <button className="btn btn-secundario btn-mas" onClick={() => setVerMas(true)} aria-haspopup="dialog">⋯ Más</button>
             {r.estado === "pendiente" && r.tipo !== "partido" ? (
               <span className="libera" role="timer">⏱ Se libera en {venceEn} min si no se confirma</span>
@@ -481,12 +551,15 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           onCerrar={() => setVerMas(false)}
           grupos={[
             { titulo: "Cobros", items: [
+              r.estado === "confirmada" ? { texto: "Ver cuenta", accion: () => setVerCuenta(true) } : null,
+              r.estado === "confirmada" && falta > 0 && empezo ? { texto: "Registrar cobro del turno", accion: () => setHoja("cobrar") } : null,
+              admiteConsumos ? { texto: "+ Consumo", accion: () => setConConsumo(true) } : null,
               r.pagos?.length ? { texto: verPagos ? "Ocultar cobros" : `Ver cobros (${r.pagos.length})`, accion: () => setVerPagos(!verPagos) } : null,
               esSocio && sobra > 0 ? { texto: `Devolver ${pesos(sobra)}`, accion: () => setHoja("devolver") } : null,
             ] },
             { titulo: "Turno", items: [
               // "No vino" sólo aparece acá cuando no es la acción principal (ej. falta cobrar)
-              puedeNoVino && r.estado === "confirmada" && falta > 0 ? { texto: "No vino", accion: noVino } : null,
+              puedeNoVino && (saldo > 0 || sinCerrar || cerrada) ? { texto: "No vino", accion: noVino } : null,
               esSocio ? { texto: "Cambiar precio", accion: cambiarPrecio } : null,
               (r.tipo === "cliente" || r.tipo === "fijo") && !r.cupon && r.precio > 0 ? { texto: "Aplicar cupón", accion: () => setConCupon(true) } : null,
               r.cupon ? { texto: `Quitar cupón ${r.cupon}`, accion: async () => {
@@ -502,6 +575,9 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           peligro={{ texto: r.tipo === "fijo" ? "Liberar esta fecha" : "Cancelar turno", accion: () => setCancelando(true) }}
         />
       ) : null}
+
+      {verCuenta ? <HojaCuenta reservaId={r.id} onCerrar={() => { setVerCuenta(false); hacer(async () => {}); }} /> : null}
+      {conConsumo ? <HojaConsumo turno={r} onCerrar={() => setConConsumo(false)} onListo={() => { setConConsumo(false); hacer(async () => {}); }} /> : null}
 
       {corrigiendo ? (
         <HojaCorregir c={corrigiendo} onCerrar={() => setCorrigiendo(null)}
@@ -869,16 +945,31 @@ function HojaLluvia({ fecha, turnos, onCerrar, onListo }: { fecha: string; turno
   const [metodo, setMetodo] = useState("transferencia");
   const [error, setError] = useState("");
   const [enviando, setEnviando] = useState(false);
+  const [quedan, setQuedan] = useState<string[]>([]);
   const afectados = turnos.filter((t) => t.hora >= desde && t.reserva && t.reserva.tipo !== "bloqueo");
   const aDevolver = afectados.reduce((a, t) => a + Math.max(0, t.reserva!.cobrado), 0);
 
   async function suspender() {
     setEnviando(true); setError("");
     try {
-      const r = await rpc<{ cancelados: number; devuelto: number; bloqueados: number }>("admin_suspender_lluvia", { p_fecha: fecha, p_desde: desde, p_metodo: metodo });
+      const r = await rpc<{ cancelados: number; devuelto: number; bloqueados: number; con_consumos: string[] }>("admin_suspender_lluvia", { p_fecha: fecha, p_desde: desde, p_metodo: metodo });
       avisar(`Listo: ${r.cancelados} turnos cancelados, ${pesos(r.devuelto)} devueltos y ${r.bloqueados} turnos libres bloqueados.`);
+      if (r.con_consumos.length) { setQuedan(r.con_consumos); return; }
       onListo();
     } catch (e) { setError((e as Error).message); setEnviando(false); }
+  }
+
+  if (quedan.length) {
+    return (
+      <div className="fondo-modal" onClick={onListo}>
+        <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+          <h2 style={{ fontSize: 22 }}>Quedaron turnos sin cancelar</h2>
+          <p>Tienen consumos sin cobrar: <b>{quedan.join(", ")}</b>.</p>
+          <p className="ayuda">Abrí la cuenta de cada uno, cobrá o quitá los consumos y después cancelalo.</p>
+          <button className="btn btn-bloque" onClick={onListo}>Entendido</button>
+        </div>
+      </div>
+    );
   }
 
   return (
