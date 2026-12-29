@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { rpc } from "@/lib/admin";
+import { rpc, type Correccion } from "@/lib/admin";
 import { useSocio } from "@/components/admin/Panel";
 import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 import CampoCupon from "@/components/admin/Cupon";
+import { EstadoCobro, HojaCorregir } from "@/components/admin/CorregirCobro";
 import OpcionesRubro from "@/components/admin/OpcionesRubro";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import Escaner, { prepararSonido, senalLectura } from "@/components/admin/Escaner";
@@ -29,7 +30,7 @@ type Venta = {
   anulada_at: string | null; anulada_por: string | null; descuento: number; cupon: string | null; consumo_socio?: boolean;
   por_confirmar?: boolean; // sólo llega en true a los socios: transferencia de un empleado sin confirmar
   items: { nombre: string; cantidad: number; precio_unit: number; subtotal: number }[];
-};
+} & Correccion;
 type Movimiento = { id: string; cantidad: number; motivo: string; quien: string; nota: string; creado_at: string; costo_unit: number | null };
 type Costo = { fecha: string; costo: number; origen: "ingreso" | "inicial" | "edicion"; cantidad: number | null; quien: string };
 
@@ -516,6 +517,7 @@ function Historial({ onCambio }: { onCambio: () => void }) {
   const { esSocio } = useSocio();
   const [fecha, setFecha] = useState("");
   const [ventas, setVentas] = useState<Venta[] | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<Venta | null>(null);
 
   useEffect(() => { rpc<{ hoy: string }>("info_publica").then((i) => setFecha(i.hoy)); }, []);
   const cargar = useCallback(() => {
@@ -564,14 +566,26 @@ function Historial({ onCambio }: { onCambio: () => void }) {
                 <a href="/admin/caja" style={{ color: "var(--alerta)" }}>Confirmar en Caja y gastos</a>
               </div>
             ) : null}
+            <EstadoCobro c={v} />
             {v.anulada_at ? (
               <div className="mini" style={{ color: "var(--peligro)", marginTop: 4 }}>Anulada por {v.anulada_por?.split("@")[0]}</div>
-            ) : esSocio ? (
-              <button className="link" style={{ color: "var(--peligro)", fontSize: 13, marginTop: 6 }} onClick={() => anular(v)}>Anular venta</button>
+            ) : v.puede_corregir || esSocio ? (
+              <div style={{ display: "flex", gap: 14, marginTop: 6 }}>
+                {v.puede_corregir ? <button className="link" style={{ fontSize: 13 }} onClick={() => setCorrigiendo(v)}>Corregir</button> : null}
+                {esSocio ? <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={() => anular(v)}>Anular venta</button> : null}
+              </div>
             ) : null}
           </div>
         ))}
       </div>
+      {corrigiendo ? (
+        <HojaCorregir
+          c={{ tipo: "venta", id: corrigiendo.id, monto: corrigiendo.total, metodo: corrigiendo.metodo, nota: corrigiendo.nota, creado_at: corrigiendo.creado_at,
+            detalle: corrigiendo.items?.map((i) => `${i.cantidad} × ${i.nombre}`).join(", ") ?? "Venta" }}
+          onCerrar={() => setCorrigiendo(null)}
+          onListo={() => { setCorrigiendo(null); cargar(); }}
+        />
+      ) : null}
     </>
   );
 }

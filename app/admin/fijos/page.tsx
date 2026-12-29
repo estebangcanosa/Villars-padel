@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { DIAS, horasDelDia, rpc } from "@/lib/admin";
+import { DIAS, horasDelDia, rpc, type Correccion } from "@/lib/admin";
 import { celularLindo, fechaCortaDeInstante, pesos } from "@/lib/formato";
+import { HojaCorregir, type ACorregir } from "@/components/admin/CorregirCobro";
 import { avisarError, confirmar } from "@/components/Dialogos";
 
-type MovSena = { tipo: "cobro" | "devolucion" | "uso"; monto: number; metodo: string; quien: string; creado_at: string; nota: string };
+type MovSena = { id: string; tipo: "cobro" | "devolucion" | "uso"; monto: number; metodo: string; quien: string; creado_at: string; nota: string } & Correccion;
 type Fijo = {
   id: string; dia: number; hora: string; nombre: string; celular: string; desde: string; hasta: string | null; precio: number | null;
   horarios: Horario[];
@@ -37,6 +38,7 @@ export default function Fijos() {
   const [res, setRes] = useState<Resultado | null>(null);
   const [error, setError] = useState("");
   const [movSena, setMovSena] = useState<{ fijo: Fijo; tipo: "cobro" | "devolucion" } | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<ACorregir | null>(null);
 
   const cargar = useCallback(() => {
     rpc<Fijo[]>("admin_fijos").then(setFijos);
@@ -178,13 +180,19 @@ export default function Fijos() {
           </div>
         ))}
       </div>
-      {movSena ? <HojaSena {...movSena} onCerrar={() => setMovSena(null)} onListo={() => { setMovSena(null); cargar(); }} /> : null}
+      {movSena ? (
+        <HojaSena {...movSena} onCerrar={() => setMovSena(null)} onListo={() => { setMovSena(null); cargar(); }}
+          onCorregir={(m) => { setCorrigiendo({ ...m, tipo: "sena_fijo", detalle: movSena.fijo.nombre }); setMovSena(null); }} />
+      ) : null}
+      {corrigiendo ? <HojaCorregir c={corrigiendo} onCerrar={() => setCorrigiendo(null)} onListo={() => { setCorrigiendo(null); cargar(); }} /> : null}
     </>
   );
 }
 
 // Registrar que dejó la seña o devolvérsela.
-function HojaSena({ fijo, tipo, onCerrar, onListo }: { fijo: Fijo; tipo: "cobro" | "devolucion"; onCerrar: () => void; onListo: () => void }) {
+function HojaSena({ fijo, tipo, onCerrar, onListo, onCorregir }: {
+  fijo: Fijo; tipo: "cobro" | "devolucion"; onCerrar: () => void; onListo: () => void; onCorregir: (m: MovSena) => void;
+}) {
   const sugerido = tipo === "cobro" ? Math.max(fijo.sena - fijo.sena_saldo, 0) || fijo.sena : fijo.sena_saldo;
   const [monto, setMonto] = useState(String(sugerido));
   const [metodo, setMetodo] = useState("transferencia");
@@ -224,7 +232,10 @@ function HojaSena({ fijo, tipo, onCerrar, onListo }: { fijo: Fijo; tipo: "cobro"
             {fijo.sena_movimientos.map((m, i) => (
               <div key={i} className="pago">
                 <span>{TIPOS_SENA[m.tipo]}<span className="mini" style={{ display: "block" }}>{fechaCortaDeInstante(m.creado_at)} · {m.quien.split("@")[0]}{m.nota ? ` · ${m.nota}` : ""}</span></span>
-                <b>{m.tipo === "cobro" ? "+" : "−"}{pesos(m.monto)}</b>
+                <span style={{ display: "flex", gap: 14, alignItems: "center" }}>
+                  {m.puede_corregir ? <button type="button" className="link" style={{ fontSize: 13 }} onClick={() => onCorregir(m)}>Corregir</button> : null}
+                  <b>{m.tipo === "cobro" ? "+" : "−"}{pesos(m.monto)}</b>
+                </span>
               </div>
             ))}
           </details>

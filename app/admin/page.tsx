@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSocio } from "@/components/admin/Panel";
-import { rpc, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
+import { rpc, type Pago, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
 import CampoCupon from "@/components/admin/Cupon";
+import { EstadoCobro, HojaCorregir, type ACorregir } from "@/components/admin/CorregirCobro";
+import HojaCobro from "@/components/admin/HojaCobro";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
@@ -250,6 +252,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
           bajada={`Cobrado: ${pesos(devolverA.cobrado)}. Se descuenta de los ingresos.`}
           sugerido={devolverA.cobrado}
           etiquetaMonto="Monto devuelto"
+          etiquetaMetodo="Cómo se devolvió"
           onCerrar={() => setDevolverA(null)}
           onGuardar={async (monto, metodo, nota) => {
             await rpc("admin_registrar_devolucion", { p_reserva: devolverA.id, p_monto: monto, p_metodo: metodo, p_nota: nota });
@@ -335,6 +338,10 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   const [conCupon, setConCupon] = useState(false);
   const empezo = new Date(r.inicio).getTime() <= Date.now();
   const [verPagos, setVerPagos] = useState(false);
+  const [verSenas, setVerSenas] = useState(false);
+  const [corrigiendo, setCorrigiendo] = useState<ACorregir | null>(null);
+  const senas = r.senas ?? [];
+  const corregir = (tipo: "turno" | "sena_fijo", p: Pago) => setCorrigiendo({ ...p, tipo, detalle: r.nombre });
   const [verMas, setVerMas] = useState(false);
   const wa = waCliente(r.celular, r.estado === "confirmada" && r.tipo === "cliente" ? mensajeConfirmacion(r) : "");
   const falta = Math.max(0, r.precio - r.cobrado);
@@ -400,6 +407,16 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
             ? <><span className="insignia ok">Seña en garantía {pesos(r.sena_fijo ?? 0)}</span>no se descuenta: hoy abona el turno completo.</>
             : <><span className="insignia debe">Seña pendiente {pesos(r.sena_fijo_acordada)}</span>
                 <button className="link" style={{ fontSize: 13 }} onClick={() => setHoja("sena")}>Registrar seña</button></>}
+          {senas.length ? (
+            <button className="link" style={{ marginLeft: 8, fontSize: 13 }} aria-expanded={verSenas} onClick={() => setVerSenas(!verSenas)}>
+              {verSenas ? "Ocultar señas" : `Ver señas cobradas (${senas.length})`}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {verSenas && senas.length ? (
+        <div className="lista-pagos">
+          {senas.map((p) => <FilaCobro key={p.id} p={p} onCorregir={() => corregir("sena_fijo", p)} />)}
         </div>
       ) : null}
 
@@ -424,15 +441,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
       {verPagos && r.pagos?.length ? (
         <div className="lista-pagos">
           {r.pagos.map((p) => (
-            <div key={p.id} className="pago">
-              <span>
-                {p.monto < 0 ? <span className="insignia debe">Devolución</span> : null}
-                {p.por_confirmar ? <span className="insignia pendiente" title="La cargó un empleado: confirmala en Caja y gastos">Transferencia por confirmar</span> : null}
-                <b>{pesos(Math.abs(p.monto))}</b> · {METODOS[p.metodo] ?? p.metodo}
-                <span className="mini" style={{ display: "block" }}>
-                  {p.metodo === "efectivo" ? `cobró ${p.cobrado_por.split("@")[0] || "—"}` : p.metodo === "transferencia" ? `a la cuenta del club · registró ${p.cobrado_por.split("@")[0] || "—"}` : `registró ${p.cobrado_por.split("@")[0] || "—"}`} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
-                </span>
-              </span>
+            <FilaCobro key={p.id} p={p} onCorregir={() => corregir("turno", p)}>
               {esSocio ? (
                 <button className="link" style={{ color: "var(--peligro)", fontSize: 13 }} onClick={async () => {
                   const dev = p.monto < 0;
@@ -443,7 +452,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
                   })) hacer(() => rpc("admin_anular_pago", { p_pago: p.id }));
                 }}>Anular</button>
               ) : null}
-            </div>
+            </FilaCobro>
           ))}
         </div>
       ) : null}
@@ -494,6 +503,11 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         />
       ) : null}
 
+      {corrigiendo ? (
+        <HojaCorregir c={corrigiendo} onCerrar={() => setCorrigiendo(null)}
+          onListo={() => { setCorrigiendo(null); hacer(async () => {}); }} />
+      ) : null}
+
       {conCupon ? <HojaCupon r={r} onCerrar={() => setConCupon(false)} onListo={() => { setConCupon(false); hacer(async () => {}); }} /> : null}
 
       {moviendo ? <HojaReprogramar r={r} onCerrar={() => setMoviendo(false)} onListo={() => { setMoviendo(false); hacer(async () => {}); }} /> : null}
@@ -523,6 +537,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
           bajada={`Pagó ${pesos(r.cobrado)} y el turno cuesta ${pesos(r.precio)}`}
           sugerido={sobra}
           etiquetaMonto="Monto devuelto"
+          etiquetaMetodo="Cómo se devolvió"
           onCerrar={() => setHoja(null)}
           onGuardar={async (monto, metodo, nota) => {
             await rpc("admin_registrar_devolucion", { p_reserva: r.id, p_monto: monto, p_metodo: metodo, p_nota: nota });
@@ -548,6 +563,28 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         />
       ) : null}
     </>
+  );
+}
+
+// Un cobro (o seña de un fijo) en las listas de la tarjeta. children = más acciones (ej. Anular).
+function FilaCobro({ p, onCorregir, children }: { p: Pago; onCorregir: () => void; children?: React.ReactNode }) {
+  const quien = p.cobrado_por.split("@")[0] || "—";
+  return (
+    <div className="pago">
+      <span>
+        {p.monto < 0 ? <span className="insignia debe">Devolución</span> : null}
+        {p.por_confirmar ? <span className="insignia pendiente" title="La cargó un empleado: confirmala en Caja y gastos">Transferencia por confirmar</span> : null}
+        <b>{pesos(Math.abs(p.monto))}</b> · {METODOS[p.metodo] ?? p.metodo}
+        <span className="mini" style={{ display: "block" }}>
+          {p.metodo === "efectivo" ? `cobró ${quien}` : p.metodo === "transferencia" ? `a la cuenta del club · registró ${quien}` : `registró ${quien}`} · {fechaCortaDeInstante(p.creado_at)} {horaDeInstante(p.creado_at)}{p.nota ? ` · ${p.nota}` : ""}
+        </span>
+        <EstadoCobro c={p} />
+      </span>
+      <span style={{ display: "flex", gap: 14, flexShrink: 0 }}>
+        {p.puede_corregir ? <button className="link" style={{ fontSize: 13 }} onClick={onCorregir}>Corregir</button> : null}
+        {children}
+      </span>
+    </div>
   );
 }
 
@@ -589,7 +626,6 @@ function HojaMas({ titulo, grupos, peligro, onCerrar }: {
   );
 }
 
-// Hoja para registrar un cobro: monto libre + efectivo/transferencia + nota.
 function HojaCupon({ r, onCerrar, onListo }: { r: ReservaAdmin; onCerrar: () => void; onListo: () => void }) {
   const [error, setError] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -616,58 +652,6 @@ function HojaCupon({ r, onCerrar, onListo }: { r: ReservaAdmin; onCerrar: () => 
         <CampoCupon ambito="turnos" onAplicar={aplicar} ocupado={ocupado} error={error} />
         <p className="ayuda">Los límites del cupón (usos, por persona, vencimiento) se controlan solos. Los cupones de clientes cuentan por el celular de la reserva.</p>
       </div>
-    </div>
-  );
-}
-
-function HojaCobro({ titulo, bajada, sugerido, metodoInicial = "transferencia", permitirCero = false, etiquetaMonto = "Monto cobrado", onCerrar, onGuardar }: {
-  titulo: string; bajada?: string; sugerido: number; metodoInicial?: string; permitirCero?: boolean; etiquetaMonto?: string;
-  onCerrar: () => void; onGuardar: (monto: number, metodo: string, nota: string) => Promise<void>;
-}) {
-  const [monto, setMonto] = useState(String(sugerido));
-  const [metodo, setMetodo] = useState(metodoInicial);
-  const [nota, setNota] = useState("");
-  const [error, setError] = useState("");
-  const [enviando, setEnviando] = useState(false);
-
-  async function guardar(e: React.FormEvent) {
-    e.preventDefault();
-    const n = Number(monto.replace(/\D/g, "")) || 0;
-    if (n <= 0 && !permitirCero) return setError("Poné un monto mayor a 0.");
-    setEnviando(true); setError("");
-    try { await onGuardar(n, metodo, nota); } catch (err) { setError((err as Error).message); setEnviando(false); }
-  }
-
-  return (
-    <div className="fondo-modal" onClick={onCerrar}>
-      <form className="hoja" onClick={(e) => e.stopPropagation()} onSubmit={guardar}>
-        <div className="hoja-cabeza">
-          <div>
-            <h2 style={{ fontSize: 22 }}>{titulo}</h2>
-            {bajada ? <div className="ayuda" style={{ marginTop: 4 }}>{bajada}</div> : null}
-          </div>
-          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
-        </div>
-        <div className="campo">
-          <label htmlFor="hc-monto">{etiquetaMonto}</label>
-          <input id="hc-monto" inputMode="numeric" value={monto} onChange={(e) => setMonto(e.target.value)} autoFocus />
-          {permitirCero ? <span className="ayuda">Poné 0 si confirmás sin cobrar nada todavía.</span> : null}
-        </div>
-        <div className="campo">
-          <label>{etiquetaMonto === "Monto cobrado" ? "Cómo pagó" : "Cómo se devolvió"}</label>
-          <div className="segmentado" role="group" aria-label="Método de pago" style={{ width: "fit-content" }}>
-            <button type="button" aria-pressed={metodo === "transferencia"} onClick={() => setMetodo("transferencia")}>Transferencia</button>
-            <button type="button" aria-pressed={metodo === "efectivo"} onClick={() => setMetodo("efectivo")}>Efectivo</button>
-          </div>
-        </div>
-        <div className="campo">
-          <label htmlFor="hc-nota">Nota (opcional)</label>
-          <input id="hc-nota" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej. pagó la mitad cada uno" />
-        </div>
-        {error ? <p className="error">{error}</p> : null}
-        <button className="btn btn-bloque" disabled={enviando}>{enviando ? "Guardando…" : "Guardar"}</button>
-        <p className="ayuda" style={{ textAlign: "center", marginBottom: 0 }}>Queda registrado quién lo hizo y cuándo.</p>
-      </form>
     </div>
   );
 }

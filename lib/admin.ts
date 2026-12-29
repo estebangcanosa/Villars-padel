@@ -29,9 +29,18 @@ export type ReservaAdmin = {
   sena_fijo?: number | null;          // seña en garantía que tiene hoy el turno fijo (sólo turnos fijos)
   sena_fijo_acordada?: number | null; // monto de seña acordado para ese turno fijo
   pagos: Pago[];
+  senas?: Pago[];                     // señas cobradas de ese turno fijo (el empleado recibe sólo las que cargó él)
 };
 
-export type Pago = { id: string; monto: number; metodo: string; cobrado_por: string; nota: string; creado_at: string; por_confirmar?: boolean };
+// Lo decide la base (estado_correccion). estado_cobro sólo le llega al empleado, en lo que cargó él.
+export type Correccion = {
+  puede_corregir?: boolean; motivo_no_corregir?: string | null;
+  estado_cobro?: "esperando" | "confirmada" | "hasta_medianoche" | "cerrado" | null;
+};
+
+export type Pago = {
+  id: string; monto: number; metodo: string; cobrado_por: string; nota: string; creado_at: string; por_confirmar?: boolean;
+} & Correccion;
 
 export type TurnoAdmin = {
   inicio: string;
