@@ -111,7 +111,7 @@ export default function Calendario({ onReservar, recargar = 0, textoBoton = "Res
       {error ? <div className="vacio">{error}</div> : null}
 
       {!error && turnos === null ? (
-        <div className="turnos">
+        <div className="turnos turnos-publico">
           {[0, 1, 2, 3].map((i) => <div key={i} className="esqueleto" />)}
         </div>
       ) : null}
@@ -123,18 +123,14 @@ export default function Calendario({ onReservar, recargar = 0, textoBoton = "Res
       ) : null}
 
       {!error && visibles.length > 0 ? (
-        <ul className="turnos">
+        <ul className="turnos turnos-publico">
           {visibles.map((t) => {
             const libre = t.estado === "libre";
             const partido = partidos[new Date(t.inicio).getTime()];
             return (
               <li key={t.inicio} className={"turno" + (libre || partido ? "" : " no-disponible")}>
-                <div>
-                  <div className="turno-hora">
-                    {t.hora} <small>a {t.hora_fin}</small>
-                  </div>
-                  <div className="turno-precio">{pesos(t.precio)}</div>
-                </div>
+                <span className="turno-hora">{t.hora} <small>a {t.hora_fin}</small></span>
+                {libre || partido ? <span className="turno-precio">{pesos(t.precio)}</span> : null}
                 {libre && info ? (
                   <button className="btn" onClick={() => onReservar(t, fecha, info)}>
                     {textoBoton}

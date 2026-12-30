@@ -233,36 +233,32 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .segmentado button { border: 0; background: none; color: var(--texto-suave); padding: 7px 14px; border-radius: 999px; font-weight: 600; font-size: 14px; }
 .segmentado button[aria-pressed="true"] { background: var(--azul); color: var(--blanco); }
 .navegar-fecha { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.navegar-fecha .btn-icono { width: 44px; height: 44px; }
 .navegar-fecha .actual { flex: 1; text-align: center; font-weight: 700; }
 .btn-icono { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--linea); background: var(--tarjeta); color: var(--blanco); font-size: 18px; flex: none; }
 
 .turno-admin { background: var(--tarjeta); border: 1px solid var(--linea); border-left: 4px solid var(--linea); border-radius: var(--radio); padding: 12px 14px; }
-.turno-admin.libre { border-left-color: rgba(255,255,255,.25); }
 .turno-admin.pendiente { border-left-color: var(--alerta); }
 .turno-admin.cliente { border-left-color: var(--azul); }
 .turno-admin.fijo { border-left-color: var(--lima); }
 .turno-admin.bloqueo { border-left-color: #7d8aa8; background: repeating-linear-gradient(135deg, var(--tarjeta) 0 10px, #0e2a66 10px 20px); }
-.turno-admin.pasado .turno-admin-cabeza, .turno-admin.pasado .detalle.mini { opacity: .6; }
-.turno-admin.elegido { outline: 2px solid var(--lima); }
 .turno-admin-cabeza { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .turno-admin .hora { font-family: var(--titulos); font-style: italic; font-weight: 800; font-size: 19px; }
 .turno-admin .detalle { margin-top: 6px; font-size: 15px; }
 .turno-admin .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.acciones-turno { align-items: center; }
-.acciones-turno .principal { flex: 1; min-height: 48px; }
-.acciones-turno .btn-mas { min-height: 48px; padding: 12px 18px; }
-.acciones-turno .libera { flex-basis: 100%; font-size: 13px; font-weight: 600; color: var(--alerta); }
 /* Hoja "⋯ Más" del panel */
 .menu-grupo { border-top: 1px solid var(--linea); padding: 10px 0 4px; }
 .menu-grupo h3 { font-family: var(--cuerpo); font-style: normal; font-weight: 700; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-suave); margin: 0 0 4px; }
 .menu-item { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 48px; padding: 0 4px; background: none; border: 0; color: var(--blanco); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.menu-item small { display: block; font-size: 13px; font-weight: 400; color: var(--texto-suave); }
+.menu-item b { font-weight: 600; padding: 6px 0; }
+.menu-dato { cursor: default; }
 .menu-item span { color: var(--texto-suave); font-size: 20px; }
 .menu-peligro { margin-top: 8px; border-top-width: 2px; }
 .menu-peligro .menu-item { color: var(--peligro); }
 .mini { font-size: 13px; color: var(--texto-suave); }
 .insignia { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1); margin-right: 6px; vertical-align: 1px; }
 .insignia.pendiente { background: rgba(255,181,71,.18); color: var(--alerta); }
-.insignia.fijo { background: rgba(180,248,10,.15); color: var(--lima); }
 .insignia.cliente { background: rgba(0,96,208,.35); }
 .insignia.ok { background: rgba(180,248,10,.15); color: var(--lima); }
 .insignia.debe { background: rgba(255,107,107,.15); color: var(--peligro); }
@@ -321,16 +317,6 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .cambio ins { color: var(--lima); text-decoration: none; }
 
 /* ===== Ventas ===== */
-.grilla-productos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.producto { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: var(--radio); overflow: hidden; display: flex; flex-direction: column; }
-.producto.en-carrito { border-color: var(--lima); }
-.producto.sin-stock { opacity: .45; }
-.producto-toque { background: none; border: 0; color: var(--blanco); text-align: left; padding: 12px; display: grid; gap: 2px; flex: 1; align-content: start; }
-.producto-toque b { font-size: 15px; line-height: 1.2; }
-.producto-toque span { font-weight: 700; color: var(--lima); }
-.producto-toque small { color: var(--texto-suave); font-size: 12px; }
-.producto-cant { display: flex; align-items: center; justify-content: space-between; background: var(--profundo); padding: 4px; }
-.producto-cant button { border-radius: 8px; border: 0; background: var(--lima); color: var(--profundo); font-size: 20px; font-weight: 800; line-height: 1; }
 .ticket { position: sticky; bottom: 0; background: var(--profundo); border: 2px solid var(--lima); border-radius: 18px 18px 0 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom)); margin: 16px -16px 0; z-index: 10; box-shadow: 0 -10px 30px rgba(0,0,0,.35); }
 .input-simple { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: var(--noche); color: var(--blanco); font-size: 16px; }
 .ticket { position: fixed; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 820px; max-height: 80dvh; overflow-y: auto; }
@@ -456,16 +442,16 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .aviso-notif { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--azul); border-radius: var(--radio); background: rgba(0, 96, 208, 0.15); font-size: 14px; }
 .aviso-notif.ok { border-color: transparent; background: none; padding: 0; color: var(--texto-suave); font-size: 13px; }
 /* Resumen del día (Agenda) */
-.resumen-dia { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .chip-resumen { flex: none; min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: var(--tarjeta); color: var(--blanco); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
 .chip-resumen b { font-weight: 800; }
 .chip-resumen.alerta { border-color: var(--alerta); color: #ffe2b3; background: rgba(255,181,71,.12); }
 .chip-resumen.debe { border-color: var(--peligro); background: rgba(255,107,107,.1); }
 .chip-resumen.debe b { color: var(--peligro); }
-.turno-admin.resaltada, .caja.resaltada { outline: 3px solid var(--lima); outline-offset: 2px; scroll-margin-top: 140px; }
+.turno-admin.resaltada, .caja.resaltada { outline: 3px solid var(--lima); outline-offset: 1px; }
+.lista-turnos > .turno-admin, .caja[id^="reserva-"] { scroll-margin-top: calc(70px + env(safe-area-inset-top)); }
 
 /* ===== Lector de códigos de barras ===== */
-.hoja-grande { max-width: 620px; min-height: min(92dvh, 760px); }
+.hoja-grande { max-width: 620px; max-height: 95dvh; padding-top: 14px; min-height: min(92dvh, 760px); }
 .escaner-video { position: relative; background: #000; border-radius: var(--radio); overflow: hidden; aspect-ratio: 4 / 3; max-height: 46dvh; width: 100%; margin-bottom: 10px; }
 .escaner-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .escaner-guia { position: absolute; left: 10%; right: 10%; top: 32%; bottom: 32%; border: 3px solid var(--lima); border-radius: 12px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); pointer-events: none; }
@@ -505,8 +491,96 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
   background: var(--tarjeta); color: inherit; border: 1px solid var(--linea); border-radius: 10px; padding: 9px 12px; font: inherit; cursor: pointer; }
 .fila-mes.actual { border-color: var(--lima); }
 
+/* ---------- Lista de productos (Vender y "+ Consumo"): uno por renglón ---------- */
+.lista-productos h2 {
+  position: sticky; top: calc(60px + env(safe-area-inset-top)); z-index: 4; margin: 0 -16px; padding: 4px 16px; background: var(--noche);
+  font-family: var(--cuerpo); font-style: normal; font-size: 13px; line-height: 18px; font-weight: 700; color: var(--texto-suave);
+}
+.hoja .lista-productos h2 { top: 0; }
+.hoja-con-pie > .hoja-cabeza { margin-bottom: 10px; }
+.producto { display: flex; align-items: center; height: 48px; margin: 0 -8px; border-bottom: 1px solid var(--linea); border-left: 3px solid transparent; }
+.producto.en-carrito { border-left-color: var(--lima); background: rgba(180,248,10,.07); }
+.producto.no-va .producto-toque { opacity: .5; }
+.producto-toque { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 0 0 5px; background: none; border: 0; color: var(--blanco); font: inherit; text-align: left; cursor: pointer; }
+.producto-toque:disabled { cursor: default; }
+.producto-nombre { flex: 1; min-width: 0; font-size: 15px; line-height: 18px; font-weight: 600; }
+.producto-nombre small { font-size: 13px; font-weight: 600; color: var(--alerta); white-space: nowrap; }
+.producto-nombre.largo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-height: 36px; }
+.producto-nombre.largo::before { content: ""; float: right; height: 18px; } /* baja el tamaño al segundo renglón */
+.producto-tamano { float: right; clear: both; margin-left: 6px; }
+@media (min-width: 700px) {
+  .producto-nombre.largo { display: flex; }
+  .producto-nombre.largo::before { content: none; }
+  .producto-tamano { order: 2; }
+}
+.producto-precio { flex: none; text-align: right; font-size: 15px; line-height: 18px; font-weight: 700; color: var(--lima); white-space: nowrap; }
+.producto-precio s { display: block; font-size: 13px; font-weight: 500; color: var(--texto-suave); }
+.producto-cant { flex: none; width: 118px; display: flex; align-items: center; justify-content: flex-end; }
+.producto-cant b { flex: 1; text-align: center; font-size: 16px; }
+.producto-cant small { font-size: 13px; line-height: 16px; color: var(--texto-suave); text-align: right; padding-right: 8px; }
+.producto-cant button { width: 46px; height: 46px; border: 5px solid transparent; border-radius: 14px; background: var(--azul) padding-box; color: var(--blanco); font-size: 20px; font-weight: 800; line-height: 1; padding: 0; }
+.producto.en-carrito .producto-cant button { background-color: var(--lima); color: var(--profundo); }
+
+/* ---------- Agenda: cada turno en un renglón que se despliega ---------- */
+.cabecera-admin.compacta { margin-bottom: 6px; }
+.cabecera-admin.compacta h1 { font-size: 24px; margin-right: auto; }
+.cabecera-admin.compacta .segmentado { padding: 0; }
+.cabecera-admin.compacta .segmentado button { min-height: 44px; padding: 0 12px; }
+.btn-puntos { position: relative; padding: 0; width: 44px; flex: none; font-size: 18px; }
+.agenda-fecha { margin-bottom: 6px; gap: 4px; }
+.agenda-fecha .link { min-width: 44px; min-height: 44px; text-align: center; font-weight: 700; }
+.resumen-dia { display: flex; gap: 8px; margin: 0 -16px 8px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; }
+.resumen-dia::-webkit-scrollbar { display: none; }
+.lista-turnos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.lista-turnos > .turno-admin { padding: 0; border-radius: 10px; }
+.turno-renglon { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 54px; padding: 4px 8px 4px 10px; background: none; border: 0; color: var(--blanco); font: inherit; text-align: left; }
+.turno-admin.turno-renglon { background: var(--tarjeta); border: 1px solid var(--linea); border-left: 4px solid rgba(255,255,255,.25); min-height: 56px; }
+.lista-turnos > .turno-admin.turno-renglon { padding: 4px 6px 4px 10px; }
+.turno-admin.turno-renglon.pasado, .turno-admin.ya-pasaron { border-left-color: var(--linea); color: var(--texto-suave); }
+.turno-admin.turno-renglon.elegido { outline: 2px solid var(--lima); outline-offset: -1px; }
+button.turno-renglon, label.turno-renglon { cursor: pointer; }
+.turno-renglon input[type="checkbox"] { width: 24px; height: 24px; margin: 0 10px; accent-color: var(--lima); }
+.turno-renglon .hora { flex: none; min-width: 52px; }
+.turno-quien { flex: 1; min-width: 0; font-size: 15px; line-height: 19px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+[aria-expanded="true"] > .turno-quien { -webkit-line-clamp: none; }
+.turno-quien small { margin-left: 6px; font-size: 13px; color: var(--texto-suave); white-space: nowrap; }
+.turno-estado { flex: none; max-width: 136px; text-align: right; font-size: 15px; line-height: 18px; font-weight: 700; color: var(--texto-suave); }
+@media (min-width: 700px) { .turno-estado { max-width: none; } }
+.turno-estado.debe { color: var(--peligro); }
+.turno-estado.alerta { color: var(--alerta); }
+.turno-estado.ok { color: var(--lima); }
+.flecha { flex: none; width: 12px; text-align: center; font-size: 22px; line-height: 1; color: var(--texto-suave); transition: transform .15s; }
+[aria-expanded="true"] > .flecha { transform: rotate(90deg); }
+.turno-detalle { padding: 2px 10px 10px; border-top: 1px solid var(--linea); }
+.turno-datos { margin-top: 6px; font-size: 15px; line-height: 20px; }
+.turno-datos.con-boton { display: flex; align-items: center; justify-content: space-between; margin-top: 0; }
+.turno-datos a { display: inline-block; padding: 12px 0; margin: -12px 0; }
+.link-renglon { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; }
+.lista-pagos-titulo { display: flex; justify-content: space-between; align-items: center; }
+.corregible { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
+.lista-turnos .acciones-turno { flex-wrap: nowrap; gap: 6px; }
+.acciones-turno .btn { min-height: 48px; padding: 0 10px; font-size: 15px; }
+.acciones-turno .principal, .acciones-turno .btn-consumo { flex: 1 1 auto; }
+
+/* ---------- Portada: turnos en un renglón ---------- */
+.turnos-publico { gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.turnos-publico .turno { min-height: 56px; padding: 5px 6px 5px 12px; gap: 8px; }
+.turnos-publico .turno.no-disponible { min-height: 40px; padding: 4px 12px; }
+.turnos-publico .etiqueta { padding: 5px 10px; }
+.turnos-publico .turno-hora { flex: 1; font-size: 19px; white-space: nowrap; }
+.turnos-publico .turno-hora small { font-size: 15px; }
+.turnos-publico .turno-precio { margin: 0; font-size: 15px; white-space: nowrap; }
+.turnos-publico .btn { padding: 0 12px; font-size: 15px; }
+.turnos-publico .esqueleto { height: 56px; }
+@media (max-width: 380px) {
+  .turnos-publico .turno { gap: 6px; padding-left: 9px; }
+  .turnos-publico .turno-hora { font-size: 17px; }
+  .turnos-publico .turno-hora small { font-size: 14px; }
+  .turnos-publico .btn { padding: 0 9px; font-size: 14px; }
+}
+
 /* ---------- Cuenta de un turno ---------- */
-.producto-cant button, .cantidad-control button { width: 44px; height: 44px; } /* área tocable mínima */
+.cantidad-control button { width: 44px; height: 44px; } /* área tocable mínima */
 .cantidad-control { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .cantidad-control b { min-width: 28px; text-align: center; font-size: 18px; }
 .cantidad-control button { border-radius: 10px; border: 0; background: var(--lima); color: var(--profundo); font-size: 22px; font-weight: 800; line-height: 1; }
@@ -532,10 +606,6 @@ body:has(.nav-inferior) .avisos { bottom: calc(var(--nav-inferior) + 12px); }
 .dos-botones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .segmentado-ancho { display: flex; width: 100%; }
 .segmentado-ancho button { flex: 1; min-height: 44px; }
-.saldo-turno { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--peligro); background: rgba(255,107,107,.1); color: var(--blanco); font: inherit; font-size: 15px; cursor: pointer; }
-.saldo-turno b { color: var(--peligro); }
-.acciones-turno .principal.sola { flex-basis: 100%; }
-.acciones-turno .btn-consumo { flex: 1; min-height: 48px; white-space: nowrap; }
 .opcion-turno { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; width: 100%; text-align: left; border-radius: var(--radio); border: 1px solid var(--linea); background: var(--tarjeta); color: var(--blanco); font: inherit; cursor: pointer; }
 .opcion-turno.en-juego { border-color: var(--lima); }
 .opcion-turno small { display: block; color: var(--texto-suave); font-size: 13px; }

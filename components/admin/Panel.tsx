@@ -142,7 +142,7 @@ export default function Panel({ children }: { children: React.ReactNode }) {
                 ))}
               </nav>
 
-              <div className="contenedor-admin" style={{ paddingTop: 20 }}>
+              <div className="contenedor-admin" style={{ paddingTop: 12 }}>
                 <SocioCtx.Provider value={{ email, rol, esSocio }}>
                   {!esSocio && SOLO_SOCIO.includes(ruta) ? (
                     <div className="vacio">Esta sección es sólo para socios. Como empleado podés usar <b>Agenda</b>, <b>Ventas</b>, <b>Partidos</b>, <b>Gastos</b> y <b>Comisiones</b>.</div>

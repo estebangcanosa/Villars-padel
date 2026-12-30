@@ -7,6 +7,7 @@ import { fechaLarga, horaDeInstante, pesos, sumarDias } from "@/lib/formato";
 import CampoCupon from "@/components/admin/Cupon";
 import { EstadoCobro, HojaCorregir } from "@/components/admin/CorregirCobro";
 import HojaElegirTurno from "@/components/admin/HojaElegirTurno";
+import HojaMas from "@/components/admin/HojaMas";
 import { Buscador, SelectorProductos, SIN_FILTRO, useCarrito, type FiltroProductos } from "@/components/admin/SelectorProductos";
 import OpcionesRubro from "@/components/admin/OpcionesRubro";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
@@ -59,7 +60,7 @@ export default function Ventas() {
 
   return (
     <>
-      <div className="cabecera-admin">
+      <div className="cabecera-admin compacta">
         <h1>Ventas</h1>
         <div className="segmentado" role="group" aria-label="Sección">
           <button aria-pressed={vista === "vender"} onClick={() => setVista("vender")}>Vender</button>
@@ -67,13 +68,13 @@ export default function Ventas() {
           {esSocio ? <button aria-pressed={vista === "productos"} onClick={() => setVista("productos")}>Productos</button> : null}
         </div>
       </div>
-      {bajos.length && vista !== "historial" ? (
+      {bajos.length && vista === "productos" ? (
         <div className="aviso" style={{ marginTop: 0, marginBottom: 14 }}>
           Stock bajo: {bajos.map((p) => `${p.nombre} (${p.stock})`).join(", ")}
         </div>
       ) : null}
       {!productos ? <div className="esqueleto" style={{ height: 300 }} /> : null}
-      {productos && vista === "vender" ? <Vender productos={productos} rubros={rubros} onVenta={cargarProductos} irAProductos={() => setVista("productos")} /> : null}
+      {productos && vista === "vender" ? <Vender productos={productos} rubros={rubros} bajos={bajos} onVenta={cargarProductos} irAProductos={() => setVista("productos")} /> : null}
       {vista === "historial" ? <Historial onCambio={cargarProductos} /> : null}
       {productos && vista === "productos" && esSocio ? <SeccionProductos productos={productos} rubros={rubros} onCambio={cargarProductos} /> : null}
     </>
@@ -84,8 +85,8 @@ const hayFiltro = (f: FiltroProductos) => !!(f.texto.trim() || f.rubro || f.subr
 
 /* ------------------------------ VENDER ------------------------------ */
 
-function Vender({ productos, rubros, onVenta, irAProductos }: {
-  productos: Producto[]; rubros: Rubro[]; onVenta: () => void; irAProductos: () => void;
+function Vender({ productos, rubros, bajos, onVenta, irAProductos }: {
+  productos: Producto[]; rubros: Rubro[]; bajos: Producto[]; onVenta: () => void; irAProductos: () => void;
 }) {
   const { esSocio } = useSocio();
   const [precios, setPrecios] = useState<Record<string, number>>({});
@@ -94,6 +95,7 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   const [msj, setMsj] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [abierto, setAbierto] = useState(false);
+  const [verMas, setVerMas] = useState(false);
   // Cupón de descuento
   const [cupon, setCupon] = useState<{ codigo: string; nombre: string; descuento: number; para: string; limite_persona: number | null } | null>(null);
   const [verCupon, setVerCupon] = useState(false);
@@ -200,9 +202,6 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
   return (
     <>
       {msj ? <p className="ok-msj" style={{ marginTop: 0, marginBottom: 12 }}>{msj}</p> : null}
-      {esSocio && !alCosto ? (
-        <button className="btn btn-chico btn-secundario" style={{ marginBottom: 10 }} onClick={consumoDeSocio}>Consumo de socio (al costo)</button>
-      ) : null}
       {esSocio && eligiendoCosto && cuponesSocio ? (
         <div className="caja" style={{ marginBottom: 12 }}>
           <div className="mini" style={{ marginBottom: 6 }}>¿Con qué cupón al costo?</div>
@@ -214,7 +213,19 @@ function Vender({ productos, rubros, onVenta, irAProductos }: {
       ) : null}
       {alCosto ? <BandaAlCosto c={alCosto} consumo={consumo} onSalir={() => { setAlCosto(null); setError(""); setMetodo("efectivo"); }} /> : null}
       <SelectorProductos productos={productos} rubros={rubros} carrito={carrito} sumar={sumar} onError={setError} motivo={noAlCosto}
-        costo={alCosto ? precioAlCosto : undefined} lugar="en la venta" resumen={`${unidades} productos · ${pesos(total)}`} />
+        costo={alCosto ? precioAlCosto : undefined} lugar="en la venta" resumen={`${unidades} productos · ${pesos(total)}`}
+        extra={bajos.length || (esSocio && !alCosto) ? (
+          <button type="button" className="btn btn-chico btn-secundario btn-puntos" style={{ height: 46 }} onClick={() => setVerMas(true)} aria-haspopup="dialog"
+            aria-label={`Más opciones${bajos.length ? ` · ${bajos.length} con stock bajo` : ""}`}>
+            ⋯{bajos.length ? <span className="contador" aria-hidden="true">{bajos.length > 9 ? "9+" : bajos.length}</span> : null}
+          </button>
+        ) : null} />
+      {verMas ? (
+        <HojaMas titulo="Vender" onCerrar={() => setVerMas(false)} grupos={[
+          { titulo: "Venta", items: [esSocio && !alCosto ? { texto: "Consumo de socio (al costo)", accion: consumoDeSocio } : null] },
+          { titulo: "Stock bajo", items: bajos.map((p) => ({ texto: p.nombre, ayuda: p.stock > 0 ? `quedan ${p.stock}` : "Sin stock" })) },
+        ]} />
+      ) : null}
       {lineas.length ? <div style={{ height: 90 }} /> : null}
       {lineas.length && !abierto ? (
         <button className="ticket ticket-cerrado" onClick={() => setAbierto(true)}>
