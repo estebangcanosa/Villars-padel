@@ -14,7 +14,7 @@ const TABLAS: Record<string, string> = {
   reservas: "Reserva", pagos: "Cobro", configuracion: "Configuración", horarios: "Horario",
   tarifas: "Tarifa", turnos_fijos: "Turno fijo", admins: "Socio",
   productos: "Producto", rubros: "Rubro", ventas: "Venta", movimientos_stock: "Stock",
-  partidos: "Partido", jugadores: "Jugador", cupones: "Cupón", cupon_usos: "Uso de cupón",
+  partidos: "Partido", jugadores: "Jugador", cupones: "Cupón", cupon_usos: "Uso de cupón", ads: "Publicidad",
   gastos: "Gasto", costos_fijos: "Costo fijo", liquidaciones: "Rendición", reintegros: "Reintegro", categorias_gasto: "Categoría de gasto", pagos_cuenta_socio: "Pago de cuenta de socio", senas_fijos: "Seña de turno fijo", cuentas: "Cuenta de un turno", cuenta_items: "Consumo en un turno",
 };
 const CAMPOS: Record<string, string> = {
@@ -29,7 +29,7 @@ const CAMPOS: Record<string, string> = {
   vendido_por: "Vendió", anulada_por: "Anulada por", rubro_id: "Rubro", padre_id: "Rubro padre", orden: "Orden",
   articulo: "Artículo", marca: "Marca", tamano: "Tamaño", unidad: "Unidad", codigo_barras: "Código de barras", costo_unit: "Costo unitario", rubros: "Rubros", tope_unidades: "Tope de unidades", tope_monto: "Tope en $",
   verificacion: "Confirmación", verificada_por: "Revisó", verificada_at: "Revisada", deuda: "Deuda", precio_unit: "Precio unitario", abierta_por: "Abrió", cerrada_por: "Cerró",
-  consumo_socio: "Consumo de socio", concepto: "Concepto", medio: "Quién pagó", pagado_por: "Pagó", persona: "Persona", socio: "Socio", caja_de: "De la caja de", clave: "Clave", fecha: "Fecha", vigente_desde: "Desde", para: "Para", periodo: "Período", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
+  consumo_socio: "Consumo de socio", ads_activos: "Mostrar publicidad", codigo_anuncio: "Código del anuncio", formato: "Formato", frecuencia: "Frecuencia", concepto: "Concepto", medio: "Quién pagó", pagado_por: "Pagó", persona: "Persona", socio: "Socio", caja_de: "De la caja de", clave: "Clave", fecha: "Fecha", vigente_desde: "Desde", para: "Para", periodo: "Período", dia: "Día", hora: "Hora", email: "Email", instagram: "Instagram",
 };
 const MONEDA = new Set(["precio", "sena", "monto", "precio_base", "total", "costo", "costo_unit", "precio_unit", "deuda", "tope_monto"]);
 const OPERACION = { alta: "Alta", cambio: "Cambio", baja: "Baja" };

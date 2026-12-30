@@ -38,6 +38,8 @@ alter table public.configuracion add constraint configuracion_comision_turno_che
 alter table public.configuracion add column if not exists comision_cuenta_ausentes boolean not null default false;
 -- Cuenta por turno: los turnos que terminaron antes de esta fecha (cuando se instaló) no aparecen como "sin cerrar".
 alter table public.configuracion add column if not exists cuentas_desde timestamptz not null default now();
+-- Publicidad emergente de la portada (sección 24): interruptor general, apagado por defecto.
+alter table public.configuracion add column if not exists ads_activos boolean not null default false;
 
 -- Horario de cada día de la semana (0 = domingo ... 6 = sábado).
 -- Si "cierre" es menor o igual que "apertura" se toma como del día siguiente (ej. 00:00 = medianoche).
@@ -1428,6 +1430,14 @@ begin
   if tg_table_name = 'reservas' then v_ignorar := v_ignorar || array['cobrado']; end if;
   -- En las comisiones, el detalle de turnos está en la pantalla; acá van los números.
   if tg_table_name = 'liquidaciones_comision' then v_ignorar := v_ignorar || array['detalle', 'gasto_id']; end if;
+  -- En las publicidades, el código pegado no se guarda ('codigo' ya se ignora): sólo queda anotado que cambió.
+  if tg_table_name = 'ads' then
+    v_ignorar := v_ignorar || array['creado_por', 'actualizado_por'];
+    if tg_op = 'UPDATE' and v_viejo ->> 'codigo' is distinct from v_nuevo ->> 'codigo' then
+      v_viejo := v_viejo || '{"codigo_anuncio": "anterior"}';
+      v_nuevo := v_nuevo || '{"codigo_anuncio": "cambiado"}';
+    end if;
+  end if;
 
   if tg_op = 'UPDATE' then
     v_detalle := '{}';
@@ -1489,6 +1499,7 @@ begin
     when 'cuenta_items' then (v_fila ->> 'cantidad') || ' × ' || (v_fila ->> 'nombre') || coalesce((
                                select ' · ' || r.nombre || ' ' || to_char(r.inicio at time zone 'America/Argentina/Buenos_Aires', 'DD/MM HH24:MI')
                                  from public.cuentas c join public.reservas r on r.id = c.reserva_id where c.id = (v_fila ->> 'cuenta_id')::uuid), '')
+    when 'ads' then v_fila ->> 'nombre'
     when 'costos_fijos' then (v_fila ->> 'concepto') || ' desde ' || (v_fila ->> 'vigente_desde')
     when 'liquidaciones' then 'Liquidación de ' || (v_fila ->> 'persona') || ' · $' || (v_fila ->> 'monto')
     when 'movimientos_stock' then (select nombre from public.productos where id = (v_fila ->> 'producto_id')::uuid)
@@ -6115,3 +6126,116 @@ revoke execute on function public.cuenta_consumos(uuid), public.cuenta_saldo(uui
   public.cuenta_partir_item(uuid, int) from public, anon, authenticated;
 -- Devuelve nombre, celular y cobros: sólo la usan las funciones del panel (antes se podía llamar sin iniciar sesión).
 revoke execute on function public.reserva_en(timestamptz, timestamptz) from public, anon, authenticated;
+
+
+-- ---------------------------------------------------------------------
+-- 24. ADS: PUBLICIDAD EMERGENTE DE LA PORTADA (la administran los socios)
+-- ---------------------------------------------------------------------
+create table if not exists public.ads (
+  id              uuid primary key default gen_random_uuid(),
+  nombre          text not null check (trim(nombre) <> ''),                     -- interno: no lo ve el cliente
+  codigo          text not null check (char_length(codigo) between 1 and 50000), -- HTML; se muestra sólo en un iframe aislado
+  desde           date not null,
+  hasta           date check (hasta >= desde),                                  -- inclusive; vacío = sin vencimiento
+  formato         text not null default 'vertical' check (formato in ('vertical', 'cuadrado', 'horizontal')),
+  frecuencia      text not null default 'siempre' check (frecuencia in ('siempre', 'dia')),
+  activa          boolean not null default true,
+  creado_por      text not null default '',
+  creado_at       timestamptz not null default now(),
+  actualizado_por text not null default '',
+  actualizado_at  timestamptz not null default now()
+);
+
+alter table public.ads enable row level security;
+drop policy if exists socios_todo on public.ads;
+create policy socios_todo on public.ads for all to authenticated using (public.es_socio()) with check (public.es_socio());
+grant select, insert, update, delete on public.ads to authenticated;
+revoke all on public.ads from anon;
+
+drop trigger if exists registrar_cambio on public.ads;
+create trigger registrar_cambio after insert or update or delete on public.ads
+  for each row execute function public.registrar_cambio();
+
+-- Lo único que ve el público: un aviso vigente (al azar si hay varios) o null. hoy = fecha de la base, para "una vez por día".
+create or replace function public.ad_vigente() returns json
+language sql volatile security definer set search_path = public as $$
+  select json_build_object('id', a.id, 'codigo', a.codigo, 'formato', a.formato, 'frecuencia', a.frecuencia, 'hoy', hoy_ar())
+    from public.ads a
+   where a.activa and hoy_ar() between a.desde and coalesce(a.hasta, 'infinity')
+     and exists (select 1 from public.configuracion where id = 1 and ads_activos)
+   order by random() limit 1
+$$;
+
+create or replace function public.admin_ads() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  return json_build_object(
+    'activos', (select ads_activos from public.configuracion where id = 1),
+    'hoy', hoy_ar(),
+    'ads', coalesce((select json_agg(to_jsonb(x) - 'orden' order by x.orden, x.desde desc, x.creado_at desc) from (
+      select a.*, e.estado, array_position(array['activa', 'programada', 'apagada', 'vencida'], e.estado) orden
+        from public.ads a cross join lateral (select case
+               when a.hasta < hoy_ar() then 'vencida' when not a.activa then 'apagada'
+               when a.desde > hoy_ar() then 'programada' else 'activa' end estado) e) x), '[]'));
+end $$;
+
+-- p = {id (vacío = nueva), nombre, codigo, desde, hasta (vacío = sin vencimiento), formato, frecuencia, activa}
+create or replace function public.admin_guardar_ad(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email  text := exigir_socio();
+  v_id     uuid := nullif(p ->> 'id', '')::uuid;
+  v_nombre text := trim(coalesce(p ->> 'nombre', ''));
+  v_codigo text := trim(coalesce(p ->> 'codigo', ''));
+  v_desde  date := nullif(p ->> 'desde', '')::date;
+  v_hasta  date := nullif(p ->> 'hasta', '')::date;
+begin
+  if v_nombre = '' then raise exception 'Poné un nombre para reconocer la publicidad.'; end if;
+  if v_codigo = '' then raise exception 'Pegá el código del anuncio.'; end if;
+  if char_length(v_codigo) > 50000 then raise exception 'El código es demasiado largo (máximo 50.000 caracteres).'; end if;
+  if v_desde is null then raise exception 'Elegí la fecha de inicio.'; end if;
+  if v_hasta < v_desde then raise exception 'La fecha de fin no puede ser anterior a la de inicio.'; end if;
+  if v_id is null then
+    insert into public.ads (nombre, codigo, desde, hasta, formato, frecuencia, activa, creado_por, actualizado_por)
+    values (v_nombre, v_codigo, v_desde, v_hasta, coalesce(p ->> 'formato', 'vertical'), coalesce(p ->> 'frecuencia', 'siempre'),
+            coalesce((p ->> 'activa')::boolean, true), v_email, v_email)
+    returning id into v_id;
+  else
+    update public.ads set nombre = v_nombre, codigo = v_codigo, desde = v_desde, hasta = v_hasta,
+           formato = coalesce(p ->> 'formato', formato), frecuencia = coalesce(p ->> 'frecuencia', frecuencia),
+           activa = coalesce((p ->> 'activa')::boolean, activa), actualizado_por = v_email, actualizado_at = now()
+     where id = v_id;
+    if not found then raise exception 'Esa publicidad ya no existe.'; end if;
+  end if;
+  return v_id;
+end $$;
+
+create or replace function public.admin_encender_ad(p_id uuid, p_activa boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_email text := exigir_socio();
+begin
+  update public.ads set activa = p_activa, actualizado_por = v_email, actualizado_at = now() where id = p_id;
+  if not found then raise exception 'Esa publicidad ya no existe.'; end if;
+end $$;
+
+create or replace function public.admin_borrar_ad(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  delete from public.ads where id = p_id;
+end $$;
+
+-- Interruptor general.
+create or replace function public.admin_ads_activos(p_activos boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exigir_socio();
+  update public.configuracion set ads_activos = p_activos, actualizado_at = now() where id = 1;
+end $$;
+
+revoke execute on function public.admin_ads(), public.admin_guardar_ad(jsonb), public.admin_encender_ad(uuid, boolean),
+  public.admin_borrar_ad(uuid), public.admin_ads_activos(boolean) from public, anon;
+grant execute on function public.admin_ads(), public.admin_guardar_ad(jsonb), public.admin_encender_ad(uuid, boolean),
+  public.admin_borrar_ad(uuid), public.admin_ads_activos(boolean) to authenticated;
+grant execute on function public.ad_vigente() to anon, authenticated;

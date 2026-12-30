@@ -30,8 +30,10 @@ before(async () => {
   await db.connect();
   await db.query(sql("./supabase_stub.sql"));
   const migraciones = readdirSync(new URL("../supabase/migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).sort();
-  for (const f of migraciones) await db.query(sql(`../supabase/migrations/${f}`));
-  await db.query(sql(`../supabase/migrations/${MIGRACION}`)); // idempotente
+  for (const f of migraciones) {
+    await db.query(sql(`../supabase/migrations/${f}`));
+    if (f === MIGRACION) await db.query(sql(`../supabase/migrations/${f}`)); // idempotente (en su lugar: las siguientes la pueden cambiar)
+  }
   await db.query(`insert into admins (email, nombre, rol) values ('${ana.email}', 'Ana', 'socio'), ('${beto.email}', 'Beto', 'empleado'), ('${caro.email}', 'Caro', 'empleado')`);
   const bebidas = (await db.query("select id from rubros where nombre = 'Bebidas' and padre_id is null")).rows[0].id;
   agua = await como(ana, "select admin_guardar_producto($1)", [{ nombre: "Agua", rubro_id: bebidas, precio: 2000, costo: 800, stock_inicial: 500 }]);
