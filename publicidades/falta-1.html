@@ -1,10 +1,11 @@
 <!-- Grupo Falta 1 · Formato: Vertical 4:5 · Pegar en Panel → Club → Ads. Para cambiar el grupo, cambiá el link de abajo. -->
 <style>
-  .f1 { box-sizing: border-box; position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: 18vw 7vw 7vw; overflow: hidden; background: #061a47; color: #fff; font-family: Inter, system-ui, sans-serif; text-align: center; text-decoration: none; }
+  .f1 { box-sizing: border-box; position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: calc(18vw - 5px) calc(7vw - 5px) calc(8vw - 5px); overflow: hidden; border: 5px solid #fff; border-radius: 20px; background: #061a47; color: #fff; font-family: Inter, system-ui, sans-serif; text-align: center; text-decoration: none; }
   .f1 svg { display: block; width: 100%; height: auto; overflow: visible; }
   .f1 h1 { margin: 0; font: italic 800 17vw/1 Poppins, system-ui, sans-serif; letter-spacing: -.02em; color: #b4f80a; }
   .f1 p { margin: 0; font-size: 4.9vw; line-height: 1.35; text-wrap: balance; }
-  .f1 .boton { display: block; padding: 4vw; border-radius: 3.5vw; background: #b4f80a; color: #03102e; font-size: 5.4vw; font-weight: 700; line-height: 1.2; }
+  .f1 .boton { display: block; padding: 4vw; border-radius: 3.5vw; background: linear-gradient(#d2ff5c, #b4f80a 45%, #9fde00); box-shadow: inset 0 .5vw 0 rgba(255, 255, 255, .65), 0 1.5vw 0 #6b9600, 0 2.6vw 3.5vw rgba(0, 0, 0, .45); color: #03102e; font-size: 5.4vw; font-weight: 700; line-height: 1.2; }
+  .f1:active .boton { transform: translateY(1vw); box-shadow: inset 0 .5vw 0 rgba(255, 255, 255, .65), 0 .5vw 0 #6b9600, 0 1vw 2vw rgba(0, 0, 0, .45); }
   .f1:focus-visible .boton { outline: 3px solid #fff; outline-offset: 2px; }
   .f1 .vos { transform-box: fill-box; transform-origin: center; animation: f1-late 1.4s ease-in-out infinite alternate; }
   @keyframes f1-late { to { transform: scale(1.14); } }
