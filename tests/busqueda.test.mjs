@@ -2,7 +2,7 @@
 // No necesitan base de datos. Uso: npm test (Node 22.18 o más nuevo, que lee TypeScript sin compilar).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { armarNombre, filtrarProductos, normalizar, ordenarRubros, rutaRubro, textoTamano } from "../lib/productos.ts";
+import { alAbrir, armarArbol, armarNombre, filtrarProductos, normalizar, ordenarRubros, rutaRubro, SIN_RUBRO, textoTamano, unidadesPorRama } from "../lib/productos.ts";
 
 const rubros = [
   { id: "beb", nombre: "Bebidas", padre_id: null, orden: 1, activo: true },
@@ -86,4 +86,52 @@ test("rubros en orden, con la ruta Rubro › Subrubro", () => {
   assert.equal(rutaRubro("agu", porId), "Bebidas › Aguas");
   assert.equal(rutaRubro("pel", porId), "Pelotas");
   assert.equal(rutaRubro(null, porId), "");
+});
+
+// ---------- Árbol rubro → subrubro → productos (Vender y "+ Consumo") ----------
+const resumir = (arbol) => arbol.map((r) => [r.id, r.total, r.directos.map((p) => p.id), r.subs.map((s) => [s.id, s.productos.map((p) => p.id)])]);
+
+test("árbol: orden de la pestaña Rubros, directos aparte de los subrubros y cantidades", () => {
+  assert.deepEqual(resumir(armarArbol(productos, rubros)), [
+    ["beb", 4, ["6"], [["agu", ["2", "1"]], ["gas", ["3"]]]],
+    ["ali", 1, ["5"], []],
+    ["pel", 1, ["4"], []],
+  ]);
+});
+
+test("árbol: sin rubro (o con un rubro que ya no existe) al final", () => {
+  const extra = [{ id: "7", nombre: "Zeta", rubro_id: null }, { id: "8", nombre: "Alfa", rubro_id: "borrado" }];
+  const arbol = armarArbol([...extra, ...productos], rubros);
+  assert.deepEqual(resumir(arbol).at(-1), [SIN_RUBRO, 2, ["8", "7"], []]);
+  assert.equal(arbol.at(-1).nombre, "Sin rubro");
+});
+
+test("árbol: un rubro desactivado se muestra si tiene productos activos; sin productos activos, no hay rama", () => {
+  const apagados = rubros.map((r) => (["ali", "gas"].includes(r.id) ? { ...r, activo: false } : r));
+  assert.deepEqual(armarArbol(productos, apagados).map((r) => r.id), ["beb", "ali", "pel"]);
+  const inactivos = productos.map((p) => (["3", "4"].includes(p.id) ? { ...p, activo: false } : p));
+  const arbol = armarArbol(inactivos, rubros);
+  assert.deepEqual(arbol.map((r) => r.id), ["beb", "ali"]);
+  assert.deepEqual(arbol[0].subs.map((s) => s.id), ["agu"]);
+  assert.deepEqual(armarArbol([], rubros), []);
+});
+
+test("árbol: lo que no tiene stock va al final de su rama (sin control de stock no cuenta)", () => {
+  const p = (id, nombre, stock, controla_stock = true) => ({ id, nombre, rubro_id: "gas", stock, controla_stock });
+  assert.deepEqual(armarArbol([p("a", "A", 0), p("c", "C", 3), p("b", "B", 0, false)], rubros)[0].subs[0].productos.map((x) => x.id), ["b", "c", "a"]);
+});
+
+test("árbol buscando: sólo ramas con coincidencias, con su cantidad", () => {
+  const buscar = (texto) => resumir(armarArbol(filtrarProductos(productos, rubros, { texto }), rubros));
+  assert.deepEqual(buscar("agua"), [["beb", 2, [], [["agu", ["2", "1"]]]]]);
+  assert.deepEqual(buscar("7790895000997"), [["beb", 1, [], [["gas", ["3"]]]]]);
+  assert.deepEqual(buscar("nada de esto"), []);
+});
+
+test("árbol: unidades elegidas por rama y qué se abre al tocar un rubro", () => {
+  const arbol = armarArbol(productos, rubros);
+  assert.deepEqual(unidadesPorRama(arbol, { 1: 2, 3: 1, 6: 4, 5: 0 }), { beb: 7, agu: 2, gas: 1, ali: 0, pel: 0 });
+  assert.deepEqual(alAbrir(arbol[0]), ["beb"]);
+  const [soloSub] = armarArbol(productos.filter((p) => p.rubro_id === "agu"), rubros);
+  assert.deepEqual(alAbrir(soloSub), ["beb", "agu"]);
 });

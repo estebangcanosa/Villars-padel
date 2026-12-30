@@ -213,7 +213,7 @@ function Vender({ productos, rubros, bajos, onVenta, irAProductos }: {
       ) : null}
       {alCosto ? <BandaAlCosto c={alCosto} consumo={consumo} onSalir={() => { setAlCosto(null); setError(""); setMetodo("efectivo"); }} /> : null}
       <SelectorProductos productos={productos} rubros={rubros} carrito={carrito} sumar={sumar} onError={setError} motivo={noAlCosto}
-        costo={alCosto ? precioAlCosto : undefined} lugar="en la venta" resumen={`${unidades} productos · ${pesos(total)}`}
+        costo={alCosto ? precioAlCosto : undefined} memoria="vender" lugar="en la venta" resumen={`${unidades} productos · ${pesos(total)}`}
         extra={bajos.length || (esSocio && !alCosto) ? (
           <button type="button" className="btn btn-chico btn-secundario btn-puntos" style={{ height: 46 }} onClick={() => setVerMas(true)} aria-haspopup="dialog"
             aria-label={`Más opciones${bajos.length ? ` · ${bajos.length} con stock bajo` : ""}`}>

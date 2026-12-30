@@ -34,7 +34,7 @@ export default function HojaConsumo({ turno, onCerrar, onListo }: {
 
   return (
     <div className="fondo-modal" onClick={onCerrar}>
-      <div className="hoja hoja-grande hoja-con-pie" role="dialog" aria-modal="true" aria-labelledby="hcon-titulo" onClick={(e) => e.stopPropagation()}>
+      <div className="hoja hoja-grande hoja-con-pie hoja-consumo" role="dialog" aria-modal="true" aria-labelledby="hcon-titulo" onClick={(e) => e.stopPropagation()}>
         <div className="hoja-cabeza">
           <div>
             <h2 id="hcon-titulo" style={{ fontSize: 22 }}>+ Consumo</h2>
@@ -44,7 +44,7 @@ export default function HojaConsumo({ turno, onCerrar, onListo }: {
         </div>
         {productos ? (
           <SelectorProductos productos={productos} rubros={rubros} carrito={carrito} sumar={sumar} onError={setError}
-            lugar="para anotar" resumen={`${unidades} ${unidades === 1 ? "producto" : "productos"} · ${pesos(total)}`} />
+            memoria="consumo" lugar="para anotar" resumen={`${unidades} ${unidades === 1 ? "producto" : "productos"} · ${pesos(total)}`} />
         ) : !error ? <div className="esqueleto" style={{ height: 300 }} /> : null}
         <div className="pie-hoja">
           {lineas.length ? <div className="mini" style={{ marginBottom: 6 }}>{lineas.map((l) => `${l.cantidad} × ${l.p.nombre}`).join(", ")}</div> : null}

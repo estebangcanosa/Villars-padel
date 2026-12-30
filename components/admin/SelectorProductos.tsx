@@ -1,14 +1,14 @@
 "use client";
 
-// Elegir productos: buscador, rubros, lista de un renglón por producto con − y +, y escáner. Lo usan Ventas → Vender y "+ Consumo" de un turno.
+// Elegir productos: buscador, árbol rubro → subrubro → productos con − y +, y escáner. Lo usan Ventas → Vender y "+ Consumo" de un turno.
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { avisar } from "@/components/Dialogos";
 import Escaner, { prepararSonido, senalLectura } from "@/components/admin/Escaner";
 import { useSocio } from "@/components/admin/Panel";
 import { pesos } from "@/lib/formato";
 import { buscarPorCodigo, limpiarCodigo, pareceCodigo } from "@/lib/lector";
-import { filtrarProductos, ordenarRubros, posicionRubro, rubroDe, rutaRubro, type Filtro, type ProductoVenta, type Rubro } from "@/lib/productos";
+import { alAbrir, armarArbol, filtrarProductos, ordenarRubros, rubroDe, unidadesPorRama, type Filtro, type ProductoVenta, type RamaRubro, type Rubro } from "@/lib/productos";
 
 type Producto = ProductoVenta;
 export type FiltroProductos = Required<Filtro> & { texto: string };
@@ -52,10 +52,63 @@ export function useCarrito(motivo: (p: Producto) => string = SIN_MOTIVO) {
   return { carrito, setCarrito, error, setError, sumar };
 }
 
+// Ramas abiertas del árbol. Se recuerdan mientras dure la sesión, por pantalla (memoria).
+// Al buscar todo se ve abierto y lo que se cierre es sólo para esa búsqueda: al borrar el texto vuelve lo de antes.
+function useRamas(arbol: RamaRubro<Producto>[], texto: string, memoria: string) {
+  const clave = `vpc-arbol-${memoria}`;
+  const [guardadas, setGuardadas] = useState<string[]>(() => {
+    try { const g = JSON.parse(sessionStorage.getItem(clave) ?? ""); if (Array.isArray(g)) return g; } catch { /* sin memoria: como al entrar */ }
+    return arbol.length === 1 ? alAbrir(arbol[0]) : [];
+  });
+  const [cerradas, setCerradas] = useState<{ texto: string; ids: string[] }>({ texto: "", ids: [] });
+  const ocultas = cerradas.texto === texto ? cerradas.ids : [];
+  const todas = arbol.flatMap((r) => [r.id, ...r.subs.map((x) => x.id)]);
+  const abierta = (id: string) => (texto ? !ocultas.includes(id) : guardadas.includes(id));
+
+  // ids: la rama tocada y, si corresponde, su único subrubro.
+  function cambiar(ids: string[], abrir: boolean) {
+    if (texto) { setCerradas({ texto, ids: abrir ? ocultas.filter((x) => !ids.includes(x)) : [...ocultas, ...ids] }); return; }
+    const nuevas = abrir ? [...new Set([...guardadas, ...ids])] : guardadas.filter((x) => !ids.includes(x));
+    setGuardadas(nuevas);
+    try { sessionStorage.setItem(clave, JSON.stringify(nuevas)); } catch { /* no se recuerda, pero anda igual */ }
+  }
+  return { abierta, cambiar, todas };
+}
+
+// Renglón de un rubro o subrubro: tocarlo en cualquier parte lo abre o lo cierra.
+function Rama({ nombre, total, elegidas, abierta, sub = false, onAlternar, children }: {
+  nombre: string; total: number; elegidas: number; abierta: boolean; sub?: boolean; onAlternar: () => void; children: React.ReactNode;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLButtonElement>(null);
+  const alto = useRef<number | null>(null); // dónde estaba el renglón al tocarlo
+  // El renglón tocado queda en su lugar, también al cerrar una rama con el título fijo arriba.
+  useLayoutEffect(() => {
+    if (alto.current === null || !ref.current) return;
+    const corrido = ref.current.getBoundingClientRect().top - alto.current;
+    alto.current = null;
+    if (corrido) (ref.current.closest(".hoja") ?? document.scrollingElement)?.scrollBy({ top: corrido, behavior: "instant" });
+  }, [abierta]);
+  return (
+    <div>
+      <button ref={ref} type="button" className={`rama ${sub ? "sub" : ""}`} aria-expanded={abierta} aria-controls={id}
+        aria-label={`${nombre}: ${total} ${total === 1 ? "producto" : "productos"}${elegidas ? `, ${elegidas} ${elegidas === 1 ? "elegido" : "elegidos"}` : ""}`}
+        onClick={() => { alto.current = ref.current?.getBoundingClientRect().top ?? null; onAlternar(); }}>
+        <span className="flecha" aria-hidden="true">›</span>
+        <span className="rama-nombre">{nombre}</span>
+        <span className="rama-total">{total}</span>
+        <span className="rama-elegidas">{elegidas ? <b>{elegidas}</b> : null}</span>
+      </button>
+      <div id={id} className="rama-hijos" hidden={!abierta}>{abierta ? children : null}</div>
+    </div>
+  );
+}
+
 // Buscador en tiempo real + chips de rubros (y, al elegir uno, sus subrubros). Sólo muestra rubros activos con productos.
-export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, refInput, extra }: {
+// chips = false: sin chips (Vender y "+ Consumo" muestran el árbol).
+export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, refInput, extra, chips = true }: {
   productos: Producto[]; rubros: Rubro[]; filtro: FiltroProductos; onFiltro: (f: FiltroProductos) => void;
-  onEnter?: () => void; ayuda?: React.ReactNode; refInput?: React.RefObject<HTMLInputElement | null>; extra?: React.ReactNode;
+  onEnter?: () => void; ayuda?: React.ReactNode; refInput?: React.RefObject<HTMLInputElement | null>; extra?: React.ReactNode; chips?: boolean;
 }) {
   const propio = useRef<HTMLInputElement>(null);
   const ref = refInput ?? propio;
@@ -94,7 +147,7 @@ export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, 
       {extra}
       </div>
       {ayuda}
-      {padres.length ? (
+      {chips && padres.length ? (
         <div className="chips chips-rubros" role="group" aria-label="Rubros">
           <button type="button" className={`chip ${!filtro.rubro ? "activo" : ""}`} aria-pressed={!filtro.rubro}
             onClick={() => onFiltro({ ...filtro, rubro: null, subrubro: null })}>Todos</button>
@@ -104,7 +157,7 @@ export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, 
           ))}
         </div>
       ) : null}
-      {elegido && subs.length ? (
+      {chips && elegido && subs.length ? (
         <div className="chips chips-rubros sub" role="group" aria-label={`Subrubros de ${elegido.nombre}`}>
           <button type="button" className={`chip ${!filtro.subrubro ? "activo" : ""}`} aria-pressed={!filtro.subrubro}
             onClick={() => onFiltro({ ...filtro, subrubro: null })}>Todo {elegido.nombre.toLowerCase()}</button>
@@ -118,7 +171,7 @@ export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, 
   );
 }
 
-export function SelectorProductos({ productos, rubros, carrito, sumar, onError, motivo = SIN_MOTIVO, costo, lugar, resumen, extra }: {
+export function SelectorProductos({ productos, rubros, carrito, sumar, onError, motivo = SIN_MOTIVO, costo, lugar, resumen, extra, memoria }: {
   productos: Producto[]; rubros: Rubro[]; carrito: Record<string, number>; sumar: (p: Producto, n: number) => void;
   onError: (texto: string) => void;
   motivo?: (p: Producto) => string;            // por qué no se puede sumar ("" = se puede)
@@ -126,6 +179,7 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
   lugar: string;                               // "en la venta", "en la cuenta"
   resumen: string;                             // lo elegido, arriba del escáner
   extra?: React.ReactNode;                     // botón al lado de la cámara (ej. "⋯")
+  memoria: "vender" | "consumo";               // cada pantalla recuerda sus ramas abiertas
 }) {
   const { esSocio } = useSocio();
   const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
@@ -134,23 +188,12 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
 
   const activos = useMemo(() => productos.filter((p) => p.activo), [productos]);
   const visibles = useMemo(() => filtrarProductos(activos, rubros, filtro), [activos, rubros, filtro]);
-  // Agrupados por rubro › subrubro, en el orden de la pestaña Rubros. Lo que no tiene stock, al final de su rubro.
-  const grupos = useMemo(() => {
-    const porId = new Map(rubros.map((r) => [r.id, r]));
-    const g = new Map<string, Producto[]>();
-    visibles.forEach((p) => { const k = p.rubro_id ?? ""; g.set(k, [...(g.get(k) ?? []), p]); });
-    const agotado = (p: Producto) => Number(p.controla_stock && p.stock <= 0);
-    // Con un rubro elegido no se repite su nombre: queda sólo el del subrubro (y nada si hay uno solo).
-    const titulo = (k: string) => {
-      const { rubro, subrubro } = rubroDe(k, porId);
-      if (filtro.rubro && (filtro.subrubro || g.size === 1)) return "";
-      return filtro.rubro && rubro ? subrubro?.nombre ?? "" : rutaRubro(k, porId) || "Sin rubro";
-    };
-    return [...g.entries()]
-      .map(([k, lista]) => ({ clave: k, titulo: titulo(k), pos: posicionRubro(k, porId),
-                             lista: lista.sort((a, b) => agotado(a) - agotado(b) || a.nombre.localeCompare(b.nombre, "es")) }))
-      .sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1] || a.titulo.localeCompare(b.titulo, "es"));
-  }, [visibles, rubros, filtro.rubro, filtro.subrubro]);
+  const arbolEntero = useMemo(() => armarArbol(activos, rubros), [activos, rubros]);
+  const buscando = filtro.texto.trim();
+  const arbol = useMemo(() => (buscando ? armarArbol(visibles, rubros) : arbolEntero), [buscando, visibles, rubros, arbolEntero]);
+  const { abierta, cambiar, todas } = useRamas(arbol, buscando, memoria);
+  const elegidas = useMemo(() => unidadesPorRama(arbolEntero, carrito), [arbolEntero, carrito]);
+  const hayAbiertas = todas.some(abierta);
 
   // Cantidades al instante (la cámara puede leer varios códigos antes de que React actualice el carrito).
   const refCarrito = useRef(carrito);
@@ -197,9 +240,38 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
     setFiltro((f) => ({ ...f, texto: "" }));
   }
 
+  const renglon = (p: Producto) => {
+    const c = carrito[p.id] ?? 0;
+    const sinStock = p.controla_stock && p.stock <= 0;
+    const porQueNo = motivo(p);
+    const valorCosto = costo ? costo(p) : null;
+    return (
+      <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock || porQueNo ? "no-va" : ""}`}>
+        <button type="button" className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)} title={porQueNo || undefined}>
+          <NombreProducto p={p} />
+          <span className="producto-precio">
+            {costo ? <>{valorCosto === null ? "Sin costo" : pesos(valorCosto)}<s>{pesos(p.precio)}</s></> : pesos(p.precio)}
+          </span>
+        </button>
+        {/* Ancho fijo: al aparecer "− 2 +" no se mueve nada. */}
+        <div className="producto-cant">
+          {sinStock || (porQueNo && !c) ? (
+            <small>{sinStock ? "Sin stock" : valorCosto === null ? "Falta cargar el costo" : "No entra en el cupón"}</small>
+          ) : (
+            <>
+              {c ? <button key="menos" type="button" onClick={() => sumar(p, -1)} aria-label={`Quitar ${p.nombre}`}>−</button> : null}
+              {c ? <b key="cantidad">{c}</b> : null}
+              <button key="mas" type="button" onClick={() => sumar(p, 1)} aria-label={`Agregar ${p.nombre}`}>+</button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <>
-      <Buscador productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
+      <Buscador chips={false} productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
         onFiltro={(f) => { setFiltro(f); setAgregado(""); }} onEnter={sumarConEnter}
         extra={<>
           <button type="button" className="btn btn-chico btn-secundario" style={{ height: 46, flex: "none" }} aria-label="Escanear con la cámara"
@@ -215,39 +287,26 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
           <div style={{ marginTop: 8 }}><button className="link" onClick={() => { setFiltro(SIN_FILTRO); refBuscar.current?.focus(); }}>Ver todos</button></div>
         </div>
       ) : null}
-      {grupos.map(({ clave, titulo, lista }) => (
-        <section key={clave} className="lista-productos">
-          {titulo ? <h2>{titulo}</h2> : null}
-          {lista.map((p) => {
-            const c = carrito[p.id] ?? 0;
-            const sinStock = p.controla_stock && p.stock <= 0;
-            const porQueNo = motivo(p);
-            const valorCosto = costo ? costo(p) : null;
-            return (
-              <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock || porQueNo ? "no-va" : ""}`}>
-                <button type="button" className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)} title={porQueNo || undefined}>
-                  <NombreProducto p={p} />
-                  <span className="producto-precio">
-                    {costo ? <>{valorCosto === null ? "Sin costo" : pesos(valorCosto)}<s>{pesos(p.precio)}</s></> : pesos(p.precio)}
-                  </span>
-                </button>
-                {/* Ancho fijo: al aparecer "− 2 +" no se mueve nada. */}
-                <div className="producto-cant">
-                  {sinStock || (porQueNo && !c) ? (
-                    <small>{sinStock ? "Sin stock" : valorCosto === null ? "Falta cargar el costo" : "No entra en el cupón"}</small>
-                  ) : (
-                    <>
-                      {c ? <button key="menos" type="button" onClick={() => sumar(p, -1)} aria-label={`Quitar ${p.nombre}`}>−</button> : null}
-                      {c ? <b key="cantidad">{c}</b> : null}
-                      <button key="mas" type="button" onClick={() => sumar(p, 1)} aria-label={`Agregar ${p.nombre}`}>+</button>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </section>
-      ))}
+      {visibles.length ? (
+        <div className="arbol-cabeza">
+          <span>{buscando ? `${visibles.length} ${visibles.length === 1 ? "coincidencia" : "coincidencias"}` : "Rubros"}</span>
+          <button type="button" className="link" onClick={() => cambiar(todas, !hayAbiertas)}>{hayAbiertas ? "Contraer todo" : "Expandir todo"}</button>
+        </div>
+      ) : null}
+      <div className="arbol">
+        {arbol.map((r) => (
+          <Rama key={r.id} nombre={r.nombre} total={r.total} elegidas={elegidas[r.id] ?? 0} abierta={abierta(r.id)}
+            onAlternar={() => (abierta(r.id) ? cambiar([r.id], false) : cambiar(alAbrir(r), true))}>
+            {r.directos.map(renglon)}
+            {r.subs.map((x) => (
+              <Rama key={x.id} sub nombre={x.nombre} total={x.productos.length} elegidas={elegidas[x.id] ?? 0} abierta={abierta(x.id)}
+                onAlternar={() => cambiar([x.id], !abierta(x.id))}>
+                {x.productos.map(renglon)}
+              </Rama>
+            ))}
+          </Rama>
+        ))}
+      </div>
 
       {escaneando ? (
         <div className="fondo-modal" onClick={() => setEscaneando(false)}>
