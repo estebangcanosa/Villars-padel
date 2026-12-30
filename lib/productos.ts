@@ -87,3 +87,45 @@ export function filtrarProductos<T extends ProductoBuscable>(productos: T[], rub
     return palabras.every((w) => donde.includes(w));
   });
 }
+
+export type RamaSub<T> = { id: string; nombre: string; productos: T[] };
+// total = productos de toda la rama (directos + subrubros)
+export type RamaRubro<T> = { id: string; nombre: string; total: number; directos: T[]; subs: RamaSub<T>[] };
+export const SIN_RUBRO = "sin-rubro";
+type ProductoRama = { id: string; nombre: string; rubro_id: string | null; activo?: boolean; controla_stock?: boolean; stock?: number };
+
+// Árbol rubro → subrubro → productos, en el orden de la pestaña Rubros. Sólo productos activos y ramas que tengan alguno
+// (un rubro desactivado con productos activos se muestra: se pueden vender). Los que no tienen rubro, al final.
+// Dentro de cada rama, por nombre y con lo que no tiene stock al final.
+export function armarArbol<T extends ProductoRama>(productos: T[], rubros: Rubro[]): RamaRubro<T>[] {
+  const porId = new Map(rubros.map((r) => [r.id, r]));
+  const porRama = new Map<string, T[]>();
+  for (const p of productos) {
+    if (p.activo === false) continue;
+    const { rubro, subrubro } = rubroDe(p.rubro_id, porId);
+    const clave = rubro ? (subrubro ?? rubro).id : SIN_RUBRO;
+    porRama.set(clave, [...(porRama.get(clave) ?? []), p]);
+  }
+  const agotado = (p: T) => Number(!!p.controla_stock && (p.stock ?? 0) <= 0);
+  const lista = (id: string) => (porRama.get(id) ?? []).sort((a, b) => agotado(a) - agotado(b) || a.nombre.localeCompare(b.nombre, "es"));
+  const orden = ordenarRubros(rubros);
+  return [...orden.filter((r) => !r.padre_id), { id: SIN_RUBRO, nombre: "Sin rubro" }].map(({ id, nombre }) => {
+    const directos = lista(id);
+    const subs = orden.filter((s) => s.padre_id === id).map((s) => ({ id: s.id, nombre: s.nombre, productos: lista(s.id) })).filter((s) => s.productos.length);
+    return { id, nombre, directos, subs, total: subs.reduce((n, s) => n + s.productos.length, directos.length) };
+  }).filter((r) => r.total);
+}
+
+// Lo que se abre al tocar un rubro: él y, si adentro sólo hay un subrubro, también ese.
+export const alAbrir = (r: RamaRubro<unknown>): string[] => (!r.directos.length && r.subs.length === 1 ? [r.id, r.subs[0].id] : [r.id]);
+
+// Unidades del carrito en cada rama (el rubro suma también las de sus subrubros).
+export function unidadesPorRama<T extends { id: string }>(arbol: RamaRubro<T>[], carrito: Record<string, number>): Record<string, number> {
+  const contar = (l: T[]) => l.reduce((n, p) => n + (carrito[p.id] ?? 0), 0);
+  const u: Record<string, number> = {};
+  for (const r of arbol) {
+    u[r.id] = contar(r.directos);
+    for (const s of r.subs) { u[s.id] = contar(s.productos); u[r.id] += u[s.id]; }
+  }
+  return u;
+}
