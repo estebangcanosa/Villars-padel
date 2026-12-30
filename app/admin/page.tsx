@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSocio } from "@/components/admin/Panel";
 import { rpc, type Pago, TurnoAdmin, ReservaAdmin, waCliente, mensajeConfirmacion } from "@/lib/admin";
 import CampoCupon from "@/components/admin/Cupon";
@@ -8,6 +8,7 @@ import { EstadoCobro, HojaCorregir, type ACorregir } from "@/components/admin/Co
 import HojaCobro from "@/components/admin/HojaCobro";
 import HojaConsumo from "@/components/admin/HojaConsumo";
 import HojaCuenta from "@/components/admin/HojaCuenta";
+import HojaMas, { type ItemMas } from "@/components/admin/HojaMas";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import { celularLindo, diaCorto, fechaCortaDeInstante, fechaDeInstante, fechaLarga, horaDeInstante, numeroDia, pesos, sumarDias, Turno } from "@/lib/formato";
 
@@ -21,6 +22,8 @@ export default function Agenda() {
   const [fecha, setFecha] = useState("");
   const [vista, setVista] = useState<"dia" | "semana">("dia");
   const [sena, setSena] = useState(0);
+  const [precioBase, setPrecioBase] = useState(0);
+  const [verMas, setVerMas] = useState(false); // "⋯" de arriba: bloquear, lluvia
   const [resaltar, setResaltar] = useState("");
 
   useEffect(() => {
@@ -28,7 +31,9 @@ export default function Agenda() {
     const q = new URLSearchParams(window.location.search);
     const fechaLink = /^\d{4}-\d{2}-\d{2}$/.test(q.get("fecha") ?? "") ? q.get("fecha")! : "";
     setResaltar(q.get("reserva") ?? "");
-    rpc<{ hoy: string; sena: number }>("info_publica").then((i) => { setHoy(i.hoy); setFecha(fechaLink || i.hoy); setSena(i.sena); });
+    rpc<{ hoy: string; sena: number; precio_base: number }>("info_publica").then((i) => {
+      setHoy(i.hoy); setSena(i.sena); setPrecioBase(i.precio_base); setFecha(fechaLink || i.hoy);
+    });
   }, []);
 
   if (!fecha) return <div className="esqueleto" style={{ height: 300 }} />;
@@ -36,31 +41,40 @@ export default function Agenda() {
 
   return (
     <>
-      <div className="cabecera-admin">
+      <div className="cabecera-admin compacta">
         <h1>Agenda</h1>
         <div className="segmentado" role="group" aria-label="Vista">
           <button aria-pressed={vista === "dia"} onClick={() => setVista("dia")}>Día</button>
           <button aria-pressed={vista === "semana"} onClick={() => setVista("semana")}>Semana</button>
         </div>
+        {vista === "dia" ? (
+          <button type="button" className="btn btn-chico btn-secundario btn-puntos" aria-label="Más acciones del día" aria-haspopup="dialog" onClick={() => setVerMas(true)}>⋯</button>
+        ) : null}
       </div>
-      <div className="navegar-fecha">
+      <div className="navegar-fecha agenda-fecha">
         <button className="btn-icono" aria-label="Anterior" onClick={() => setFecha(sumarDias(fecha, -paso))}>‹</button>
         <div className="actual">
           {vista === "dia" ? fechaLarga(fecha) : `${diaCorto(fecha)} ${numeroDia(fecha)} al ${diaCorto(sumarDias(fecha, 6))} ${numeroDia(sumarDias(fecha, 6))}`}
-          {fecha !== hoy ? (
-            <div><button className="link" style={{ fontSize: 13 }} onClick={() => setFecha(hoy)}>Volver a hoy</button></div>
-          ) : null}
         </div>
+        {fecha !== hoy ? <button className="link" aria-label="Volver a hoy" onClick={() => setFecha(hoy)}>Hoy</button> : null}
         <button className="btn-icono" aria-label="Siguiente" onClick={() => setFecha(sumarDias(fecha, paso))}>›</button>
       </div>
-      {vista === "dia" ? <VistaDia fecha={fecha} sena={sena} resaltar={resaltar} /> : <VistaSemana desde={fecha} onElegir={(f) => { setFecha(f); setVista("dia"); }} />}
+      {vista === "dia" ? <VistaDia fecha={fecha} hoy={hoy} sena={sena} precioBase={precioBase} resaltar={resaltar} verMas={verMas} onVerMas={setVerMas} /> : <VistaSemana desde={fecha} onElegir={(f) => { setFecha(f); setVista("dia"); }} />}
     </>
   );
 }
 
 /* ------------------------------ DÍA ------------------------------ */
 
-function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number; resaltar?: string }) {
+// Un horario de hoy que ya pasó y no tiene nada para hacer: va al grupo "Ya pasaron".
+// Con saldo, sin cerrar, "No vino" o "Venció sin pagar" queda siempre a la vista.
+const sinPendientes = (t: TurnoAdmin, corregibles: Historial[]) => new Date(t.fin).getTime() <= Date.now() && (t.reserva
+  ? t.reserva.tipo === "bloqueo" || (t.reserva.estado === "confirmada" && t.reserva.cuenta.saldo <= 0 && !t.reserva.cuenta.sin_cerrar)
+  : !corregibles.length);
+
+function VistaDia({ fecha, hoy, sena, precioBase, resaltar = "", verMas, onVerMas }: {
+  fecha: string; hoy: string; sena: number; precioBase: number; resaltar?: string; verMas: boolean; onVerMas: (ver: boolean) => void;
+}) {
   const [dia, setDia] = useState<Dia | null>(null);
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cargarEn, setCargarEn] = useState<TurnoAdmin | null>(null);
@@ -69,15 +83,63 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   const { esSocio } = useSocio();
   const [error, setError] = useState("");
 
+  const [bloqueando, setBloqueando] = useState(false); // modo "Bloquear turnos": los libres muestran una casilla
+  const [abierto, setAbierto] = useState(""); // inicio del único turno desplegado
+  const [agrupados, setAgrupados] = useState<Set<string>>(new Set()); // horarios dentro de "Ya pasaron"
+  const [verPasados, setVerPasados] = useState(false);
+  const [destacado, setDestacado] = useState(""); // turno al que se llegó con un chip o una notificación
+  const refAbierto = useRef(abierto);
+  refAbierto.current = abierto;
+  const refFecha = useRef(fecha);
+  refFecha.current = fecha;
+  const entrada = useRef(""); // día que ya se acomodó al entrar (abrir el que está en juego, ir a la notificación)
+  const refResaltar = useRef(resaltar);
+
+  // Reservas vencidas o marcadas "no vino" de un horario que ya pasó: se corrigen desde el mismo renglón.
+  const corregiblesDe = (d: Dia, t: TurnoAdmin) => t.reserva || t.estado !== "pasado" ? [] : d.historial.filter((h) =>
+    new Date(h.inicio).getTime() === new Date(t.inicio).getTime()
+    && (h.estado === "ausente" || (h.estado === "vencida" && h.tipo !== "partido")));
+
+  const irA = useCallback((id: string) => {
+    setDestacado(id);
+    setTimeout(() => setDestacado((d) => (d === id ? "" : d)), 2500);
+    // Después de que se despliegue el turno.
+    setTimeout(() => document.getElementById(`reserva-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  }, []);
+
   const cargar = useCallback(async () => {
-    try { setDia(await rpc<Dia>("admin_dia", { p_fecha: fecha })); setError(""); }
-    catch (e) { setError((e as Error).message); }
-  }, [fecha]);
+    let d: Dia;
+    try { d = await rpc<Dia>("admin_dia", { p_fecha: fecha }); }
+    catch (e) { if (refFecha.current === fecha) setError((e as Error).message); return; }
+    if (refFecha.current !== fecha) return; // llegó tarde: ya se está mirando otro día
+    setDia(d); setError("");
+    const alEntrar = entrada.current !== fecha;
+    // Al grupo se entra al abrir el día o estando arriba de todo: si no, la lista se correría bajo el dedo.
+    if (fecha === hoy && (alEntrar || window.scrollY < 8)) {
+      setAgrupados(new Set(d.turnos.filter((t) => t.inicio !== refAbierto.current && sinPendientes(t, corregiblesDe(d, t))).map((t) => t.inicio)));
+    }
+    if (!alEntrar) return;
+    entrada.current = fecha;
+    const id = refResaltar.current;
+    const buscado = id ? d.turnos.find((t) => t.reserva?.id === id || corregiblesDe(d, t).some((h) => h.id === id)) : undefined;
+    const enHistorial = !!id && d.historial.some((h) => h.id === id);
+    if (buscado || enHistorial) {
+      refResaltar.current = "";
+      if (buscado) { setAbierto(buscado.inicio); setVerPasados(true); }
+      irA(id);
+      return;
+    }
+    const enJuego = fecha === hoy ? d.turnos.find((t) => t.reserva?.estado === "confirmada" && t.reserva.tipo !== "bloqueo"
+      && new Date(t.inicio).getTime() <= Date.now() && Date.now() < new Date(t.fin).getTime()) : undefined;
+    if (enJuego) setAbierto(enJuego.inicio);
+  }, [fecha, hoy, irA]);
 
   useEffect(() => {
-    setDia(null); setElegidos([]);
+    setDia(null); setError(""); setElegidos([]); setBloqueando(false); setAbierto(""); setAgrupados(new Set()); setVerPasados(false);
+    entrada.current = "";
     cargar();
-    const t = setInterval(cargar, 30_000);
+    // Con una hoja abierta no se recarga: se podría cerrar o cambiar mientras se está cobrando.
+    const t = setInterval(() => { if (!document.querySelector(".fondo-modal")) cargar(); }, 30_000);
     return () => clearInterval(t);
   }, [cargar]);
 
@@ -92,16 +154,11 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   const [lluvia, setLluvia] = useState(false);
   const bloquear = (inicios: string[]) => setABloquear(inicios);
 
-  // Si vino desde una notificación, ir hasta la reserva.
-  const [yaDesplazado, setYaDesplazado] = useState(false);
-  const [destacado, setDestacado] = useState(""); // turno al que se llegó tocando un chip del resumen
-  useEffect(() => {
-    if (!resaltar || !dia || yaDesplazado) return;
-    const el = document.getElementById(`reserva-${resaltar}`);
-    if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); setYaDesplazado(true); }
-  }, [dia, resaltar, yaDesplazado]);
+  // Si falla una recarga queda a la vista lo último que se cargó, y se avisa una sola vez.
+  const hayDia = !!dia;
+  useEffect(() => { if (error && hayDia) avisar(`No se pudo actualizar la agenda. ${error}`, "error"); }, [error, hayDia]);
 
-  if (error) return <div className="vacio">{error}</div>;
+  if (error && !dia) return <div className="vacio">{error}</div>;
   if (!dia) return <div className="esqueleto" style={{ height: 400 }} />;
 
   // De cualquier día: se puede estar mirando mañana y quedar una cancha de ayer sin cerrar.
@@ -117,12 +174,18 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
       {cuentaDe ? <HojaCuenta reservaId={cuentaDe} onCerrar={() => { setCuentaDe(""); cargar(); }} /> : null}
     </>
   );
+  const menuDia = (titulo: string, items: ItemMas[]) => verMas ? (
+    <HojaMas titulo={titulo} onCerrar={() => onVerMas(false)} grupos={[{ titulo: "Turnos del día", items }]}>
+      {!items.length ? <p className="ayuda">No quedan turnos para bloquear ni suspender este día.</p> : null}
+    </HojaMas>
+  ) : null;
   if (!dia.turnos.length) {
     return (
       <>
         {chipSinCerrar ? <div className="resumen-dia">{chipSinCerrar}</div> : null}
         <div className="vacio">Este día la cancha está cerrada (ver Precios y horarios).</div>
         {hojasSinCerrar}
+        {menuDia(fechaLarga(fecha), [])}
       </>
     );
   }
@@ -131,17 +194,12 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
     if (await confirmar({ titulo: `¿Deshacer "no vino" de ${h.nombre}?`, texto: "La reserva vuelve a quedar confirmada.", si: "Deshacer \"no vino\"", no: "Dejar como está" }))
       hacer(() => rpc("admin_deshacer_ausente", { p_id: h.id }));
   }
-  // Reservas vencidas o marcadas "no vino" de un horario que ya pasó: se corrigen desde la misma tarjeta.
-  const corregibles = (t: TurnoAdmin) => t.reserva || t.estado !== "pasado" ? [] : dia.historial.filter((h) =>
-    new Date(h.inicio).getTime() === new Date(t.inicio).getTime()
-    && (h.estado === "ausente" || (h.estado === "vencida" && h.tipo !== "partido")));
   // Quién tiene hoy el horario de una reserva vencida o ausente (otra reserva o un bloqueo): si está ocupado, no se puede recuperar.
   const ocupadoPor = (h: Historial) => dia.turnos.find((t) => t.reserva && t.reserva.id !== h.id
     && new Date(t.inicio).getTime() <= new Date(h.inicio).getTime() && new Date(h.inicio).getTime() < new Date(t.fin).getTime())?.reserva ?? null;
   const tardeYaPaso = !!confirmarTarde && new Date(confirmarTarde.inicio).getTime() <= Date.now();
 
   const libres = dia.turnos.filter((t) => t.estado === "libre");
-  const pendientes = dia.turnos.filter((t) => t.reserva?.estado === "pendiente").length;
 
   // Resumen del día en chips: tocar uno lleva al turno correspondiente.
   const reservas = dia.turnos.map((t) => t.reserva).filter((r): r is ReservaAdmin => !!r && r.tipo !== "bloqueo");
@@ -149,11 +207,19 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   const conSaldo = reservas.filter((r) => r.estado === "confirmada" && r.cuenta.saldo > 0); // turno + consumos
   const faltaCobrar = conSaldo.reduce((a, r) => a + r.cuenta.saldo, 0);
   const proximo = reservas.find((r) => new Date(r.inicio).getTime() > Date.now());
-  const irA = (id: string) => {
-    document.getElementById(`reserva-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    setDestacado(id);
-    setTimeout(() => setDestacado((d) => (d === id ? "" : d)), 2500);
+  // Los chips despliegan el turno al que llevan.
+  const abrir = (r: ReservaAdmin) => {
+    const t = dia.turnos.find((x) => x.reserva?.id === r.id);
+    if (t) setAbierto(t.inicio);
+    irA(r.id);
   };
+  const alternar = (t: TurnoAdmin) => setAbierto((a) => (a === t.inicio ? "" : t.inicio));
+
+  // "Ya pasaron": un turno sale solo del grupo si aparece algo pendiente (salvo que esté desplegado).
+  const enGrupo = (t: TurnoAdmin) => agrupados.has(t.inicio) && (t.inicio === abierto || sinPendientes(t, corregiblesDe(dia, t)));
+  const pasados = dia.turnos.filter(enGrupo);
+  // Una sola lista con claves propias: aunque un turno cambie de lugar no se vuelve a montar (no pierde su hoja).
+  const lista = [...(verPasados ? pasados : []), ...dia.turnos.filter((t) => !enGrupo(t))];
 
   return (
     <>
@@ -161,63 +227,59 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
         <div className="resumen-dia" role="group" aria-label="Resumen del día">
           {chipSinCerrar}
           {esperanSena.length ? (
-            <button type="button" className="chip-resumen alerta" onClick={() => irA(esperanSena[0].id)}>
+            <button type="button" className="chip-resumen alerta" onClick={() => abrir(esperanSena[0])}>
               <b>{esperanSena.length}</b> {esperanSena.length === 1 ? "espera seña" : "esperan seña"}
             </button>
           ) : null}
           {faltaCobrar ? (
-            <button type="button" className="chip-resumen debe" onClick={() => irA(conSaldo[0].id)}>
+            <button type="button" className="chip-resumen debe" onClick={() => abrir(conSaldo[0])}>
               Falta cobrar <b>{pesos(faltaCobrar)}</b>
             </button>
           ) : null}
           {proximo ? (
-            <button type="button" className="chip-resumen" onClick={() => irA(proximo.id)}>
+            <button type="button" className="chip-resumen" onClick={() => abrir(proximo)}>
               Próximo turno <b>{horaDeInstante(proximo.inicio)}</b>
             </button>
           ) : null}
         </div>
       ) : null}
-      <div className="leyenda" style={{ justifyContent: "space-between" }}>
-        <span>
-          {libres.length} libres{libres.length ? " · tildá para bloquear" : ""}
-          {pendientes ? <> · <span style={{ color: "var(--alerta)" }}>{pendientes} esperando pago</span></> : null}
-        </span>
-        <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {dia.turnos.some((t) => t.reserva || t.estado === "libre") ? (
-            <button className="btn btn-chico btn-secundario" onClick={() => setLluvia(true)}>🌧️ Lluvia</button>
-          ) : null}
-          {libres.length ? (
-            <button className="btn btn-chico btn-secundario" onClick={() => bloquear(libres.map((t) => t.inicio))}>
-              Bloquear todo el día
-            </button>
-          ) : null}
-        </span>
-      </div>
+      {bloqueando ? <p className="ayuda" style={{ margin: "0 0 8px" }}>Tocá los turnos libres que querés bloquear.</p> : null}
 
-      <div style={{ display: "grid", gap: 10 }}>
-        {dia.turnos.map((t) => (
+      <div className="lista-turnos">
+        {pasados.length ? (
+          <button type="button" className="turno-admin turno-renglon ya-pasaron" aria-expanded={verPasados}
+            onClick={() => { if (verPasados && pasados.some((t) => t.inicio === abierto)) setAbierto(""); setVerPasados(!verPasados); }}>
+            <span className="turno-quien">Ya pasaron ({pasados.length})</span>
+            <span className="flecha" aria-hidden="true">›</span>
+          </button>
+        ) : null}
+        {lista.map((t) => (
           <TarjetaTurno
             key={t.inicio}
             t={t}
+            precioBase={precioBase}
+            abierto={abierto === t.inicio}
+            onAlternar={() => alternar(t)}
+            bloqueando={bloqueando}
             elegido={elegidos.includes(t.inicio)}
             onElegir={() => setElegidos((e) => (e.includes(t.inicio) ? e.filter((x) => x !== t.inicio) : [...e, t.inicio]))}
             onCargar={() => setCargarEn(t)}
-            corregibles={corregibles(t)}
+            corregibles={corregiblesDe(dia, t)}
             onCorregir={(h) => (h.estado === "ausente" ? deshacerAusente(h) : setConfirmarTarde(h))}
             hacer={hacer}
-            resaltada={(!!resaltar && t.reserva?.id === resaltar) || (!!destacado && t.reserva?.id === destacado)}
+            resaltada={!!destacado && t.reserva?.id === destacado}
           />
         ))}
       </div>
 
       {dia.historial.length ? (
-        <details style={{ marginTop: 20 }} open={!!resaltar && dia.historial.some((h) => h.id === resaltar)}>
-          <summary className="mini" style={{ cursor: "pointer" }}>Canceladas, vencidas y ausentes de este día ({dia.historial.length})</summary>
+        <details style={{ marginTop: 8 }} open={!!resaltar && dia.historial.some((h) => h.id === resaltar)}>
+          <summary className="mini" style={{ cursor: "pointer", padding: "13px 0" }}>Canceladas, vencidas y ausentes de este día ({dia.historial.length})</summary>
           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
             {dia.historial.map((h) => {
               const otra = h.estado === "vencida" || h.estado === "ausente" ? ocupadoPor(h) : null;
               return (
-              <div key={h.id} id={`reserva-${h.id}`} className={`caja ${h.id === resaltar ? "resaltada" : ""}`} style={{ padding: 12 }}>
+              <div key={h.id} id={`reserva-${h.id}`} className={`caja ${h.id === destacado ? "resaltada" : ""}`} style={{ padding: 12 }}>
                 <span className={`insignia ${h.estado === "ausente" ? "debe" : ""}`}>
                   {h.estado === "vencida" ? "Venció sin pagar" : h.estado === "ausente" ? "No vino" : "Cancelada"}
                 </span>
@@ -249,15 +311,24 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
         </details>
       ) : null}
 
-      {elegidos.length ? (
+      {bloqueando ? (
         <div className="barra-accion">
-          <span>{elegidos.length} {elegidos.length === 1 ? "turno elegido" : "turnos elegidos"}</span>
-          <span style={{ display: "flex", gap: 8 }}>
-            <button className="btn btn-chico btn-secundario" onClick={() => setElegidos([])}>Soltar</button>
-            <button className="btn btn-chico" onClick={() => bloquear(elegidos)}>Bloquear</button>
+          <span>{elegidos.length} {elegidos.length === 1 ? "elegido" : "elegidos"}</span>
+          <span style={{ display: "flex", gap: 6 }}>
+            {elegidos.length ? <button className="btn btn-chico btn-secundario" onClick={() => setElegidos([])}>Soltar</button> : null}
+            <button className="btn btn-chico btn-secundario" onClick={() => { setBloqueando(false); setElegidos([]); }}>Listo</button>
+            <button className="btn btn-chico" disabled={!elegidos.length} onClick={() => bloquear(elegidos)}>Bloquear</button>
           </span>
         </div>
       ) : null}
+
+      {menuDia(fechaLarga(fecha), [
+        ...(libres.length ? [
+          { texto: "Bloquear turnos", ayuda: `Elegís cuáles · ${libres.length} ${libres.length === 1 ? "libre" : "libres"}`, accion: () => { setBloqueando(true); setAbierto(""); } },
+          { texto: "Bloquear todo el día", ayuda: "Todos los que quedan libres", accion: () => bloquear(libres.map((t) => t.inicio)) },
+        ] : []),
+        ...(dia.turnos.some((t) => t.reserva || t.estado === "libre") ? [{ texto: "🌧️ Lluvia", ayuda: "Suspender los turnos y devolver lo cobrado", accion: () => setLluvia(true) }] : []),
+      ])}
 
       {confirmarTarde ? (
         <HojaCobro
@@ -277,7 +348,7 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
 
       {aBloquear ? (
         <HojaBloquear inicios={aBloquear} onCerrar={() => setABloquear(null)}
-          onListo={() => { setABloquear(null); setElegidos([]); cargar(); }} />
+          onListo={() => { setABloquear(null); setElegidos([]); setBloqueando(false); cargar(); }} />
       ) : null}
       {lluvia ? <HojaLluvia fecha={fecha} turnos={dia.turnos} onCerrar={() => setLluvia(false)} onListo={() => { setLluvia(false); cargar(); }} /> : null}
 
@@ -303,64 +374,98 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   );
 }
 
-function TarjetaTurno({ t, elegido, onElegir, onCargar, corregibles, onCorregir, hacer, resaltada = false }: {
-  t: TurnoAdmin; elegido: boolean; onElegir: () => void; onCargar: () => void;
+const minutosPara = (iso: string | null) => (iso ? Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 60000)) : 0);
+
+// El único estado que se ve con el turno cerrado: el más urgente.
+function estadoTurno(r: ReservaAdmin): { texto: string; clase: string } {
+  const { saldo, estado, sin_cerrar } = r.cuenta;
+  if (r.estado === "pendiente") {
+    return r.tipo === "partido" ? { texto: "Busca jugadores", clase: "alerta" }
+      : { texto: `Esperando seña\u00a0· ${minutosPara(r.vence_at)}\u00a0min`, clase: "alerta" };
+  }
+  if (saldo > 0 && estado !== "cerrada") {
+    // Todavía no se jugó y no pagó nada: no es una deuda.
+    const sinPagos = new Date(r.inicio).getTime() > Date.now() && r.cobrado <= 0 && r.cuenta.consumos <= 0;
+    return sinPagos ? { texto: `A cobrar ${pesos(saldo)}`, clase: "" } : { texto: `Debe ${pesos(saldo)}`, clase: "debe" };
+  }
+  if (sin_cerrar) return { texto: "Sin cerrar", clase: "alerta" };
+  if (estado === "cerrada") return saldo > 0 ? { texto: "Cerrada con deuda", clase: "debe" } : { texto: "Cerrada ✓", clase: "ok" };
+  return { texto: r.precio === 0 ? "Gratis" : "Pagado", clase: "ok" };
+}
+
+// Un horario de la agenda en un renglón. Los reservados y bloqueados se despliegan al tocarlos (uno por vez).
+function TarjetaTurno({ t, precioBase, abierto, onAlternar, bloqueando, elegido, onElegir, onCargar, corregibles, onCorregir, hacer, resaltada }: {
+  t: TurnoAdmin; precioBase: number; abierto: boolean; onAlternar: () => void;
+  bloqueando: boolean; elegido: boolean; onElegir: () => void; onCargar: () => void;
   corregibles: Historial[]; onCorregir: (h: Historial) => void; hacer: (fn: () => Promise<unknown>) => void;
-  resaltada?: boolean;
+  resaltada: boolean;
 }) {
   const r = t.reserva;
   const clase = r ? (r.tipo === "bloqueo" ? "bloqueo" : r.estado === "pendiente" ? "pendiente" : r.tipo) : t.estado;
 
-  if (!r && t.estado === "libre") {
-    return (
-      <div className={`turno-admin libre ${elegido ? "elegido" : ""}`} style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <label style={{ display: "flex", alignItems: "center", gap: 10, flex: 1, cursor: "pointer" }}>
-          <input type="checkbox" checked={elegido} onChange={onElegir} aria-label={`Elegir ${t.hora} para bloquear`} style={{ width: 20, height: 20, accentColor: "#B4F80A" }} />
-          <span>
-            <span className="hora">{t.hora}</span>
-            <span className="mini" style={{ display: "block" }}>Libre · {pesos(t.precio)}</span>
-          </span>
+  if (!r && !corregibles.length) {
+    const libre = t.estado === "libre";
+    const cuerpo = (
+      <>
+        <span className="hora">{t.hora}</span>
+        <span className="turno-quien">
+          {libre ? "Libre" : "Libre (ya pasó)"}
+          {libre && t.precio !== precioBase ? <small>{pesos(t.precio)}</small> : null}
+        </span>
+      </>
+    );
+    if (libre && bloqueando) {
+      return (
+        <label className={`turno-admin turno-renglon libre ${elegido ? "elegido" : ""}`}>
+          {cuerpo}
+          <input type="checkbox" checked={elegido} onChange={onElegir} aria-label={`Elegir ${t.hora} para bloquear`} />
         </label>
-        <button className="btn btn-chico btn-azul" onClick={onCargar}>+ Reserva</button>
+      );
+    }
+    return (
+      <div className={`turno-admin turno-renglon ${clase}`}>
+        {cuerpo}
+        {libre ? <button className="btn btn-chico btn-azul" aria-label={`Reservar a las ${t.hora}`} onClick={onCargar}>+ Reserva</button>
+          : <button className="btn btn-chico btn-secundario" aria-label={`Cargar turno alquilado de las ${t.hora}`} onClick={onCargar}>+ Turno alquilado</button>}
       </div>
     );
   }
 
+  const bloqueo = r?.tipo === "bloqueo";
+  const h = corregibles[0];
+  const nombre = bloqueo ? r.nombre || "Bloqueado" : r ? r.nombre : h.nombre;
+  const etiqueta = bloqueo ? (r.nombre ? "Bloqueado" : "") : r?.tipo === "fijo" ? "Fijo" : r?.tipo === "partido" && !/^partido/i.test(r.nombre) ? "Partido" : "";
+  const estado = bloqueo ? null : r ? estadoTurno(r)
+    : h.estado === "ausente" ? { texto: "No vino", clase: "debe" } : { texto: "Venció sin pagar", clase: "alerta" };
+  const idDetalle = `detalle-${t.hora.replace(":", "")}`;
   return (
     <div id={r ? `reserva-${r.id}` : undefined} className={`turno-admin ${clase} ${resaltada ? "resaltada" : ""}`}>
-      <div className="turno-admin-cabeza">
-        <span className="hora">{t.hora} <span className="mini" style={{ fontStyle: "normal", fontFamily: "var(--cuerpo)", fontWeight: 500 }}>a {t.hora_fin}</span></span>
-        <span className="mini">{pesos(r?.tipo === "bloqueo" ? t.precio : r?.precio ?? t.precio)}</span>
-      </div>
-
-      {!r && t.estado === "pasado" ? (
-        <>
-          <div className="detalle mini">{corregibles.length ? "Figura como no jugado (ya pasó)" : "Libre (ya pasó)"}</div>
-          {corregibles.map((h) => (
-            <div key={h.id} className="detalle">
-              <span className={`insignia ${h.estado === "ausente" ? "debe" : ""}`}>{h.estado === "ausente" ? "No vino" : "Venció sin pagar"}</span>
-              <b>{h.nombre}</b>
-              <div className="acciones">
-                <button className="btn btn-chico" onClick={() => onCorregir(h)}>{h.estado === "ausente" ? "Sí vino" : "Se jugó"}</button>
-              </div>
-            </div>
-          ))}
-          <div className="acciones">
-            <button className="btn btn-chico btn-secundario" onClick={onCargar}>+ Cargar turno alquilado</button>
-          </div>
-        </>
+      <button type="button" className="turno-renglon" aria-expanded={abierto} aria-controls={abierto ? idDetalle : undefined} onClick={onAlternar}>
+        <span className="hora">{t.hora}</span>
+        <span className="turno-quien"><b>{nombre}</b>{etiqueta ? <small>{etiqueta}</small> : null}</span>
+        {estado ? <span className={`turno-estado ${estado.clase}`}>{estado.texto}</span> : null}
+        <span className="flecha" aria-hidden="true">›</span>
+      </button>
+      {abierto ? (
+        <div className="turno-detalle" id={idDetalle}>
+          {bloqueo ? (
+            <>
+              <div className="mini">Hasta las {t.hora_fin}</div>
+              <div className="acciones"><button className="btn btn-chico btn-secundario" onClick={() => hacer(() => rpc("admin_cancelar", { p_id: r.id }))}>Desbloquear</button></div>
+            </>
+          ) : r ? <DetalleReserva r={r} horaFin={t.hora_fin} hacer={hacer} /> : (
+            <>
+              {corregibles.map((x, i) => (
+                <div key={x.id} className="corregible">
+                  <span className="mini">{i ? <b>{x.nombre} · {x.estado === "ausente" ? "No vino" : "Venció sin pagar"}</b> : "Figura como no jugado."}{x.celular ? ` ${celularLindo(x.celular)}` : ""}</span>
+                  <button className="btn btn-chico" onClick={() => onCorregir(x)}>{x.estado === "ausente" ? "Sí vino" : "Se jugó"}</button>
+                </div>
+              ))}
+              <div className="acciones"><button className="btn btn-chico btn-secundario" onClick={onCargar}>+ Cargar turno alquilado</button></div>
+            </>
+          )}
+        </div>
       ) : null}
-
-      {r?.tipo === "bloqueo" ? (
-        <>
-          <div className="detalle"><span className="insignia">Bloqueado</span>{r.nombre}</div>
-          <div className="acciones">
-            <button className="btn btn-chico btn-secundario" onClick={() => hacer(() => rpc("admin_cancelar", { p_id: r.id }))}>Desbloquear</button>
-          </div>
-        </>
-      ) : null}
-
-      {r && r.tipo !== "bloqueo" ? <DetalleReserva r={r} hacer={hacer} /> : null}
     </div>
   );
 }
@@ -390,7 +495,7 @@ function HojaSinCerrar({ lista, onElegir, onCerrar }: { lista: SinCerrar[]; onEl
 
 const METODOS: Record<string, string> = { efectivo: "Efectivo", transferencia: "Transferencia", otro: "Otro", sena_fijo: "Seña del fijo" };
 
-function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promise<unknown>) => void }) {
+function DetalleReserva({ r, horaFin, hacer }: { r: ReservaAdmin; horaFin: string; hacer: (fn: () => Promise<unknown>) => void }) {
   const { esSocio } = useSocio();
   const [hoja, setHoja] = useState<"confirmar" | "cobrar" | "sena" | "devolver" | null>(null);
   const [cancelando, setCancelando] = useState(false);
@@ -413,7 +518,7 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
   const falta = Math.max(0, r.precio - r.cobrado);
   const sobra = Math.max(0, r.cobrado - r.precio); // pagó de más (ej. se aplicó un cupón después de cobrar)
   const gratis = r.precio === 0;
-  const venceEn = r.vence_at ? Math.max(0, Math.round((new Date(r.vence_at).getTime() - Date.now()) / 60000)) : 0;
+  const venceEn = minutosPara(r.vence_at);
 
   async function cambiarPrecio() {
     const n = await pedirMonto({
@@ -453,66 +558,36 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
 
   return (
     <>
-      <div className="detalle">
-        {r.estado === "pendiente" && r.tipo !== "partido" ? <span className="insignia pendiente">Esperando seña</span> : null}
-        {r.tipo === "partido" ? (
-          <span className={`insignia ${r.estado === "pendiente" ? "pendiente" : "partido"}`}>
-            {r.estado === "pendiente" ? "Partido · buscando jugadores" : "Partido"}
-          </span>
-        ) : null}
-        {r.estado === "confirmada" && r.tipo === "fijo" ? <span className="insignia fijo">Fijo</span> : null}
-        {r.estado === "confirmada" && r.tipo === "cliente" ? <span className="insignia cliente">Confirmada</span> : null}
-        {gratis ? <span className="insignia ok">Gratis</span> : null}
-        {r.cupon ? <span className="insignia ok" title={`Descuento de ${pesos(r.descuento)}`}>Cupón {r.cupon} −{pesos(r.descuento)}</span> : null}
-        <b>{r.nombre}</b>
-        {r.celular ? <> · {wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(r.celular)}</a> : celularLindo(r.celular)}</> : null}
+      <div className="turno-datos">
+        {r.celular ? <><span>{wa ? <a href={wa} target="_blank" rel="noopener">{celularLindo(r.celular)}</a> : celularLindo(r.celular)}</span> · </> : null}
+        <span>hasta las {horaFin}</span>
+        {r.cupon ? <> · <span>Cupón {r.cupon} −{pesos(r.descuento)}</span></> : null}
       </div>
-      {r.nota ? <div className="mini" style={{ marginTop: 2 }}>📝 {r.nota}</div> : null}
-      {r.tipo === "fijo" && r.sena_fijo_acordada ? (
-        <div className="mini" style={{ marginTop: 4 }}>
-          {(r.sena_fijo ?? 0) > 0
-            ? <><span className="insignia ok">Seña en garantía {pesos(r.sena_fijo ?? 0)}</span>no se descuenta: hoy abona el turno completo.</>
-            : <><span className="insignia debe">Seña pendiente {pesos(r.sena_fijo_acordada)}</span>
-                <button className="link" style={{ fontSize: 13 }} onClick={() => setHoja("sena")}>Registrar seña</button></>}
-          {senas.length ? (
-            <button className="link" style={{ marginLeft: 8, fontSize: 13 }} aria-expanded={verSenas} onClick={() => setVerSenas(!verSenas)}>
-              {verSenas ? "Ocultar señas" : `Ver señas cobradas (${senas.length})`}
-            </button>
-          ) : null}
+      {r.nota ? <div className="turno-datos">📝 {r.nota}</div> : null}
+      <div className="turno-datos">
+        {r.estado === "pendiente"
+          ? r.tipo === "partido"
+            ? `Turno ${pesos(r.precio)} · si no se completa se libera en ${venceEn >= 120 ? Math.round(venceEn / 60) + " h" : venceEn + " min"}`
+            : `Seña ${pesos(r.sena)} · turno ${pesos(r.precio)}`
+          : `${gratis ? "Turno gratis" : `Cobrado ${pesos(r.cobrado)} de ${pesos(r.precio)}`}${consumos ? ` · Consumos ${pesos(consumos)}` : ""}`}
+      </div>
+      {r.tipo === "partido" ? <a className="link link-renglon" href={`/admin/partidos?fecha=${fechaDeInstante(r.inicio)}`}>Ver jugadores</a> : null}
+      {r.tipo === "fijo" && r.sena_fijo_acordada && !((r.sena_fijo ?? 0) > 0) ? (
+        <div className="turno-datos con-boton">
+          <span className="insignia debe">Seña pendiente {pesos(r.sena_fijo_acordada)}</span>
+          <button className="link link-renglon" onClick={() => setHoja("sena")}>Registrar seña</button>
         </div>
       ) : null}
       {verSenas && senas.length ? (
         <div className="lista-pagos">
+          <div className="lista-pagos-titulo"><b>Señas cobradas</b><button className="link link-renglon" onClick={() => setVerSenas(false)}>Ocultar</button></div>
           {senas.map((p) => <FilaCobro key={p.id} p={p} onCorregir={() => corregir("sena_fijo", p)} />)}
-        </div>
-      ) : null}
-
-      {r.estado === "confirmada" && (!gratis || saldo > 0 || cerrada) ? (
-        <div className="mini" style={{ marginTop: 6 }}>
-          {saldo > 0 ? (
-            <>
-              <button type="button" className="saldo-turno" onClick={() => setVerCuenta(true)} aria-haspopup="dialog">Saldo <b>{pesos(saldo)}</b> ›</button>
-              <span style={{ display: "block", marginTop: 4 }}>
-                {gratis ? "Turno gratis" : `Cobrado ${pesos(r.cobrado)} de ${pesos(r.precio)}`}{consumos ? ` · Consumos sin cobrar ${pesos(consumos)}` : ""}
-              </span>
-            </>
-          ) : gratis ? null : <><span className="insignia ok">Pagado</span>{pesos(r.cobrado)}</>}
-          {cerrada ? <span className={`insignia ${saldo ? "debe" : "ok"}`} style={{ marginLeft: saldo || gratis ? 0 : 8 }}>{saldo ? "Cerrada con deuda" : "✓ Cancha cerrada"}</span> : null}
-          {verPagos && r.pagos?.length ? (
-            <button className="link" style={{ marginLeft: 8, fontSize: 13 }} onClick={() => setVerPagos(false)}>Ocultar cobros</button>
-          ) : null}
-        </div>
-      ) : null}
-      {r.estado === "pendiente" && r.tipo !== "partido" ? <div className="mini" style={{ marginTop: 4 }}>Seña {pesos(r.sena)} · turno {pesos(r.precio)}</div> : null}
-      {r.tipo === "partido" ? (
-        <div className="mini" style={{ marginTop: 4 }}>
-          {r.estado === "pendiente" ? `Si no se completa se libera en ${venceEn >= 120 ? Math.round(venceEn / 60) + " h" : venceEn + " min"} · ` : ""}
-          <a href={`/admin/partidos?fecha=${fechaDeInstante(r.inicio)}`} style={{ color: "var(--lima)" }}>Ver jugadores</a>
         </div>
       ) : null}
 
       {verPagos && r.pagos?.length ? (
         <div className="lista-pagos">
+          <div className="lista-pagos-titulo"><b>Cobros</b><button className="link link-renglon" onClick={() => setVerPagos(false)}>Ocultar</button></div>
           {r.pagos.map((p) => (
             <FilaCobro key={p.id} p={p} onCorregir={() => corregir("turno", p)}>
               {esSocio ? (
@@ -543,12 +618,9 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
         const conBoton = admiteConsumos && (!termino || sinCerrar);
         return (
           <div className="acciones acciones-turno">
-            {principal ? <button className={`btn principal ${conBoton ? "sola" : ""}`} onClick={principal.accion}>{principal.texto}</button> : null}
+            {principal ? <button className="btn principal" onClick={principal.accion}>{principal.texto}</button> : null}
             {conBoton ? <button className="btn btn-secundario btn-consumo" onClick={() => setConConsumo(true)} aria-haspopup="dialog">+ Consumo</button> : null}
             <button className="btn btn-secundario btn-mas" onClick={() => setVerMas(true)} aria-haspopup="dialog">⋯ Más</button>
-            {r.estado === "pendiente" && r.tipo !== "partido" ? (
-              <span className="libera" role="timer">⏱ Se libera en {venceEn} min si no se confirma</span>
-            ) : null}
           </div>
         );
       })()}
@@ -563,6 +635,9 @@ function DetalleReserva({ r, hacer }: { r: ReservaAdmin; hacer: (fn: () => Promi
               r.estado === "confirmada" && falta > 0 && empezo ? { texto: "Registrar cobro del turno", accion: () => setHoja("cobrar") } : null,
               admiteConsumos ? { texto: "+ Consumo", accion: () => setConConsumo(true) } : null,
               r.pagos?.length ? { texto: verPagos ? "Ocultar cobros" : `Ver cobros (${r.pagos.length})`, accion: () => setVerPagos(!verPagos) } : null,
+              r.tipo === "fijo" && r.sena_fijo_acordada && (r.sena_fijo ?? 0) > 0
+                ? { texto: `Seña en garantía ${pesos(r.sena_fijo ?? 0)}`, ayuda: "Ya está cobrada. No se descuenta: abona el turno completo." } : null,
+              r.tipo === "fijo" && senas.length ? { texto: verSenas ? "Ocultar señas cobradas" : `Ver señas cobradas (${senas.length})`, accion: () => setVerSenas(!verSenas) } : null,
               esSocio && sobra > 0 ? { texto: `Devolver ${pesos(sobra)}`, accion: () => setHoja("devolver") } : null,
             ] },
             { titulo: "Turno", items: [
@@ -668,44 +743,6 @@ function FilaCobro({ p, onCorregir, children }: { p: Pago; onCorregir: () => voi
         {p.puede_corregir ? <button className="link" style={{ fontSize: 13 }} onClick={onCorregir}>Corregir</button> : null}
         {children}
       </span>
-    </div>
-  );
-}
-
-// Hoja "⋯ Más" de una tarjeta de turno: acciones agrupadas y, al final, la de cancelar.
-type ItemMas = { texto: string; accion?: () => void; href?: string };
-function HojaMas({ titulo, grupos, peligro, onCerrar }: {
-  titulo: string; grupos: { titulo: string; items: (ItemMas | null)[] }[]; peligro: ItemMas; onCerrar: () => void;
-}) {
-  useEffect(() => {
-    const f = (e: KeyboardEvent) => { if (e.key === "Escape") onCerrar(); };
-    window.addEventListener("keydown", f);
-    return () => window.removeEventListener("keydown", f);
-  }, [onCerrar]);
-  const elegir = (i: ItemMas) => { onCerrar(); i.accion?.(); };
-  return (
-    <div className="fondo-modal" onClick={onCerrar}>
-      <div className="hoja" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="titulo-mas">
-        <div className="hoja-cabeza">
-          <h2 id="titulo-mas" style={{ fontSize: 22 }}>{titulo}</h2>
-          <button type="button" className="cerrar" onClick={onCerrar} aria-label="Cerrar">×</button>
-        </div>
-        {grupos.map((g) => {
-          const items = g.items.filter((i): i is ItemMas => !!i);
-          if (!items.length) return null;
-          return (
-            <section key={g.titulo} className="menu-grupo" aria-label={g.titulo}>
-              <h3>{g.titulo}</h3>
-              {items.map((i) => i.href
-                ? <a key={i.texto} className="menu-item" href={i.href} target="_blank" rel="noopener" onClick={onCerrar}>{i.texto}<span aria-hidden="true">›</span></a>
-                : <button key={i.texto} type="button" className="menu-item" onClick={() => elegir(i)}>{i.texto}<span aria-hidden="true">›</span></button>)}
-            </section>
-          );
-        })}
-        <div className="menu-grupo menu-peligro">
-          <button type="button" className="menu-item" onClick={() => elegir(peligro)}>{peligro.texto}</button>
-        </div>
-      </div>
     </div>
   );
 }

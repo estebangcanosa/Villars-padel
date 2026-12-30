@@ -1,6 +1,6 @@
 "use client";
 
-// Elegir productos: buscador, rubros, grilla con − y +, y escáner. Lo usan Ventas → Vender y "+ Consumo" de un turno.
+// Elegir productos: buscador, rubros, lista de un renglón por producto con − y +, y escáner. Lo usan Ventas → Vender y "+ Consumo" de un turno.
 
 import { useMemo, useRef, useState } from "react";
 import { avisar } from "@/components/Dialogos";
@@ -15,6 +15,26 @@ export type FiltroProductos = Required<Filtro> & { texto: string };
 export const SIN_FILTRO: FiltroProductos = { texto: "", rubro: null, subrubro: null };
 
 const SIN_MOTIVO = () => "";
+
+// Sólo se avisa el stock cuando está en el mínimo o por debajo.
+const quedanPocos = (p: Producto) => p.controla_stock && p.stock > 0 && p.stock <= p.stock_minimo;
+
+// Nombre en una línea, o dos si no entra. El tamaño ("500 ml") y "quedan N" se ven siempre: si el nombre es
+// muy largo se corta antes, y ellos quedan al final del segundo renglón.
+function NombreProducto({ p }: { p: Producto }) {
+  const [, base, tamano] = p.nombre.match(/^(.*\S)\s+(\d[\d.,]*\s\S+)$/) ?? [null, p.nombre, ""];
+  const quedan = quedanPocos(p) ? `quedan ${p.stock}` : "";
+  const junto = (t: string) => t.replace(/ /g, "\u00a0");
+  if ((p.nombre + quedan).length <= 36) {
+    return <span className="producto-nombre">{base}{tamano ? ` ${junto(tamano)}` : ""}{quedan ? <small> · {junto(quedan)}</small> : null}</span>;
+  }
+  return (
+    <span className="producto-nombre largo" title={p.nombre}>
+      {tamano || quedan ? <span className="producto-tamano">{junto(tamano)}{quedan ? <small>{tamano ? "\u00a0· " : ""}{junto(quedan)}</small> : null}</span> : null}
+      <span className="producto-base">{base}</span>
+    </span>
+  );
+}
 
 // Cantidades elegidas por producto. motivo = por qué no se puede sumar un producto ("" = se puede).
 export function useCarrito(motivo: (p: Producto) => string = SIN_MOTIVO) {
@@ -53,7 +73,7 @@ export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, 
   const elegido = padres.find((r) => r.id === filtro.rubro);
 
   return (
-    <div style={{ marginBottom: 10 }}>
+    <div>
       <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
       <div className="buscador" style={{ flex: 1 }}>
         <svg className="buscador-lupa" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -98,13 +118,14 @@ export function Buscador({ productos, rubros, filtro, onFiltro, onEnter, ayuda, 
   );
 }
 
-export function SelectorProductos({ productos, rubros, carrito, sumar, onError, motivo = SIN_MOTIVO, costo, lugar, resumen }: {
+export function SelectorProductos({ productos, rubros, carrito, sumar, onError, motivo = SIN_MOTIVO, costo, lugar, resumen, extra }: {
   productos: Producto[]; rubros: Rubro[]; carrito: Record<string, number>; sumar: (p: Producto, n: number) => void;
   onError: (texto: string) => void;
   motivo?: (p: Producto) => string;            // por qué no se puede sumar ("" = se puede)
   costo?: (p: Producto) => number | null;      // consumo de socio: se muestra el costo en vez del precio
   lugar: string;                               // "en la venta", "en la cuenta"
   resumen: string;                             // lo elegido, arriba del escáner
+  extra?: React.ReactNode;                     // botón al lado de la cámara (ej. "⋯")
 }) {
   const { esSocio } = useSocio();
   const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
@@ -113,16 +134,23 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
 
   const activos = useMemo(() => productos.filter((p) => p.activo), [productos]);
   const visibles = useMemo(() => filtrarProductos(activos, rubros, filtro), [activos, rubros, filtro]);
-  // Agrupados por rubro › subrubro, en el orden de la pestaña Rubros.
+  // Agrupados por rubro › subrubro, en el orden de la pestaña Rubros. Lo que no tiene stock, al final de su rubro.
   const grupos = useMemo(() => {
     const porId = new Map(rubros.map((r) => [r.id, r]));
     const g = new Map<string, Producto[]>();
     visibles.forEach((p) => { const k = p.rubro_id ?? ""; g.set(k, [...(g.get(k) ?? []), p]); });
+    const agotado = (p: Producto) => Number(p.controla_stock && p.stock <= 0);
+    // Con un rubro elegido no se repite su nombre: queda sólo el del subrubro (y nada si hay uno solo).
+    const titulo = (k: string) => {
+      const { rubro, subrubro } = rubroDe(k, porId);
+      if (filtro.rubro && (filtro.subrubro || g.size === 1)) return "";
+      return filtro.rubro && rubro ? subrubro?.nombre ?? "" : rutaRubro(k, porId) || "Sin rubro";
+    };
     return [...g.entries()]
-      .map(([k, lista]) => ({ clave: k, titulo: rutaRubro(k, porId) || "Sin rubro", pos: posicionRubro(k, porId),
-                             lista: lista.sort((a, b) => a.nombre.localeCompare(b.nombre, "es")) }))
+      .map(([k, lista]) => ({ clave: k, titulo: titulo(k), pos: posicionRubro(k, porId),
+                             lista: lista.sort((a, b) => agotado(a) - agotado(b) || a.nombre.localeCompare(b.nombre, "es")) }))
       .sort((a, b) => a.pos[0] - b.pos[0] || a.pos[1] - b.pos[1] || a.titulo.localeCompare(b.titulo, "es"));
-  }, [visibles, rubros]);
+  }, [visibles, rubros, filtro.rubro, filtro.subrubro]);
 
   // Cantidades al instante (la cámara puede leer varios códigos antes de que React actualice el carrito).
   const refCarrito = useRef(carrito);
@@ -173,8 +201,11 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
     <>
       <Buscador productos={activos} rubros={rubros} filtro={filtro} refInput={refBuscar}
         onFiltro={(f) => { setFiltro(f); setAgregado(""); }} onEnter={sumarConEnter}
-        extra={<button type="button" className="btn btn-chico btn-secundario" style={{ height: 46, flex: "none" }} aria-label="Escanear con la cámara"
-          onClick={() => { prepararSonido(); setLeidos([]); setEscaneando(true); }}>📷</button>}
+        extra={<>
+          <button type="button" className="btn btn-chico btn-secundario" style={{ height: 46, flex: "none" }} aria-label="Escanear con la cámara"
+            onClick={() => { prepararSonido(); setLeidos([]); setEscaneando(true); }}>📷</button>
+          {extra}
+        </>}
         ayuda={filtro.texto.trim() && visibles.length === 1
           ? <p className="mini" style={{ margin: "-2px 0 8px" }}>Enter para sumar <b>{visibles[0].nombre}</b></p>
           : agregado ? <p className="ok-msj" style={{ margin: "-2px 0 8px" }}>{agregado}</p> : null} />
@@ -185,35 +216,36 @@ export function SelectorProductos({ productos, rubros, carrito, sumar, onError, 
         </div>
       ) : null}
       {grupos.map(({ clave, titulo, lista }) => (
-        <section key={clave} style={{ marginBottom: 18 }}>
-          <h2 className="fecha-titulo" style={{ margin: "0 0 8px" }}>{titulo}</h2>
-          <div className="grilla-productos">
-            {lista.map((p) => {
-              const c = carrito[p.id] ?? 0;
-              const sinStock = p.controla_stock && p.stock <= 0;
-              const porQueNo = motivo(p);
-              const valorCosto = costo ? costo(p) : null;
-              return (
-                <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock || porQueNo ? "sin-stock" : ""}`}>
-                  <button className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)} title={porQueNo || undefined}>
-                    <b>{p.nombre}</b>
-                    {costo ? (
-                      valorCosto === null ? <span>Sin costo</span>
-                        : <span>{pesos(valorCosto)} <s style={{ opacity: 0.6, fontSize: "0.85em" }}>{pesos(p.precio)}</s></span>
-                    ) : <span>{pesos(p.precio)}</span>}
-                    <small>{porQueNo ? (valorCosto === null ? "Falta cargar el costo" : "No entra en el cupón") : p.controla_stock ? (sinStock ? "Sin stock" : `Quedan ${p.stock}`) : "Sin control de stock"}</small>
-                  </button>
-                  {c ? (
-                    <div className="producto-cant">
-                      <button onClick={() => sumar(p, -1)} aria-label={`Quitar ${p.nombre}`}>−</button>
-                      <b>{c}</b>
-                      <button onClick={() => sumar(p, 1)} aria-label={`Agregar ${p.nombre}`}>+</button>
-                    </div>
-                  ) : null}
+        <section key={clave} className="lista-productos">
+          {titulo ? <h2>{titulo}</h2> : null}
+          {lista.map((p) => {
+            const c = carrito[p.id] ?? 0;
+            const sinStock = p.controla_stock && p.stock <= 0;
+            const porQueNo = motivo(p);
+            const valorCosto = costo ? costo(p) : null;
+            return (
+              <div key={p.id} className={`producto ${c ? "en-carrito" : ""} ${sinStock || porQueNo ? "no-va" : ""}`}>
+                <button type="button" className="producto-toque" disabled={sinStock} onClick={() => sumar(p, 1)} title={porQueNo || undefined}>
+                  <NombreProducto p={p} />
+                  <span className="producto-precio">
+                    {costo ? <>{valorCosto === null ? "Sin costo" : pesos(valorCosto)}<s>{pesos(p.precio)}</s></> : pesos(p.precio)}
+                  </span>
+                </button>
+                {/* Ancho fijo: al aparecer "− 2 +" no se mueve nada. */}
+                <div className="producto-cant">
+                  {sinStock || (porQueNo && !c) ? (
+                    <small>{sinStock ? "Sin stock" : valorCosto === null ? "Falta cargar el costo" : "No entra en el cupón"}</small>
+                  ) : (
+                    <>
+                      {c ? <button key="menos" type="button" onClick={() => sumar(p, -1)} aria-label={`Quitar ${p.nombre}`}>−</button> : null}
+                      {c ? <b key="cantidad">{c}</b> : null}
+                      <button key="mas" type="button" onClick={() => sumar(p, 1)} aria-label={`Agregar ${p.nombre}`}>+</button>
+                    </>
+                  )}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
         </section>
       ))}
 
