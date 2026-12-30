@@ -1,0 +1,39 @@
+<!-- Grupo Falta 1 · Formato: Vertical 4:5 · Pegar en Panel → Club → Ads. Para cambiar el grupo, cambiá el link de abajo. -->
+<style>
+  .f1 { box-sizing: border-box; position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 100%; padding: 18vw 7vw 7vw; overflow: hidden; background: #061a47; color: #fff; font-family: Inter, system-ui, sans-serif; text-align: center; text-decoration: none; }
+  .f1 svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .f1 h1 { margin: 0; font: italic 800 17vw/1 Poppins, system-ui, sans-serif; letter-spacing: -.02em; color: #b4f80a; }
+  .f1 p { margin: 0; font-size: 4.9vw; line-height: 1.35; text-wrap: balance; }
+  .f1 .boton { display: block; padding: 4vw; border-radius: 3.5vw; background: #b4f80a; color: #03102e; font-size: 5.4vw; font-weight: 700; line-height: 1.2; }
+  .f1:focus-visible .boton { outline: 3px solid #fff; outline-offset: 2px; }
+  .f1 .vos { transform-box: fill-box; transform-origin: center; animation: f1-late 1.4s ease-in-out infinite alternate; }
+  @keyframes f1-late { to { transform: scale(1.14); } }
+  @media (prefers-reduced-motion: reduce) { .f1 .vos { animation: none; } }
+</style>
+
+<a class="f1" href="https://chat.whatsapp.com/KjLxiLYTia60VHVwV8Jasv" target="_blank" rel="noopener">
+  <!-- La cancha desde arriba: 3 jugadores y un lugar libre -->
+  <svg viewBox="0 0 200 100" aria-hidden="true">
+    <rect x="1" y="1" width="198" height="98" rx="3" fill="#0060d0" stroke="#fff" stroke-width="2"/>
+    <path d="M30.5 1v98M169.5 1v98M30.5 50h139" stroke="#fff" stroke-width="1.5" fill="none"/>
+    <path d="M100 -4v108" stroke="#03102e" stroke-width="3"/>
+    <g fill="#fff"><circle cx="54" cy="26" r="12"/><circle cx="54" cy="74" r="12"/><circle cx="146" cy="74" r="12"/></g>
+    <g class="vos">
+      <circle cx="146" cy="26" r="16" fill="#03102e" stroke="#b4f80a" stroke-width="2.5" stroke-dasharray="5 3.4"/>
+      <text x="146" y="28.9" text-anchor="middle" fill="#b4f80a" font-family="Inter, system-ui, sans-serif" font-size="8.2" font-weight="700">¿Vos?</text>
+    </g>
+  </svg>
+  <h1>¡Falta 1!</h1>
+  <p>Sumate al grupo de WhatsApp de Villars Padel Club y enterate cuando falta uno para jugar.</p>
+  <span class="boton">Unirme al grupo</span>
+</a>
+
+<script>
+  // Las letras del club se piden después de mostrar el aviso, para no demorarlo.
+  addEventListener("load", function () {
+    var l = document.createElement("link");
+    l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Poppins:ital,wght@1,800&display=swap";
+    document.head.appendChild(l);
+  });
+</script>
