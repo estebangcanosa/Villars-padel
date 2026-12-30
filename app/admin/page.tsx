@@ -135,6 +135,9 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
   const corregibles = (t: TurnoAdmin) => t.reserva || t.estado !== "pasado" ? [] : dia.historial.filter((h) =>
     new Date(h.inicio).getTime() === new Date(t.inicio).getTime()
     && (h.estado === "ausente" || (h.estado === "vencida" && h.tipo !== "partido")));
+  // Quién tiene hoy el horario de una reserva vencida o ausente (otra reserva o un bloqueo): si está ocupado, no se puede recuperar.
+  const ocupadoPor = (h: Historial) => dia.turnos.find((t) => t.reserva && t.reserva.id !== h.id
+    && new Date(t.inicio).getTime() <= new Date(h.inicio).getTime() && new Date(h.inicio).getTime() < new Date(t.fin).getTime())?.reserva ?? null;
   const tardeYaPaso = !!confirmarTarde && new Date(confirmarTarde.inicio).getTime() <= Date.now();
 
   const libres = dia.turnos.filter((t) => t.estado === "libre");
@@ -211,7 +214,9 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
         <details style={{ marginTop: 20 }} open={!!resaltar && dia.historial.some((h) => h.id === resaltar)}>
           <summary className="mini" style={{ cursor: "pointer" }}>Canceladas, vencidas y ausentes de este día ({dia.historial.length})</summary>
           <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
-            {dia.historial.map((h) => (
+            {dia.historial.map((h) => {
+              const otra = h.estado === "vencida" || h.estado === "ausente" ? ocupadoPor(h) : null;
+              return (
               <div key={h.id} id={`reserva-${h.id}`} className={`caja ${h.id === resaltar ? "resaltada" : ""}`} style={{ padding: 12 }}>
                 <span className={`insignia ${h.estado === "ausente" ? "debe" : ""}`}>
                   {h.estado === "vencida" ? "Venció sin pagar" : h.estado === "ausente" ? "No vino" : "Cancelada"}
@@ -221,9 +226,10 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
                 {h.estado === "ausente" ? <div className="mini">Se quedó con lo cobrado: {pesos(h.cobrado)}. No se le reclama el resto.</div> : null}
                 {h.estado === "cancelada" && h.cobrado > 0 ? <div className="mini">Cobrado sin devolver: <b>{pesos(h.cobrado)}</b> (cuenta como ingreso)</div> : null}
                 {h.estado === "cancelada" && h.cobrado === 0 && h.precio > 0 ? <div className="mini">Sin plata retenida.</div> : null}
-                {h.estado === "ausente" || (h.estado === "cancelada" && h.cobrado > 0 && esSocio) ? (
+                {otra ? <div className="mini">{otra.tipo === "bloqueo" ? "Ese horario está bloqueado" : <>Ese horario ya lo tiene <b>{otra.nombre}</b></>}: no se puede recuperar.</div> : null}
+                {(h.estado === "ausente" && (!otra || (h.cobrado > 0 && esSocio))) || (h.estado === "cancelada" && h.cobrado > 0 && esSocio) ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
-                    {h.estado === "ausente" ? (
+                    {h.estado === "ausente" && !otra ? (
                       <button className="btn btn-chico btn-secundario" onClick={() => deshacerAusente(h)}>Deshacer</button>
                     ) : null}
                     {h.cobrado > 0 && esSocio ? (
@@ -231,13 +237,14 @@ function VistaDia({ fecha, sena, resaltar = "" }: { fecha: string; sena: number;
                     ) : null}
                   </div>
                 ) : null}
-                {h.estado === "vencida" ? (
+                {h.estado === "vencida" && !otra ? (
                   <div className="acciones" style={{ marginTop: 8 }}>
                     <button className="btn btn-chico" onClick={() => setConfirmarTarde(h)}>Confirmar igual</button>
                   </div>
                 ) : null}
               </div>
-            ))}
+              );
+            })}
           </div>
         </details>
       ) : null}
