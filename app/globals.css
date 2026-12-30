@@ -648,3 +648,29 @@ button.turno-renglon, label.turno-renglon { cursor: pointer; }
 .opcion-turno.en-juego { border-color: var(--lima); }
 .opcion-turno small { display: block; color: var(--texto-suave); font-size: 13px; }
 .pie-hoja:empty { border-top: 0; padding-top: 0; }
+
+/* ===== Publicidad emergente de la portada (components/Publicidad.tsx) ===== */
+/* Por encima de la barra de la app (30), las hojas (50) y los avisos (60). Mientras carga está, pero no se ve ni se toca. */
+.ad-fondo { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(3, 16, 46, .8); visibility: hidden; touch-action: none; overscroll-behavior: contain; }
+.ad-fondo.visible { visibility: visible; animation: ad-aparece .2s ease-out; }
+/* Hasta 90 % del ancho (420 px) y 75 % del alto, sin perder la proporción */
+.ad { position: relative; width: min(90vw, 420px, calc(75vh * var(--proporcion))); width: min(90vw, 420px, calc(75dvh * var(--proporcion))); aspect-ratio: var(--proporcion); border-radius: 20px; overflow: hidden; background: #fff; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
+.ad iframe { display: block; width: 100%; height: 100%; border: 0; }
+.ad-cerrar { position: absolute; top: 6px; left: 6px; z-index: 2; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; background: none; border: 0; }
+.ad-cerrar span { width: 34px; height: 34px; border-radius: 50%; background: rgba(3, 16, 46, .88); border: 2px solid var(--blanco); color: var(--blanco); font-size: 24px; line-height: 28px; text-align: center; box-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+.ad-cerrar:focus { outline: none; }
+.ad-cerrar:focus-visible span { outline: 2px solid var(--lima); outline-offset: 2px; }
+.ad-etiqueta { position: absolute; top: 12px; right: 12px; z-index: 2; padding: 2px 8px; border-radius: 999px; background: rgba(3, 16, 46, .75); color: var(--blanco); font-size: 11px; line-height: 16px; pointer-events: none; }
+@keyframes ad-aparece { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ad-fondo.visible { animation: none; } .interruptor-riel::after { transition: none; } }
+/* Club → Ads */
+.campo textarea.codigo-ad { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 16px; line-height: 1.4; resize: vertical; overflow-wrap: anywhere; }
+.chip-alto { min-height: 44px; }
+.campo .tilde { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 500; }
+.campo .tilde input { width: 20px; min-height: 0; height: 20px; padding: 0; margin: 0; }
+.interruptor { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; color: var(--blanco); text-align: left; }
+.interruptor small { display: block; margin-top: 2px; font-size: 13px; color: var(--texto-suave); }
+.interruptor-riel { flex: none; position: relative; width: 52px; height: 30px; border-radius: 999px; background: rgba(255, 255, 255, .2); }
+.interruptor-riel::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--blanco); transition: transform .15s; }
+.interruptor[aria-checked="true"] .interruptor-riel { background: var(--lima); }
+.interruptor[aria-checked="true"] .interruptor-riel::after { transform: translateX(22px); background: var(--profundo); }

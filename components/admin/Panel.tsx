@@ -32,6 +32,7 @@ const GRUPOS: Grupo[] = [
     { href: "/admin/fijos", texto: "Turnos fijos" },
     { href: "/admin/configuracion", texto: "Precios y horarios" },
     { href: "/admin/cupones", texto: "Cupones" },
+    { href: "/admin/ads", texto: "Ads" },
     { href: "/admin/socios", texto: "Equipo" },
   ] },
   { id: "numeros", texto: "Números", soloSocio: true, icono: "numeros", secciones: [

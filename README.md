@@ -30,6 +30,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | Turnos fijos semanales | Panel → Turnos fijos | No |
 | Socios y empleados que entran al panel | Panel → Equipo | No |
 | Cupones de descuento (clientes y empleados): códigos, tipo, límites y vencimiento | Panel → Cupones | No |
+| Publicidad emergente de la portada: encenderla, cargar avisos y fechas | Panel → Club → Ads | No |
 | Partidos: horas antes para bajarse (4) y para liberar el turno si no se completó (2) | Panel → Precios y horarios → Partidos · `configuracion` → `partido_horas_baja`, `partido_horas_limite` | No |
 | Dirección y link de Google Maps (franja "Cómo llegar" de la portada y mensaje de partidos) | `lib/club.ts` → `direccion`, `mapa` | Sí, 1 línea |
 | Comisión de la empleada por turno efectivo ($0) y si cuentan los turnos ausentes (no) | Panel → Precios y horarios → Comisión de la empleada · `configuracion` → `comision_turno`, `comision_cuenta_ausentes` | No |
@@ -80,6 +81,7 @@ Primero buscá acá lo que querés cambiar. La mayoría **no requiere tocar cód
 | `/admin` | Panel de socios: **Agenda** (día/semana). En la vista Día, arriba, un resumen en chips: cuántos esperan seña, cuánto falta cobrar y a qué hora es el próximo turno; tocar uno despliega ese turno. |
 | `/admin/fijos` | Turnos fijos semanales |
 | `/admin/configuracion` | Precio, seña, tarifas, horarios, reglas, alias y textos |
+| `/admin/ads` | **Ads**: publicidad emergente de la portada (sólo socios) |
 | `/admin/ingresos` | Resumen del mes y quién debe plata |
 | `/admin/socios` | **Equipo**: quién puede entrar al panel y con qué rol (socio o empleado) |
 | `/partidos` | Partidos que buscan jugadores, tus próximos partidos y los que tenés para calificar / cargar resultado |
@@ -376,6 +378,24 @@ Todas las reglas las controla la base (`cupon_controlar`, `cupon_al_costo` y `ad
 
 ---
 
+## 3 octies. Ads: publicidad emergente (`/admin/ads`, sólo socios)
+
+Un recuadro centrado sobre la portada de reservas, con una cruz para cerrar arriba a la izquierda. Se administra en **Panel → Club → Ads**.
+
+- **Mostrar publicidad** (arriba): interruptor general. Viene **apagado**; apagado no se muestra ninguna.
+- **+ Nueva publicidad**: nombre interno (no lo ve el cliente), **código del anuncio** (HTML, hasta 50.000 caracteres), desde y hasta (las dos inclusive, en hora argentina; *Sin vencimiento* si no termina), formato (vertical 4:5, cuadrado 1:1 u horizontal 16:9), frecuencia (cada vez que se abre la página, o una vez por día por persona) y mostrar sí/no.
+- **Insertar ejemplo**: una imagen a todo el recuadro con link; se cambian las dos direcciones. La imagen tiene que estar subida en algún sitio con `https://`.
+- **Vista previa**: igual que la ve el cliente, sin guardar. Si en 4 segundos no hay nada para ver, avisa: en ese caso al cliente no le aparece nada.
+- **Estados**: *Activa*, *Programada* (todavía no empezó), *Vencida* y *Apagada*. **Duplicar** abre una copia para cambiarle las fechas.
+- Si hay **varias activas**, en cada visita se elige una al azar. Si justo toca una de "una vez por día" que la persona ya vio, esa vez no se muestra ninguna.
+- Avisa (sin impedir guardar) si hay direcciones `http://` o código de **Google AdSense**: Google no permite sus anuncios en ventanas emergentes.
+
+**Cuándo aparece:** sólo en `/`, una vez por carga de la página, después de la animación de entrada. No aparece si la persona ya abrió el formulario de reserva, ni si el aviso falla o tarda más de 4 segundos. Los turnos cargan por debajo sin esperarla. Se cierra con la cruz, con Escape o tocando afuera.
+
+**Seguridad:** el código pegado se muestra sólo dentro de un `<iframe>` aislado (`SANDBOX_AD` en `lib/ads.ts`): no puede leer la sesión, tocar la página ni redirigirla. **Nunca agregar** `allow-same-origin` ni `allow-top-navigation`. La cruz está fuera del iframe. El público sólo puede llamar a `ad_vigente()`, que devuelve un aviso vigente o nada; la fecha la decide la base. En *Cambios* queda quién y qué cambió, pero no el código. Tests en `tests/ads.test.mjs`.
+
+---
+
 ## 4. Archivos del proyecto
 
 ```
@@ -406,6 +426,9 @@ app/partidos/                  ← partidos: lista, armar (nuevo) y cada partido
 app/ranking/page.tsx           ← ranking de jugadores
 app/admin/partidos/page.tsx    ← panel: partidos y jugadores
 app/admin/cupones/page.tsx     ← panel: cupones de descuento (alta, códigos y usos)
+app/admin/ads/page.tsx         ← panel: publicidades (Ads)
+components/Publicidad.tsx      ← el recuadro de publicidad (portada y vista previa) y cuándo aparece
+lib/ads.ts                     ← formatos, documento aislado del aviso y avisos al cargar el código
 components/admin/Cupon.tsx     ← campo para aplicar un cupón (y botones del descuento del equipo)
 components/admin/ConsumosSocios.tsx ← Cupones → Consumos de socios (al costo): filtros, detalle, totales y CSV
 lib/alCosto.ts                 ← consumo de socio al costo: precio al costo, rubros del cupón, resumen y topes
@@ -460,6 +483,7 @@ Todo está en `supabase/schema.sql`. Se pega entero en **Supabase → SQL Editor
 | `cupones` / `cupon_codigos` / `cupon_usos` | Cupones de descuento (tipo, valor, para clientes, equipo o socios, `rubro_id` en el buffet, límites, fechas; al costo: `rubros`, `tope_unidades`, `tope_monto`), sus códigos y cada uso (persona, descuento, reserva o venta, quién lo aplicó, anulado). Las reservas y ventas guardan `cupon` y `descuento`; `ventas.consumo_socio` marca los consumos al costo. Un uso anulado queda en Cambios. |
 | `senas_fijos` | Seña en garantía de cada turno fijo: cobro, devolución o uso (para pagar un turno al que no vino), con monto, método y quién. |
 | `pagos` | Cada cobro (monto positivo) o **devolución** (monto negativo); método `sena_fijo` = pagado con la seña en garantía de un fijo: reserva, monto, método (efectivo/transferencia), quién cobró, cuándo, nota. Se anulan, no se borran. `reservas.cobrado` es la suma de los pagos. `cobro_grupo` une el pago y la venta de un mismo cobro de la cuenta del turno. |
+| `ads` | Publicidades de la portada: nombre interno, código, desde, hasta, formato, frecuencia, activa, quién y cuándo. El interruptor general es `configuracion` → `ads_activos`. |
 | `cambios` | Registro de cambios: quién, cuándo, qué tabla, qué campo, valor anterior y nuevo. Sólo lectura. |
 | `gastos` | Gastos: fecha, concepto, categoría (clave de `categorias_gasto`), monto, medio (`caja` de alguien / `cuenta` del club / `bolsillo` de alguien / `otro` viejo), `pagado_por`, quién lo cargó. |
 | `categorias_gasto` | Categorías de gastos y costos fijos, editables por los socios (clave fija, nombre, orden, activa). |
@@ -540,6 +564,7 @@ TEST_DATABASE_URL=postgres://usuario:clave@localhost:5432/postgres npm test
 | Fecha | Decisión |
 |---|---|
 | 26/12/2026 | **Turnos pasados corregibles**: desde la Agenda se puede cargar un turno alquilado en un horario que ya pasó y dar por jugada una reserva vencida o marcada *No vino*. Sin cambios en la base: `admin_reservar`, `admin_confirmar` y `admin_deshacer_ausente` ya lo permitían. |
+| 30/12/2026 | **Ads**: publicidad emergente en la portada, administrable en Club → Ads. Migración `20261230120000_ads.sql`. El código pegado va en un iframe con `sandbox` sin `allow-same-origin`. `ad_vigente()` devuelve además la fecha de la base (`hoy`), para que "una vez por día" no dependa del reloj del celular. |
 | 30/12/2026 | **Árbol también en Ventas → Productos y Rubros**, en lugar de la lista y de los chips de rubros (borrados). Sólo interfaz. Las piezas comunes están en `components/admin/ArbolProductos.tsx`; `armarArbol` suma las opciones `inactivos` y `vacias`, apagadas por defecto para que *Vender* y *+ Consumo* no cambien. |
 | 30/12/2026 | **Árbol de productos** en *Vender* y *+ Consumo* (rubro → subrubro → productos) en lugar de los chips. Sólo interfaz. Se arma con `armarArbol` en `lib/productos.ts` (función pura, tests en `tests/busqueda.test.mjs`). Las ramas abiertas van en `sessionStorage`; lo que se cierra durante una búsqueda no se guarda. |
 | 30/12/2026 | **Listas compactas** en Agenda, Vender, *+ Consumo* y portada: un renglón por turno (56 px) y por producto (48 px), con áreas tocables de 44 px. Sólo interfaz, sin cambios en la base. El renglón muestra un único estado (`estadoTurno`); una cancha cerrada con saldo dice *Cerrada con deuda* y no *Debe*. Los turnos se dibujan en una sola lista con clave fija para que la recarga no cierre el turno abierto ni sus hojas, y no se recarga con una hoja abierta. |

@@ -5,6 +5,7 @@ import Link from "next/link";
 import Calendario from "@/components/Calendario";
 import FormularioReserva from "@/components/FormularioReserva";
 import AvisoMisReservas from "@/components/AvisoMisReservas";
+import Publicidad from "@/components/Publicidad";
 import { Barra, Pie } from "@/components/Marco";
 import { CLUB } from "@/lib/club";
 import { InfoPublica, Turno } from "@/lib/formato";
@@ -57,6 +58,8 @@ export default function Inicio() {
           onTurnoTomado={() => setRecargar((n) => n + 1)}
         />
       ) : null}
+      {/* Al final: los turnos se piden primero. */}
+      <Publicidad ocupado={!!eleccion} />
     </>
   );
 }
