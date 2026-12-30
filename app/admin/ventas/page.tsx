@@ -8,7 +8,8 @@ import CampoCupon from "@/components/admin/Cupon";
 import { EstadoCobro, HojaCorregir } from "@/components/admin/CorregirCobro";
 import HojaElegirTurno from "@/components/admin/HojaElegirTurno";
 import HojaMas from "@/components/admin/HojaMas";
-import { Buscador, SelectorProductos, SIN_FILTRO, useCarrito, type FiltroProductos } from "@/components/admin/SelectorProductos";
+import { CabezaArbol, NombreProducto, Rama, useRamas } from "@/components/admin/ArbolProductos";
+import { Buscador, SelectorProductos, useCarrito } from "@/components/admin/SelectorProductos";
 import OpcionesRubro from "@/components/admin/OpcionesRubro";
 import { avisar, avisarError, confirmar, pedirMonto } from "@/components/Dialogos";
 import Escaner, { prepararSonido, senalLectura } from "@/components/admin/Escaner";
@@ -17,8 +18,8 @@ import { buscarPorCodigo, limpiarCodigo, pareceCodigo } from "@/lib/lector";
 import { descargarCSV } from "@/lib/csv";
 import { motivoNoAlCosto, precioAlCosto, quedaDelTope, resumenAlCosto, textoMetodo } from "@/lib/alCosto";
 import {
-  armarNombre, filtrarProductos, ordenarRubros, posicionRubro, rubroDe, rutaRubro, textoTamano, UNIDADES,
-  type Filtro, type ProductoVenta, type Rubro,
+  alAbrir, aReponer, armarArbol, armarNombre, filtrarProductos, ordenarRubros, posicionRubro, rubroDe, SIN_RUBRO, sumarPorRama, textoTamano, UNIDADES,
+  type ProductoVenta, type Rubro,
 } from "@/lib/productos";
 
 type Producto = ProductoVenta;
@@ -56,7 +57,7 @@ export default function Ventas() {
     .then(([p, r]) => { setProductos(p); setRubros(r); }).catch(avisarError), []);
   useEffect(() => { cargarProductos(); }, [cargarProductos]);
 
-  const bajos = (productos ?? []).filter((p) => p.activo && p.controla_stock && p.stock <= p.stock_minimo);
+  const bajos = (productos ?? []).filter(aReponer);
 
   return (
     <>
@@ -80,8 +81,6 @@ export default function Ventas() {
     </>
   );
 }
-
-const hayFiltro = (f: FiltroProductos) => !!(f.texto.trim() || f.rubro || f.subrubro);
 
 /* ------------------------------ VENDER ------------------------------ */
 
@@ -422,15 +421,16 @@ function Historial({ onCambio }: { onCambio: () => void }) {
 
 function SeccionProductos({ productos, rubros, onCambio }: { productos: Producto[]; rubros: Rubro[]; onCambio: () => Promise<unknown> }) {
   const [pestana, setPestana] = useState<"productos" | "rubros">("productos");
+  const [irARama, setIrARama] = useState(""); // "Ver productos" desde la pestaña Rubros
   return (
     <>
-      <div className="segmentado" role="group" aria-label="Productos o rubros" style={{ marginBottom: 14 }}>
-        <button aria-pressed={pestana === "productos"} onClick={() => setPestana("productos")}>Productos</button>
+      <div className="segmentado" role="group" aria-label="Productos o rubros" style={{ marginBottom: 10 }}>
+        <button aria-pressed={pestana === "productos"} onClick={() => { setIrARama(""); setPestana("productos"); }}>Productos</button>
         <button aria-pressed={pestana === "rubros"} onClick={() => setPestana("rubros")}>Rubros</button>
       </div>
       {pestana === "productos"
-        ? <Productos productos={productos} rubros={rubros} onCambio={onCambio} />
-        : <Rubros rubros={rubros} onCambio={onCambio} />}
+        ? <Productos productos={productos} rubros={rubros} irARama={irARama} onCambio={onCambio} />
+        : <Rubros productos={productos} rubros={rubros} onCambio={onCambio} onVerProductos={(id) => { setIrARama(id); setPestana("productos"); }} />}
     </>
   );
 }
@@ -441,24 +441,95 @@ const vacio = {
 };
 type FormProducto = typeof vacio;
 
-function Productos({ productos, rubros, onCambio }: { productos: Producto[]; rubros: Rubro[]; onCambio: () => Promise<unknown> }) {
+// Dónde se abre el formulario: en el lugar del producto, al final de una rama o arriba.
+const lugarDe = (p: { rubro_id: string | null }, porId: Map<string, Rubro>) => {
+  const { rubro, subrubro } = rubroDe(p.rubro_id, porId);
+  return rubro ? [rubro.id, ...(subrubro ? [subrubro.id] : [])] : [SIN_RUBRO];
+};
+
+function Productos({ productos, rubros, irARama, onCambio }: { productos: Producto[]; rubros: Rubro[]; irARama: string; onCambio: () => Promise<unknown> }) {
   const [form, setForm] = useState<FormProducto | null>(null);
+  const [lugar, setLugar] = useState("");      // rama donde se abrió un alta ("" = arriba)
+  const original = useRef("");                 // el formulario como se abrió, para saber si se escribió algo
   const [stockDe, setStockDe] = useState<Producto | null>(null);
   const [error, setError] = useState("");
-  const [filtro, setFiltro] = useState<FiltroProductos>(SIN_FILTRO);
+  const [texto, setTexto] = useState("");
+  const [solo, setSolo] = useState<"" | "reponer" | "costo">("");
+  const [desplegado, setDesplegado] = useState(""); // un producto por vez
+  const [guardado, setGuardado] = useState("");     // recién guardado: se lo va a buscar en el árbol
+  const [resaltado, setResaltado] = useState("");
   const [cargando, setCargando] = useState(false);
   const [escanearCodigo, setEscanearCodigo] = useState(false);
   const refForm = useRef<HTMLFormElement>(null);
-  const abierto = form ? form.id || "nuevo" : "";
+  const abierto = form ? form.id || `nuevo ${lugar}` : "";
   useEffect(() => {
     if (abierto) refForm.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [abierto]);
 
   const porId = useMemo(() => new Map(rubros.map((r) => [r.id, r])), [rubros]);
-  const visibles = useMemo(() => filtrarProductos(productos, rubros, filtro).sort((a, b) => {
+  const faltan = useMemo(() => ({ reponer: productos.filter(aReponer), costo: productos.filter((p) => p.activo && p.costo == null) }), [productos]);
+  // En el orden del CSV (los inactivos, todos al final).
+  const visibles = useMemo(() => filtrarProductos(solo ? faltan[solo] : productos, rubros, { texto }).sort((a, b) => {
     const pa = posicionRubro(a.rubro_id, porId), pb = posicionRubro(b.rubro_id, porId);
     return Number(b.activo) - Number(a.activo) || pa[0] - pb[0] || pa[1] - pb[1] || a.nombre.localeCompare(b.nombre, "es");
-  }), [productos, rubros, filtro, porId]);
+  }), [productos, rubros, solo, faltan, texto, porId]);
+
+  const filtro = [solo, texto.trim()].filter(Boolean).join(" · ");
+  const arbol = useMemo(() => armarArbol(visibles, rubros, { inactivos: true }), [visibles, rubros]);
+  const reponer = useMemo(() => sumarPorRama(arbol, (p) => Number(aReponer(p))), [arbol]);
+  const { abierta, cambiar: cambiarRamas, revelar, todas } = useRamas(arbol, filtro, "productos");
+
+  // Desde la pestaña Rubros: abrir esa rama y llevar la pantalla hasta ahí.
+  useEffect(() => {
+    if (!irARama) return;
+    const rama = arbol.find((r) => r.id === irARama);
+    revelar(rama ? alAbrir(rama) : lugarDe({ rubro_id: irARama }, porId));
+    setTimeout(() => document.getElementById(`rama-${irARama}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [irARama]);
+
+  // Después de guardar: abrir la rama donde quedó, ir hasta el producto y resaltarlo 2 segundos.
+  useEffect(() => {
+    const p = guardado ? productos.find((x) => x.id === guardado) : undefined;
+    if (!p) return;
+    setGuardado("");
+    if (!visibles.some((x) => x.id === p.id)) { setTexto(""); setSolo(""); } // ya no entra en lo filtrado
+    revelar(lugarDe(p, porId));
+    setResaltado(p.id);
+    setTimeout(() => document.getElementById(`producto-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+    setTimeout(() => setResaltado((x) => (x === p.id ? "" : x)), 2000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guardado, productos]);
+
+  // Antes de cerrar el formulario por otra acción: si se escribió algo, se pregunta.
+  async function soltarForm() {
+    if (form && JSON.stringify(form) !== original.current && !(await confirmar({
+      titulo: "¿Descartar lo que escribiste?", texto: `No guardaste ${form.id ? `los cambios de ${form.nombre || "este producto"}` : "el producto nuevo"}.`,
+      si: "Descartar", no: "Seguir editando", peligro: true,
+    }))) return false;
+    setForm(null);
+    return true;
+  }
+  async function abrirForm(f: FormProducto, rama = "") {
+    if (!(await soltarForm())) return;
+    original.current = JSON.stringify(f);
+    setError(""); setLugar(rama); setForm(f);
+  }
+  const editar = (p: Producto) => abrirForm({
+    id: p.id, nombre: p.nombre, nombreManual: p.nombre !== armarNombre(p.articulo, p.marca, p.tamano, p.unidad),
+    articulo: p.articulo ?? "", marca: p.marca ?? "", tamano: textoTamano(p.tamano), unidad: p.unidad ?? "",
+    codigo_barras: p.codigo_barras ?? "", rubro_id: p.rubro_id ?? "",
+    precio: String(p.precio), costo: p.costo == null ? "" : String(p.costo), controla_stock: p.controla_stock,
+    stock_minimo: String(p.stock_minimo), activo: p.activo, stock_inicial: "",
+  });
+  // Ramas que tienen adentro el formulario. Si alguna no se ve (cerrada o fuera del filtro), se muestra arriba del árbol.
+  const enEdicion = form?.id ? productos.find((p) => p.id === form.id) : undefined;
+  const ramasForm = enEdicion ? lugarDe(enEdicion, porId) : form && !form.id && lugar ? lugarDe({ rubro_id: lugar }, porId) : [];
+  const formEnArbol = ramasForm.length > 0 && ramasForm.every(abierta) && (enEdicion ? visibles.some((p) => p.id === enEdicion.id) : !filtro);
+  async function alternar(ids: string[], abrir: boolean) {
+    if (!abrir && formEnArbol && ramasForm.some((x) => ids.includes(x)) && !(await soltarForm())) return;
+    cambiarRamas(ids, abrir);
+  }
 
   // Cambia artículo/marca/tamaño/unidad y, si el nombre no se tocó a mano, lo vuelve a armar.
   const cambiar = (c: Partial<FormProducto>) => setForm((f) => {
@@ -475,11 +546,13 @@ function Productos({ productos, rubros, onCambio }: { productos: Producto[]; rub
     setError("");
     try {
       const { nombreManual, ...datos } = form;
-      await rpc("admin_guardar_producto", { p: {
+      const id = await rpc<string>("admin_guardar_producto", { p: {
         ...datos, nombre: nombreManual ? form.nombre : automatico,
         precio: Number(form.precio) || 0, costo: form.costo === "" ? "" : Number(form.costo),
       } });
-      setForm(null); onCambio();
+      setForm(null);
+      await onCambio();
+      setGuardado(id);
     } catch (err) { setError((err as Error).message); }
   }
 
@@ -502,7 +575,7 @@ function Productos({ productos, rubros, onCambio }: { productos: Producto[]; rub
 
   // Se abre en el lugar del producto que se edita (o arriba si es nuevo) y se desplaza hasta él.
   const formulario = form ? (
-        <form ref={refForm} className="caja" onSubmit={guardar} style={{ marginBottom: 16, borderColor: "var(--lima)", scrollMarginTop: 130 }}>
+        <form ref={refForm} className="caja" onSubmit={guardar} style={{ margin: "8px 0 16px", borderColor: "var(--lima)", scrollMarginTop: formEnArbol ? 160 : 70 }}>
           <h2 style={{ fontSize: 20, marginBottom: 12 }}>{form.id ? "Editar producto" : "Nuevo producto"}</h2>
           <div className="rejilla-2">
             <div className="campo"><label htmlFor="p-a">Artículo</label><input id="p-a" value={form.articulo} onChange={(e) => cambiar({ articulo: e.target.value })} placeholder="Ej. Agua sin gas" /></div>
@@ -578,67 +651,90 @@ function Productos({ productos, rubros, onCambio }: { productos: Producto[]; rub
         </form>
   ) : null;
 
+  const renglon = (p: Producto) => {
+    if (form?.id === p.id && formEnArbol) return <div key={p.id}>{formulario}</div>;
+    const ver = desplegado === p.id;
+    const m = margen(p.precio, p.costo);
+    return (
+      <div key={p.id} id={`producto-${p.id}`} className={`producto-admin ${p.activo ? "" : "inactivo"} ${resaltado === p.id ? "recien" : ""}`}>
+        <button type="button" className="producto-renglon" aria-expanded={ver} aria-controls={`detalle-${p.id}`} onClick={() => setDesplegado(ver ? "" : p.id)}>
+          <span className="producto-lineas">
+            <span className="producto-arriba">
+              <NombreProducto p={p} corto />
+              {p.activo ? null : <small>(inactivo)</small>}
+              <span className="producto-precio">{pesos(p.precio)}</span>
+            </span>
+            <span className="producto-abajo">
+              <span className={aReponer(p) ? "falta" : ""}>{p.controla_stock ? `Stock ${p.stock}${aReponer(p) ? " · reponer" : ""}` : ""}</span>
+              <span>{m === null ? "Sin costo" : `Margen ${m} %`}</span>
+            </span>
+          </span>
+          <span className="flecha" aria-hidden="true">›</span>
+        </button>
+        <div id={`detalle-${p.id}`} className="producto-detalle" hidden={!ver}>
+          {ver ? (
+            <>
+              <div className="mini">{p.codigo_barras ? `Código ${p.codigo_barras}` : "Sin código de barras"} · {p.costo == null ? "sin costo cargado" : `costo ${pesos(p.costo)}`}</div>
+              <div className="dos-botones">
+                <button className="btn btn-chico btn-azul" onClick={() => setStockDe(p)}>{p.controla_stock ? "Stock" : "Costos"}</button>
+                <button className="btn btn-chico btn-secundario" onClick={() => editar(p)}>Editar</button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+  // Al final de cada rama abierta: alta con ese rubro ya elegido.
+  const alta = (id: string, nombre: string) => {
+    if (filtro || !porId.get(id)?.activo) return null;
+    if (form && !form.id && lugar === id && formEnArbol) return formulario;
+    return <button type="button" className="link link-alta" onClick={() => abrirForm({ ...vacio, rubro_id: id }, id)}>+ Producto en {nombre}</button>;
+  };
+  const marcaReponer = (n = 0) => ({ nota: n ? `${n} a reponer` : "", marca: <span className="rama-reponer">{n ? `${n} a reponer` : ""}</span> });
+  const chip = (cual: "reponer" | "costo", nombre: string) => (
+    <button type="button" className={`chip ${solo === cual ? "activo" : ""}`} aria-pressed={solo === cual} disabled={!faltan[cual].length && solo !== cual}
+      onClick={() => setSolo(solo === cual ? "" : cual)}>{nombre} ({faltan[cual].length})</button>
+  );
+
   return (
     <>
-      {!form ? (
-        <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
-          <button className="btn btn-chico" onClick={() => { prepararSonido(); setCargando(true); }}>📷 Escanear</button>
-          <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setForm({ ...vacio, rubro_id: filtro.subrubro ?? filtro.rubro ?? "" }); }}>+ Nuevo producto</button>
-          {productos.length ? <button className="btn btn-chico btn-secundario" onClick={csv}>Descargar CSV</button> : null}
-        </div>
-      ) : null}
-
-      {form && !form.id ? formulario : null}
+      <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
+        <button className="btn btn-chico" onClick={() => { prepararSonido(); setCargando(true); }}>📷 Escanear</button>
+        <button className="btn btn-chico btn-secundario" onClick={() => abrirForm({ ...vacio })}>+ Nuevo producto</button>
+        {productos.length ? <button className="btn btn-chico btn-secundario" onClick={csv}>Descargar CSV</button> : null}
+      </div>
 
       {!productos.length && !form ? <div className="vacio">Todavía no hay productos.</div> : null}
-      {productos.length ? <Buscador productos={productos} rubros={rubros} filtro={filtro} onFiltro={setFiltro} /> : null}
+      {productos.length ? (
+        <>
+          <Buscador texto={texto} onTexto={setTexto} />
+          <div className="chips chips-filtro" role="group" aria-label="Filtrar">{chip("reponer", "A reponer")}{chip("costo", "Sin costo")}</div>
+        </>
+      ) : null}
+      {form && !formEnArbol ? formulario : null}
       {productos.length && !visibles.length ? (
         <div className="vacio">
           No hay productos que coincidan.
-          <div style={{ marginTop: 8 }}><button className="link" onClick={() => setFiltro(SIN_FILTRO)}>Ver todos</button></div>
+          <div style={{ marginTop: 8 }}><button className="link" onClick={() => { setTexto(""); setSolo(""); }}>Ver todos</button></div>
         </div>
       ) : null}
-      {hayFiltro(filtro) && visibles.length ? <p className="mini" style={{ margin: "0 0 8px" }}>{visibles.length} de {productos.length} productos</p> : null}
-      <div style={{ display: "grid", gap: 8 }}>
-        {visibles.map((p) => {
-          const bajo = p.controla_stock && p.stock <= p.stock_minimo;
-          if (form?.id === p.id) return <div key={p.id}>{formulario}</div>;
-          return (
-            <div key={p.id} className="caja" style={{ opacity: p.activo ? 1 : 0.5 }}>
-              <div className="fila">
-                <span>
-                  <b style={{ color: "var(--blanco)" }}>{p.nombre}</b>{p.activo ? "" : " (inactivo)"}
-                  <span className="mini" style={{ display: "block" }}>
-                    {rutaRubro(p.rubro_id, porId) || "Sin rubro"}{p.codigo_barras ? ` · código ${p.codigo_barras}` : ""}
-                  </span>
-                </span>
-                <span style={{ textAlign: "right" }}>
-                  <b>{pesos(p.precio)}</b>
-                  <span className="mini" style={{ display: "block" }}>
-                    {p.costo != null ? <>costo {pesos(p.costo)} · margen {margen(p.precio, p.costo)} %</> : "sin costo cargado"}
-                  </span>
-                </span>
-              </div>
-              <div className="fila" style={{ alignItems: "center" }}>
-                <span>
-                  {p.controla_stock
-                    ? <><span className={`insignia ${bajo ? "debe" : "ok"}`}>Stock {p.stock}</span>{bajo ? "¡Reponer!" : ""}</>
-                    : <span className="mini">Sin control de stock</span>}
-                </span>
-                <span style={{ display: "flex", gap: 6 }}>
-                  <button className="btn btn-chico btn-azul" onClick={() => setStockDe(p)}>{p.controla_stock ? "Stock" : "Costos"}</button>
-                  <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setForm({
-                    id: p.id, nombre: p.nombre, nombreManual: p.nombre !== armarNombre(p.articulo, p.marca, p.tamano, p.unidad),
-                    articulo: p.articulo ?? "", marca: p.marca ?? "", tamano: textoTamano(p.tamano), unidad: p.unidad ?? "",
-                    codigo_barras: p.codigo_barras ?? "", rubro_id: p.rubro_id ?? "",
-                    precio: String(p.precio), costo: p.costo == null ? "" : String(p.costo), controla_stock: p.controla_stock,
-                    stock_minimo: String(p.stock_minimo), activo: p.activo, stock_inicial: "",
-                  }); }}>Editar</button>
-                </span>
-              </div>
-            </div>
-          );
-        })}
+      {visibles.length ? <CabezaArbol coincidencias={filtro ? visibles.length : null} hayAbiertas={todas.some(abierta)} onCambiar={(abrir) => alternar(todas, abrir)} /> : null}
+      <div className="arbol">
+        {arbol.map((r) => (
+          <Rama key={r.id} id={`rama-${r.id}`} nombre={r.nombre} total={r.total} {...marcaReponer(reponer[r.id])} apagada={porId.get(r.id)?.activo === false}
+            abierta={abierta(r.id)} onAlternar={() => (abierta(r.id) ? alternar([r.id], false) : alternar(alAbrir(r), true))}>
+            {r.directos.map(renglon)}
+            {r.subs.map((x) => (
+              <Rama key={x.id} sub id={`rama-${x.id}`} nombre={x.nombre} total={x.productos.length} {...marcaReponer(reponer[x.id])} apagada={porId.get(x.id)?.activo === false}
+                abierta={abierta(x.id)} onAlternar={() => alternar([x.id], !abierta(x.id))}>
+                {x.productos.map(renglon)}
+                {alta(x.id, x.nombre)}
+              </Rama>
+            ))}
+            {alta(r.id, r.nombre)}
+          </Rama>
+        ))}
       </div>
       {stockDe ? <HojaStock p={stockDe} onCerrar={() => setStockDe(null)} onListo={() => { setStockDe(null); onCambio(); }} /> : null}
       {cargando ? <CargaPorCodigo productos={productos} rubros={rubros} onCambio={onCambio} onCerrar={() => setCargando(false)} /> : null}
@@ -666,7 +762,9 @@ function Productos({ productos, rubros, onCambio }: { productos: Producto[]; rub
 /* ------------------------------ RUBROS ------------------------------ */
 
 // Crear, renombrar, ordenar y desactivar rubros y subrubros (sólo socios). Cada cambio queda en Cambios.
-function Rubros({ rubros, onCambio }: { rubros: Rubro[]; onCambio: () => Promise<unknown> }) {
+function Rubros({ productos, rubros, onCambio, onVerProductos }: {
+  productos: Producto[]; rubros: Rubro[]; onCambio: () => Promise<unknown>; onVerProductos: (id: string) => void;
+}) {
   const [nuevo, setNuevo] = useState<{ padre_id: string | null; nombre: string } | null>(null);
   const [editando, setEditando] = useState<{ id: string; nombre: string } | null>(null);
   const [error, setError] = useState("");
@@ -674,6 +772,11 @@ function Rubros({ rubros, onCambio }: { rubros: Rubro[]; onCambio: () => Promise
 
   const ordenados = ordenarRubros(rubros);
   const padres = ordenados.filter((r) => !r.padre_id);
+  const porId = new Map(rubros.map((r) => [r.id, r]));
+  const [menuDe, setMenuDe] = useState(""); // rubro con la hoja "⋯" abierta
+  // El mismo árbol, con los rubros vacíos y los inactivos (la cantidad es de productos activos).
+  const arbol = useMemo(() => armarArbol(productos, rubros, { vacias: true }).filter((r) => r.id !== SIN_RUBRO), [productos, rubros]);
+  const { abierta, cambiar, todas } = useRamas(arbol, "", "rubros");
   const hijos = (id: string) => ordenados.filter((r) => r.padre_id === id);
 
   async function hacer(accion: () => Promise<unknown>) {
@@ -684,13 +787,18 @@ function Rubros({ rubros, onCambio }: { rubros: Rubro[]; onCambio: () => Promise
   }
   const crear = () => nuevo && hacer(() => rpc("admin_guardar_rubro", { p: { nombre: nuevo.nombre, padre_id: nuevo.padre_id } }));
   const renombrar = (r: Rubro) => editando && hacer(() => rpc("admin_guardar_rubro", { p: { id: r.id, nombre: editando.nombre, activo: r.activo } }));
-  const mover = (r: Rubro, dir: number) => hacer(() => rpc("admin_mover_rubro", { p_id: r.id, p_direccion: dir }));
+  // Con la hoja abierta: el error va en un aviso, porque la pantalla queda tapada.
+  async function mover(r: Rubro, dir: number) {
+    setOcupado(true);
+    try { await rpc("admin_mover_rubro", { p_id: r.id, p_direccion: dir }); await onCambio(); } catch (e) { avisarError(e); }
+    setOcupado(false);
+  }
   async function alternar(r: Rubro) {
     if (r.activo) {
       const subs = r.padre_id ? [] : hijos(r.id).filter((s) => s.activo);
       const ok = await confirmar({
         titulo: `¿Desactivar ${r.padre_id ? "el subrubro" : "el rubro"} ${r.nombre}?`,
-        texto: `Deja de aparecer en los filtros y al cargar productos.${subs.length ? ` También se desactivan sus subrubros (${subs.map((s) => s.nombre).join(", ")}).` : ""} Sus productos se siguen vendiendo. Lo podés volver a activar.`,
+        texto: `Deja de aparecer al cargar productos.${subs.length ? ` También se desactivan sus subrubros (${subs.map((s) => s.nombre).join(", ")}).` : ""} Sus productos se siguen vendiendo. Lo podés volver a activar.`,
         si: "Desactivar", no: "No desactivar",
       });
       if (!ok) return;
@@ -699,7 +807,7 @@ function Rubros({ rubros, onCambio }: { rubros: Rubro[]; onCambio: () => Promise
   }
 
   const formNuevo = (padre: Rubro | null) => nuevo && nuevo.padre_id === (padre?.id ?? null) ? (
-    <form className="caja" style={{ borderColor: "var(--lima)", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", ...(padre ? { marginLeft: 22 } : {}) }}
+    <form className="caja" style={{ borderColor: "var(--lima)", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", padding: 10, margin: "8px 0" }}
       onSubmit={(e) => { e.preventDefault(); crear(); }}>
       <input className="input-simple" style={{ flex: "1 1 180px" }} autoFocus required maxLength={40} value={nuevo.nombre}
         placeholder={padre ? `Subrubro de ${padre.nombre}, ej. Aguas` : "Rubro, ej. Snacks"} onChange={(e) => setNuevo({ ...nuevo, nombre: e.target.value })} />
@@ -708,68 +816,73 @@ function Rubros({ rubros, onCambio }: { rubros: Rubro[]; onCambio: () => Promise
     </form>
   ) : null;
 
-  const fila = (r: Rubro, i: number, hermanos: Rubro[]) => {
-    const total = (r.productos ?? 0) + (r.padre_id ? 0 : hijos(r.id).reduce((a, s) => a + (s.productos ?? 0), 0));
-    const padreInactivo = r.padre_id ? !rubros.find((x) => x.id === r.padre_id)?.activo : false;
+  const formRenombrar = (r: Rubro) => editando?.id === r.id ? (
+    <form style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "8px 0" }} onSubmit={(e) => { e.preventDefault(); renombrar(r); }}>
+      <input className="input-simple" style={{ flex: "1 1 180px" }} autoFocus required maxLength={40} value={editando.nombre}
+        aria-label={`Nuevo nombre de ${r.nombre}`} onChange={(e) => setEditando({ id: r.id, nombre: e.target.value })} />
+      <button className="btn btn-chico" disabled={ocupado}>Guardar</button>
+      <button type="button" className="btn btn-chico btn-secundario" onClick={() => setEditando(null)}>Cancelar</button>
+    </form>
+  ) : undefined;
+  const puntos = (r: Rubro) => (
+    <button type="button" className="btn btn-chico btn-secundario btn-puntos" aria-label={`Más acciones de ${r.nombre}`} aria-haspopup="dialog" onClick={() => setMenuDe(r.id)}>⋯</button>
+  );
+
+  const elegido = porId.get(menuDe);
+  const hoja = () => {
+    if (!elegido) return null;
+    const r = elegido;
+    const hermanos = r.padre_id ? hijos(r.padre_id) : padres;
+    const i = hermanos.findIndex((x) => x.id === r.id);
+    const padreInactivo = !!r.padre_id && !porId.get(r.padre_id)?.activo;
+    const tiene = productos.some((p) => p.rubro_id === r.id || (p.rubro_id && porId.get(p.rubro_id)?.padre_id === r.id));
     return (
-      <div key={r.id} className={`caja ${r.padre_id ? "rubro-sub" : ""}`} style={{ opacity: r.activo ? 1 : 0.55, padding: "10px 12px" }}>
-        {editando?.id === r.id ? (
-          <form style={{ display: "flex", gap: 8, flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); renombrar(r); }}>
-            <input className="input-simple" style={{ flex: "1 1 180px" }} autoFocus required maxLength={40} value={editando.nombre}
-              aria-label={`Nuevo nombre de ${r.nombre}`} onChange={(e) => setEditando({ id: r.id, nombre: e.target.value })} />
-            <button className="btn btn-chico" disabled={ocupado}>Guardar</button>
-            <button type="button" className="btn btn-chico btn-secundario" onClick={() => setEditando(null)}>Cancelar</button>
-          </form>
-        ) : (
-          <div className="rubro-fila">
-            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span style={{ display: "flex", flexDirection: "column" }}>
-                <button className="link" style={{ padding: 0, textDecoration: "none" }} disabled={ocupado || i === 0}
-                  aria-label={`Subir ${r.nombre}`} onClick={() => mover(r, -1)}>▲</button>
-                <button className="link" style={{ padding: 0, textDecoration: "none" }} disabled={ocupado || i === hermanos.length - 1}
-                  aria-label={`Bajar ${r.nombre}`} onClick={() => mover(r, 1)}>▼</button>
-              </span>
-              <span>
-                <b style={{ color: "var(--blanco)" }}>{r.nombre}</b>{r.activo ? "" : " (inactivo)"}
-                <span className="mini" style={{ display: "block" }}>{total === 1 ? "1 producto" : `${total} productos`}</span>
-              </span>
-            </span>
-            <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {!r.padre_id && r.activo ? (
-                <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setEditando(null); setNuevo({ padre_id: r.id, nombre: "" }); }}>+ Subrubro</button>
-              ) : null}
-              <button className="btn btn-chico btn-secundario" onClick={() => { setError(""); setNuevo(null); setEditando({ id: r.id, nombre: r.nombre }); }}>Renombrar</button>
-              <button className="btn btn-chico btn-secundario" disabled={ocupado || (!r.activo && padreInactivo)}
-                title={!r.activo && padreInactivo ? "Primero activá el rubro" : undefined} onClick={() => alternar(r)}>
-                {r.activo ? "Desactivar" : "Activar"}
-              </button>
-            </span>
-          </div>
-        )}
-      </div>
+      <HojaMas titulo={r.nombre} onCerrar={() => setMenuDe("")} grupos={[
+        { titulo: r.padre_id ? "Subrubro" : "Rubro", items: [
+          tiene ? { texto: "Ver productos", accion: () => onVerProductos(r.id) } : null,
+          { texto: "Renombrar", accion: () => { setError(""); setNuevo(null); setEditando({ id: r.id, nombre: r.nombre }); } },
+          !r.padre_id && r.activo ? { texto: "+ Subrubro", accion: () => { setError(""); setEditando(null); cambiar([r.id], true); setNuevo({ padre_id: r.id, nombre: "" }); } } : null,
+        ] },
+        { titulo: "Orden", items: [
+          { texto: "Subir", ayuda: `Está ${i + 1}.º de ${hermanos.length}`, seguir: true, apagado: ocupado || i === 0, accion: () => mover(r, -1) },
+          { texto: "Bajar", seguir: true, apagado: ocupado || i === hermanos.length - 1, accion: () => mover(r, 1) },
+        ] },
+        { titulo: "Estado", items: [r.activo ? null
+          : { texto: "Activar", ayuda: padreInactivo ? "Primero activá el rubro" : undefined, apagado: ocupado || padreInactivo, accion: () => alternar(r) }] },
+      ]} peligro={r.activo ? { texto: "Desactivar", accion: () => alternar(r) } : undefined} />
     );
   };
 
   return (
     <>
       <p className="ayuda" style={{ marginTop: 0 }}>
-        Los rubros ordenan los productos al vender y se usan para filtrar. Cada rubro puede tener subrubros (un solo nivel).
+        Los rubros ordenan los productos al vender. Cada rubro puede tener subrubros (un solo nivel).
         No se borran: se desactivan, y sus productos se siguen vendiendo.
       </p>
       {!nuevo || nuevo.padre_id ? (
         <button className="btn btn-chico" style={{ marginBottom: 12 }} onClick={() => { setError(""); setEditando(null); setNuevo({ padre_id: null, nombre: "" }); }}>+ Nuevo rubro</button>
       ) : null}
       {error ? <p className="error">{error}</p> : null}
-      <div style={{ display: "grid", gap: 8 }}>
-        {formNuevo(null)}
-        {padres.map((r, i) => (
-          <div key={r.id} style={{ display: "grid", gap: 6 }}>
-            {fila(r, i, padres)}
-            {hijos(r.id).map((s, j, hs) => fila(s, j, hs))}
-            {formNuevo(r)}
-          </div>
-        ))}
+      {formNuevo(null)}
+      {arbol.length ? <CabezaArbol coincidencias={null} hayAbiertas={todas.some(abierta)} onCambiar={(abrir) => cambiar(todas, abrir)} /> : null}
+      <div className="arbol">
+        {arbol.map((x) => {
+          const r = porId.get(x.id)!;
+          const agregando = nuevo?.padre_id === r.id;
+          return (
+            <Rama key={r.id} nombre={r.nombre} total={x.total} apagada={!r.activo} fija={false} abrible={x.subs.length > 0} accion={puntos(r)} reemplazo={formRenombrar(r)}
+              abierta={(x.subs.length > 0 || agregando) && abierta(r.id)} onAlternar={() => cambiar([r.id], !abierta(r.id))}>
+              {x.subs.map((y) => {
+                const s = porId.get(y.id)!;
+                return <Rama key={s.id} sub nombre={s.nombre} total={y.productos.length} apagada={!s.activo} fija={false} abrible={false} accion={puntos(s)} reemplazo={formRenombrar(s)}
+                  abierta={false} onAlternar={() => {}} />;
+              })}
+              {formNuevo(r)}
+            </Rama>
+          );
+        })}
       </div>
+      {hoja()}
       {!padres.length ? <div className="vacio">Todavía no hay rubros.</div> : null}
     </>
   );

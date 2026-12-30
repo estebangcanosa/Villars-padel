@@ -2,7 +2,7 @@
 // No necesitan base de datos. Uso: npm test (Node 22.18 o más nuevo, que lee TypeScript sin compilar).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { alAbrir, armarArbol, armarNombre, filtrarProductos, normalizar, ordenarRubros, rutaRubro, SIN_RUBRO, textoTamano, unidadesPorRama } from "../lib/productos.ts";
+import { alAbrir, aReponer, armarArbol, armarNombre, filtrarProductos, normalizar, ordenarRubros, rutaRubro, SIN_RUBRO, sumarPorRama, textoTamano, unidadesPorRama } from "../lib/productos.ts";
 
 const rubros = [
   { id: "beb", nombre: "Bebidas", padre_id: null, orden: 1, activo: true },
@@ -134,4 +134,35 @@ test("árbol: unidades elegidas por rama y qué se abre al tocar un rubro", () =
   assert.deepEqual(alAbrir(arbol[0]), ["beb"]);
   const [soloSub] = armarArbol(productos.filter((p) => p.rubro_id === "agu"), rubros);
   assert.deepEqual(alAbrir(soloSub), ["beb", "agu"]);
+});
+
+// ---------- Opciones del árbol (Ventas → Productos y Rubros) ----------
+const conInactivos = [...productos,
+  { id: "9", nombre: "Agua Aaa vieja", rubro_id: "agu", activo: false, controla_stock: true, stock: 0, stock_minimo: 5 },
+  { id: "10", nombre: "Agua agotada", rubro_id: "agu", activo: true, controla_stock: true, stock: 0, stock_minimo: 0 },
+];
+const conVacios = [...rubros,
+  { id: "otr", nombre: "Otros", padre_id: null, orden: 9, activo: false },
+  { id: "ene", nombre: "Energizantes", padre_id: "beb", orden: 9, activo: true },
+];
+
+test("árbol con inactivos: entran al final de su rama, después de lo agotado; sin la opción, no", () => {
+  const con = armarArbol(conInactivos, rubros, { inactivos: true })[0];
+  assert.deepEqual(con.subs[0].productos.map((p) => p.id), ["2", "1", "10", "9"]);
+  assert.equal(con.total, 6);
+  assert.deepEqual(armarArbol(conInactivos, rubros)[0].subs[0].productos.map((p) => p.id), ["2", "1", "10"]);
+});
+
+test("árbol con ramas vacías: rubros y subrubros sin productos, también inactivos; sin la opción, no", () => {
+  const con = armarArbol(productos, conVacios, { vacias: true });
+  assert.deepEqual(con.map((r) => [r.id, r.total]), [["beb", 4], ["ali", 1], ["pel", 1], ["otr", 0]]); // "Sin rubro" vacío no aparece
+  assert.deepEqual(con[0].subs.map((s) => s.id), ["agu", "gas", "ene"]);
+  assert.deepEqual(resumir(armarArbol(productos, conVacios)), resumir(armarArbol(productos, rubros)));
+});
+
+test("a reponer: activos con stock en el mínimo o por debajo, sumados por rama", () => {
+  const p = (id, rubro_id, stock, stock_minimo, mas = {}) => ({ id, nombre: id, rubro_id, stock, stock_minimo, activo: true, controla_stock: true, ...mas });
+  const lista = [p("a", "agu", 2, 2), p("b", "agu", 3, 2), p("c", "gas", 0, 0), p("d", "beb", 1, 5), p("e", "beb", 0, 5, { activo: false }), p("f", "pel", 0, 5, { controla_stock: false })];
+  assert.deepEqual(lista.filter(aReponer).map((x) => x.id), ["a", "c", "d"]);
+  assert.deepEqual(sumarPorRama(armarArbol(lista, rubros, { inactivos: true }), (x) => Number(aReponer(x))), { beb: 3, agu: 1, gas: 1, pel: 0 });
 });
